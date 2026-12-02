@@ -20,7 +20,32 @@ export type FeedDesign = {
   ratio: Ratio;
   /** Where the crop sits inside the photo, 0..1 on each axis (only matters when a ratio cuts the photo). */
   cropX: number; cropY: number;
+  /** Layout template id ("" = Bebas: free text block, draggable). */
+  template: string;
+  /** Extra texts some templates use: small label, villa/brand name, big number, slide counter. */
+  label: string; villa: string; big: string; slide: string;
 };
+
+/** A layout template. Registered by feedtpl.ts (kept apart so this file stays testable without a canvas). */
+export type Template = {
+  id: string; set: "hosp" | "lux"; name: string;
+  /** Extra inputs this template shows in Konten. */
+  fields: ("label" | "villa" | "big" | "slide")[];
+  /** Defaults applied when the template is picked. */
+  label?: string; big?: string;
+  els: Record<Field, Partial<ElStyle>>;
+  draw(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, w: number, h: number, d: FeedDesign): void;
+};
+export const TEMPLATES: Template[] = [];
+
+/** Picks a template: its type styles replace the current ones; a label or big number the user typed is kept. */
+export function applyTemplate(d: FeedDesign, t: Template | null): FeedDesign {
+  if (!t) return { ...d, template: "" };
+  const el = { ...d.el };
+  for (const f of ["headline", "body", "tagline", "handle"] as const) el[f] = { ...el[f], ...t.els[f] };
+  const wasDefault = (v: string, key: "label" | "big") => !v || TEMPLATES.some(x => x[key] === v);
+  return { ...d, template: t.id, el, label: wasDefault(d.label, "label") ? t.label ?? "" : d.label, big: wasDefault(d.big, "big") ? t.big ?? "" : d.big };
+}
 
 export type Preset = { id: string; name: string; headlineFont: string; bodyFont: string; headlineWeight: number; color: string; shadow: number; divider: Divider; taglineSpacing: number };
 
@@ -78,7 +103,8 @@ export const DEFAULT_DESIGN: FeedDesign = applyPreset({
   show: { headline: true, body: true, tagline: true, handle: true },
   preset: "", el: { headline: style(64, "center"), body: style(20, "center"), tagline: style(15, "center"), handle: style(17, "left") },
   shadow: 45, divider: "leaf", taglineSpacing: 0.14,
-  x: 50, y: 24, width: 70, ratio: "asli", cropX: 0.5, cropY: 0.5
+  x: 50, y: 24, width: 70, ratio: "asli", cropX: 0.5, cropY: 0.5,
+  template: "", label: "", villa: "", big: "", slide: ""
 }, PRESETS[0]);
 
 /** A saved draft (possibly from an older version) made whole again. */
@@ -88,7 +114,7 @@ export function normalizeDesign(raw: unknown): FeedDesign {
   const el = { ...DEFAULT_DESIGN.el };
   for (const f of ["headline", "body", "tagline", "handle"] as const) el[f] = { ...el[f], ...(r.el && typeof r.el === "object" ? r.el[f] : {}) };
   const d: FeedDesign = { ...DEFAULT_DESIGN, ...r, show: { ...DEFAULT_DESIGN.show, ...(r.show ?? {}) }, el } as FeedDesign;
-  for (const k of ["headline", "body", "tagline", "handle"] as const) if (typeof d[k] !== "string") d[k] = DEFAULT_DESIGN[k];
+  for (const k of ["headline", "body", "tagline", "handle", "template", "label", "villa", "big", "slide"] as const) if (typeof d[k] !== "string") d[k] = DEFAULT_DESIGN[k];
   return d;
 }
 
@@ -156,6 +182,7 @@ export function drawFeed(canvas: HTMLCanvasElement, img: CanvasImageSource, imgW
   const { sx, sy, sw, sh } = cropRect(imgW, imgH, d.ratio, d.cropX, d.cropY);
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+  if (d.template) { const t = TEMPLATES.find(x => x.id === d.template); if (t) { t.draw(ctx, canvas, w, h, d); return; } }
   const k = Math.min(w, h) / 1080, maxW = (d.width / 100) * w, cx = (d.x / 100) * w;
   ctx.shadowColor = `rgba(0,0,0,${d.shadow / 100})`; ctx.shadowBlur = 14 * k; ctx.shadowOffsetY = 3 * k;
   const ls = (px: number) => { if ("letterSpacing" in ctx) (ctx as Ctx & { letterSpacing: string }).letterSpacing = `${px}px`; };
