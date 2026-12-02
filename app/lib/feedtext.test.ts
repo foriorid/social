@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cropRect, outputSize, positionPreset, wrap, maxCanvasArea } from "./feedtext.ts";
+
+test("cropRect keeps the full photo for Asli and never enlarges", () => {
+  assert.deepEqual(cropRect(6000, 4000, "asli"), { sx: 0, sy: 0, sw: 6000, sh: 4000 });
+  // Landscape to 4:5: full height, width cut, centred.
+  assert.deepEqual(cropRect(6000, 4000, "4:5"), { sx: 1400, sy: 0, sw: 3200, sh: 4000 });
+  // Portrait to 1:1, crop moved to the top.
+  assert.deepEqual(cropRect(3000, 4500, "1:1", 0.5, 0), { sx: 0, sy: 0, sw: 3000, sh: 3000 });
+  // Out-of-range crop positions are clamped.
+  assert.equal(cropRect(6000, 4000, "9:16", 2, 0.5).sx, 6000 - 2250);
+});
+
+test("outputSize only shrinks past the browser limit", () => {
+  assert.deepEqual(outputSize(3024, 3780, 16_777_216), { w: 3024, h: 3780, reduced: false });
+  const big = outputSize(8192, 5464, 16_777_216);
+  assert.ok(big.reduced && big.w * big.h <= 16_777_216 && Math.abs(big.w / big.h - 8192 / 5464) < 0.01);
+  assert.equal(maxCanvasArea("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", true), 16_777_216);
+  assert.equal(maxCanvasArea("Mozilla/5.0 (Windows NT 10.0)", false), 120_000_000);
+});
+
+test("positionPreset aligns text to its column", () => {
+  assert.deepEqual(positionPreset(0, 0, 60), { x: 36, y: 22, align: "left" });
+  assert.deepEqual(positionPreset(2, 2, 60), { x: 64, y: 76, align: "right" });
+  assert.equal(positionPreset(1, 1, 60).x, 50);
+});
+
+test("wrap keeps manual line breaks and fits the width", () => {
+  const m = (s: string) => s.length * 10;
+  assert.deepEqual(wrap(m, "Raw\nSophistication", 1000), ["Raw", "Sophistication"]);
+  assert.deepEqual(wrap(m, "one two three four", 90), ["one two", "three", "four"]);
+  assert.deepEqual(wrap(m, "trailing\n", 1000), ["trailing"]);
+});
