@@ -52,3 +52,17 @@ test("placeAt aligns the text elements to the column, not the handle", async () 
   const e = applyPreset(DEFAULT_DESIGN, PRESETS[1]);
   assert.equal(e.el.headline.font, "Playfair Display"); assert.equal(e.el.body.font, "Plus Jakarta Sans"); assert.equal(e.el.headline.size, DEFAULT_DESIGN.el.headline.size);
 });
+
+test("applyTemplate swaps styles, keeps typed extras, and Bebas clears it", async () => {
+  const { applyTemplate, DEFAULT_DESIGN, TEMPLATES } = await import("./feedtext.ts");
+  const a = { id: "t-a", set: "lux", name: "A", fields: ["label"], label: "Now Open", big: "14", els: { headline: { font: "Italiana", size: 90 }, body: {}, tagline: {}, handle: {} }, draw() {} } as const;
+  const b = { ...a, id: "t-b", label: "Last Call", big: "20%" };
+  TEMPLATES.push(a as never, b as never);
+  const d1 = applyTemplate(DEFAULT_DESIGN, a as never);
+  assert.equal(d1.template, "t-a"); assert.equal(d1.el.headline.font, "Italiana"); assert.equal(d1.el.headline.align, DEFAULT_DESIGN.el.headline.align);
+  assert.equal(d1.label, "Now Open"); assert.equal(d1.big, "14");
+  assert.equal(applyTemplate(d1, b as never).label, "Last Call"); // untouched default follows the template
+  assert.equal(applyTemplate({ ...d1, label: "Grand Opening" }, b as never).label, "Grand Opening"); // typed text is kept
+  assert.equal(applyTemplate(d1, null).template, "");
+  TEMPLATES.length = 0;
+});
