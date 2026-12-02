@@ -153,7 +153,7 @@ function DeliveryInner() {
 type WsGallery = Record<string, unknown> & { id?: string; slug?: string; title?: string; phase?: string; createdAt?: string; client?: { company?: string; contact?: string }; previewPhotos?: unknown[] };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Copies galleries from the Workspace app (app.forior.id). Read-only on the Workspace side; the password is used once. */
+/** Copies galleries from the Workspace app (workspace.forior.id). Read-only on the Workspace side; the password is used once. */
 function ImportModal({ rows, onClose, onDone }: { rows: Row[]; onClose: () => void; onDone: () => void }) {
   const [email, setEmail] = useState(""), [password, setPassword] = useState("");
   const [list, setList] = useState<WsGallery[] | null>(null);
@@ -184,7 +184,7 @@ function ImportModal({ rows, onClose, onDone }: { rows: Row[]; onClose: () => vo
         const fresh = fromWorkspace({ ...doc, id }, slug);
         // Re-import merges, so notes and picks made in Hub survive. "Edited" = changed over a minute after the last import.
         const edited = !!old && Date.parse(old.updated_at) - Date.parse(old.data.importedAt ?? old.data.createdAt) > 60_000;
-        const data = { ...(old ? mergeImport(old.data, fresh, edited) : fresh), importedFrom: "app.forior.id", importedAt: new Date().toISOString() };
+        const data = { ...(old ? mergeImport(old.data, fresh, edited) : fresh), importedFrom: "workspace.forior.id", importedAt: new Date().toISOString() };
         const { error } = old ? await supabase.from("galleries").update({ data, updated_at: new Date().toISOString() }).eq("id", id) : await supabase.from("galleries").insert({ id, slug, data, workspace_id: readCloud().workspaceId });
         if (error) throw new Error(`${doc.title}: ${error.message}`);
         if (old) updated++; else added++;
@@ -195,7 +195,7 @@ function ImportModal({ rows, onClose, onDone }: { rows: Row[]; onClose: () => vo
   };
   return <div className="modal-backdrop" onClick={() => !busy && onClose()}><div className="quick-modal cp-modal" role="dialog" aria-label="Impor dari Workspace" onClick={e => e.stopPropagation()}>
     <button className="modal-close" onClick={onClose} aria-label="Tutup"><X size={18} /></button>
-    <div className="cp-modal-head"><span className="modal-icon"><Download size={21} /></span><div><h2>Impor dari Workspace</h2><p>Salin galeri project dari app.forior.id ke sini. Galeri di Workspace tidak diubah atau dihapus.</p></div></div>
+    <div className="cp-modal-head"><span className="modal-icon"><Download size={21} /></span><div><h2>Impor dari Workspace</h2><p>Salin galeri project dari workspace.forior.id ke sini. Galeri di Workspace tidak diubah atau dihapus.</p></div></div>
     {!list ? <>
       <div className="cp-form">
         <div className="settings-field full"><label htmlFor="ws-email">Email Workspace</label><input id="ws-email" type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} /></div>

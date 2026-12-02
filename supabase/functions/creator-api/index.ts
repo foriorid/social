@@ -49,7 +49,7 @@ Deno.serve(async req => {
   const redirectTo = typeof body.redirectTo === "string" && /^https:\/\/[^\s]+$/.test(body.redirectTo) ? body.redirectTo : undefined;
   /** Invite links open Hub itself, and the token is used only when the person presses "Terima undangan":
    *  Supabase's own link is spent by the first GET, which WhatsApp's link preview already makes. */
-  const hubBase = (() => { try { const u = new URL(redirectTo ?? ""); if (u.hostname === "forior.id" || u.hostname.endsWith(".forior.id")) return u.origin; } catch { /* default */ } return "https://hub.forior.id"; })();
+  const hubBase = (() => { try { const u = new URL(redirectTo ?? ""); if (u.hostname === "forior.id" || u.hostname.endsWith(".forior.id")) return u.origin; } catch { /* default */ } return "https://app.forior.id"; })();
   /** A fresh sign-in link that lands on "choose a password": invite for new accounts, recovery once confirmed. */
   const inviteLink = async (email: string) => {
     const hubLink = (type: string, hash: string) => `${hubBase}/?invite=${encodeURIComponent(hash)}&t=${type}`;
@@ -135,11 +135,11 @@ Deno.serve(async req => {
       }
       case "workspace.galleries": {
         if (RANK[role] < RANK.admin) return fail("forbidden", "Hanya Owner/Admin yang bisa mengimpor dari Workspace.", 403);
-        // Read-only copy of Photo Delivery galleries from the FORIOR Workspace app (app.forior.id).
+        // Read-only copy of Photo Delivery galleries from the FORIOR Workspace app (workspace.forior.id; it left app.forior.id when Hub took that domain).
         // The Workspace password is used once to get a token and is never stored or logged.
         const email = String(body.email ?? "").trim(), password = String(body.password ?? "");
         if (!email || !password || email.length > 200 || password.length > 200) return fail("input", "Isi email dan kata sandi Workspace.");
-        const base = "https://app.forior.id/api";
+        const base = "https://workspace.forior.id/api";
         const login = await fetch(`${base}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
         const auth = await login.json().catch(() => ({}));
         if (!login.ok || !auth.token) return fail("workspace_auth", auth.error === "Invalid email or password" ? "Email atau kata sandi Workspace salah." : (auth.error ?? `Workspace menolak login (${login.status}).`), 400);
