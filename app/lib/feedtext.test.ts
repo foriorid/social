@@ -32,3 +32,23 @@ test("wrap keeps manual line breaks and fits the width", () => {
   assert.deepEqual(wrap(m, "one two three four", 90), ["one two", "three", "four"]);
   assert.deepEqual(wrap(m, "trailing\n", 1000), ["trailing"]);
 });
+
+test("normalizeDesign upgrades an old draft and keeps the user's text", async () => {
+  const { normalizeDesign, DEFAULT_DESIGN } = await import("./feedtext.ts");
+  const old = { headline: "Mine", headlineFont: "Cinzel", align: "left", size: { headline: 80 } };
+  const d = normalizeDesign(old);
+  assert.equal(d.headline, "Mine");
+  assert.deepEqual(d.el.body, DEFAULT_DESIGN.el.body);
+  assert.equal(normalizeDesign(null), DEFAULT_DESIGN);
+  assert.equal(normalizeDesign({ el: { headline: { size: 90 } } }).el.headline.font, DEFAULT_DESIGN.el.headline.font);
+});
+
+test("placeAt aligns the text elements to the column, not the handle", async () => {
+  const { placeAt, DEFAULT_DESIGN, snap, applyPreset, PRESETS } = await import("./feedtext.ts");
+  const d = placeAt(DEFAULT_DESIGN, 2, 0);
+  assert.equal(d.el.headline.align, "right"); assert.equal(d.el.tagline.align, "right");
+  assert.equal(d.el.handle.align, DEFAULT_DESIGN.el.handle.align);
+  assert.equal(snap(49.2), 50); assert.equal(snap(47), 47);
+  const e = applyPreset(DEFAULT_DESIGN, PRESETS[1]);
+  assert.equal(e.el.headline.font, "Playfair Display"); assert.equal(e.el.body.font, "Plus Jakarta Sans"); assert.equal(e.el.headline.size, DEFAULT_DESIGN.el.headline.size);
+});
