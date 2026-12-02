@@ -3,25 +3,30 @@
 // SOSMED › Feed Creator (Tahap 1: satu foto). Text on a photo for Instagram without changing the photo:
 // "Asli" keeps its size and shape; an Instagram ratio only crops (never enlarges). AI Magic uses the
 // workspace's Claude key on the server (creator-api), so no key lives in the browser.
-import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Download, Eye, EyeOff, ImagePlus, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Download, Eye, EyeOff, ImagePlus, Loader2, Redo2, RefreshCw, Sparkles, Undo2 } from "lucide-react";
 import { askAIDocs, AiSetupError } from "./lib/ai";
 import { notify } from "./modules";
 import { STOCK, stockUrl } from "./lib/photos";
-import { applyPreset, BODY_FONTS, cropRect, DEFAULT_DESIGN, drawFeed, FONTS_URL, HEADLINE_FONTS, outputSize, positionPreset, PRESETS, type Align, type Divider, type FeedDesign, type Field, type Ratio } from "./lib/feedtext";
+import { applyPreset, BASE_WEIGHT, cropRect, cssFont, DEFAULT_DESIGN, drawFeed, FONTS, fontUrl, normalizeDesign, outputSize, placeAt, positionPreset, PRESETS, snap, type Align, type Divider, type ElStyle, type FeedDesign, type Field, type Ratio } from "./lib/feedtext";
 
 type Photo = { url: string; name: string; img: HTMLImageElement; w: number; h: number };
 type Idea = { headline: string; body: string; tagline: string };
 const DRAFT_KEY = "forior-feed-draft";
 const LIMIT: Record<Field, number> = { headline: 60, body: 120, tagline: 40, handle: 30 };
-const LABEL: Record<Field, string> = { headline: "Headline", body: "Deskripsi", tagline: "Tagline", handle: "Akun Instagram" };
+const LABEL: Record<Field, string> = { headline: "Judul", body: "Deskripsi", tagline: "Tagline", handle: "Akun Instagram" };
 const RATIOS: [Ratio, string][] = [["asli", "Asli"], ["4:5", "Feed 4:5"], ["1:1", "1:1"], ["3:4", "3:4"], ["9:16", "Story 9:16"]];
 const COLORS = ["#FFFFFF", "#FFF8F0", "#EADBC8", "#C9A86A", "#111111"];
 const DIVIDERS: [Divider, string][] = [["leaf", "❦"], ["line", "•"], ["sparkle", "✦"], ["star", "★"], ["none", "Tanpa"]];
+const SIZE: Record<Field, [number, number]> = { headline: [24, 140], body: [10, 44], tagline: [9, 36], handle: [10, 36] };
+const ALIGNS: [Align, typeof AlignLeft, string][] = [["left", AlignLeft, "kiri"], ["center", AlignCenter, "tengah"], ["right", AlignRight, "kanan"]];
+const POS = ["top-left", "top", "top-right", "middle-left", "middle", "middle-right", "bottom-left", "bottom", "bottom-right"];
+const POS_LABEL = ["Kiri atas", "Atas", "Kanan atas", "Kiri tengah", "Tengah", "Kanan tengah", "Kiri bawah", "Bawah", "Kanan bawah"];
 
-function loadDraft(): FeedDesign {
-  try { const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null"); if (d && typeof d === "object") return { ...DEFAULT_DESIGN, ...d, show: { ...DEFAULT_DESIGN.show, ...d.show }, size: { ...DEFAULT_DESIGN.size, ...d.size } }; } catch { /* first visit */ }
-  return DEFAULT_DESIGN;
+/** Scrolls the font list (not the page) so the chosen font is visible. */
+function showInList(el: HTMLElement | null) {
+  const c = el?.parentElement; if (!el || !c) return;
+  if (el.offsetTop < c.scrollTop || el.offsetTop + el.offsetHeight > c.scrollTop + c.clientHeight) c.scrollTop = el.offsetTop - 4;
 }
 
 function loadImage(url: string, name: string): Promise<Photo> {
@@ -41,35 +46,71 @@ const AI_SYSTEM = `You are the creative director of FORIOR, an interior & archit
 const AI_PROMPT = `Look at this photo and write 4 different text packages for an Instagram overlay.
 Rules: headline at most 5 words, at most 2 lines (use \\n); body one line of 6–9 words; tagline 3 words joined by " • ".
 Also pick the best look and where the text should sit so it does not cover the subject.
-JSON: {"mood":"…","preset":"signature|editorial|sanctuary|minimal|italiana","position":"top-left|top|top-right|middle-left|middle|middle-right|bottom-left|bottom|bottom-right","packages":[{"headline":"…","body":"…","tagline":"…"}]}`;
-const POS = ["top-left", "top", "top-right", "middle-left", "middle", "middle-right", "bottom-left", "bottom", "bottom-right"];
+JSON: {"mood":"…","preset":"signature|editorial|sanctuary|minimal|italiana","position":"${POS.join("|")}","packages":[{"headline":"…","body":"…","tagline":"…"}]}`;
+
+/** Collapsible group in the Desain tab; one open at a time keeps the panel short. */
+function Group({ title, summary, open, onToggle, children }: { title: string; summary: string; open: boolean; onToggle: () => void; children: ReactNode }) {
+  return <div className={`fc-group${open ? " open" : ""}`}>
+    <button type="button" className="fc-group-head" aria-expanded={open} onClick={onToggle}><b>{title}</b><span>{summary}</span><ChevronDown size={17} /></button>
+    {open && <div className="fc-group-body">{children}</div>}
+  </div>;
+}
 
 export function FeedCreatorPage() {
   const [d, setD] = useState<FeedDesign>(DEFAULT_DESIGN);
   const [photo, setPhoto] = useState<Photo | null>(null);
-  const [tab, setTab] = useState<"konten" | "desain" | "simpan">("konten");
+  const [tab, setTab] = useState<"konten" | "desain">("konten");
+  const [group, setGroup] = useState<Field | "layout" | "">("headline");
   const [format, setFormat] = useState<"jpg" | "png">("jpg");
   const [busy, setBusy] = useState<"" | "ai" | "save">("");
   const [ideas, setIdeas] = useState<{ mood: string; list: Idea[] } | null>(null);
-  const [fontsReady, setFontsReady] = useState(false);
+  const [fontTick, setFontTick] = useState(0);
+  const [guide, setGuide] = useState(false);
+  const [, setSize] = useState(0);
   const preview = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null);
   const drag = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
-  const set = (patch: Partial<FeedDesign>) => setD(v => ({ ...v, ...patch }));
+  // Undo/redo: changes within 0.7 s (a drag, a slider) count as one step.
+  const cur = useRef(d); cur.current = d;
+  const hist = useRef<{ past: FeedDesign[]; future: FeedDesign[]; last: number }>({ past: [], future: [], last: 0 });
+  const commit = (next: FeedDesign) => {
+    const h = hist.current, now = Date.now();
+    if (now - h.last > 700) { h.past.push(cur.current); if (h.past.length > 80) h.past.shift(); }
+    h.last = now; h.future = []; setD(next);
+  };
+  const set = (patch: Partial<FeedDesign>) => commit({ ...cur.current, ...patch });
+  const setEl = (f: Field, patch: Partial<ElStyle>) => commit({ ...cur.current, el: { ...cur.current.el, [f]: { ...cur.current.el[f], ...patch } } });
+  const undo = () => { const h = hist.current, p = h.past.pop(); if (p) { h.future.push(cur.current); h.last = 0; setD(p); } };
+  const redo = () => { const h = hist.current, n = h.future.pop(); if (n) { h.past.push(cur.current); h.last = 0; setD(n); } };
 
-  // Fonts for the canvas, and the last design (text and look; the photo is picked again each visit).
+  // Last design (text and look; the photo is picked again each visit) and the font stylesheets.
   useEffect(() => {
-    setD(loadDraft());
-    if (!document.querySelector(`link[href="${FONTS_URL}"]`)) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = FONTS_URL; document.head.appendChild(l); }
-    const fams = [...HEADLINE_FONTS, ...BODY_FONTS];
-    Promise.all(fams.flatMap(f => [document.fonts.load(`400 40px "${f}"`), document.fonts.load(`700 40px "${f}"`)])).catch(() => {}).finally(() => setFontsReady(true));
+    try { setD(normalizeDesign(JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null"))); } catch { /* first visit */ }
+    for (const f of FONTS) { const href = fontUrl(f); if (!document.querySelector(`link[href="${href}"]`)) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = href; document.head.appendChild(l); } }
+    const onResize = () => setSize(s => s + 1);
+    window.addEventListener("resize", onResize); return () => window.removeEventListener("resize", onResize);
   }, []);
-  useEffect(() => { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* storage full or blocked */ } }, [d]);
+  // The untouched default is never written, so it cannot overwrite a saved draft before that draft is read.
+  useEffect(() => { if (d !== DEFAULT_DESIGN) try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* storage full or blocked */ } }, [d]);
   useEffect(() => () => { if (photo?.url.startsWith("blob:")) URL.revokeObjectURL(photo.url); }, [photo]);
+  // Canvas text needs the font file loaded first; redraw once the fonts in use arrive.
+  const fontKey = (Object.values(d.el) as ElStyle[]).map(s => `${s.weight} ${s.font}`).join("|");
+  useEffect(() => {
+    let live = true;
+    Promise.all([...new Set(fontKey.split("|"))].map(k => { const [w, ...n] = k.split(" "); return document.fonts.load(`${w} 40px "${n.join(" ")}"`); })).catch(() => {}).finally(() => { if (live) setFontTick(t => t + 1); });
+    return () => { live = false; };
+  }, [fontKey]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z" || (e.target as HTMLElement)?.closest?.("input,textarea")) return;
+      e.preventDefault(); if (e.shiftKey) redo(); else undo();
+    };
+    window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const crop = photo ? cropRect(photo.w, photo.h, d.ratio, d.cropX, d.cropY) : null;
   const out = crop ? outputSize(crop.sw, crop.sh) : null;
 
-  // Preview: the same drawing as the export, on a canvas the size of the preview box.
+  // Preview: the same drawing as the export, on a canvas the size of the preview box (redrawn every render).
   useEffect(() => {
     if (!photo || !crop || !preview.current || !box.current) return;
     const bw = box.current.clientWidth, bh = box.current.clientHeight || bw * 1.25;
@@ -77,12 +118,7 @@ export function FeedCreatorPage() {
     const cw = Math.round(crop.sw * scale), ch = Math.round(crop.sh * scale);
     preview.current.style.width = `${cw}px`; preview.current.style.height = `${ch}px`;
     drawFeed(preview.current, photo.img, photo.w, photo.h, d, Math.round(cw * dpr), Math.round(ch * dpr));
-  }, [photo, d, crop?.sw, crop?.sh, fontsReady]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    const onResize = () => setD(v => ({ ...v }));
-    window.addEventListener("resize", onResize); return () => window.removeEventListener("resize", onResize);
-  }, []);
+  });
 
   const pick = async (f: File | undefined) => {
     if (!f) return;
@@ -102,12 +138,10 @@ export function FeedCreatorPage() {
       if (!list.length) throw new Error("AI tidak memberi usulan. Coba lagi.");
       setIdeas({ mood: String(j.mood ?? ""), list });
       const preset = PRESETS.find(p => p.id === j.preset), i = POS.indexOf(String(j.position));
-      setD(v => {
-        let n: FeedDesign = { ...v, ...list[0] };
-        if (preset) n = applyPreset(n, preset);
-        if (i >= 0) n = { ...n, ...positionPreset((i % 3) as 0 | 1 | 2, Math.floor(i / 3) as 0 | 1 | 2, n.width) };
-        return n;
-      });
+      let n: FeedDesign = { ...cur.current, ...list[0] };
+      if (preset) n = applyPreset(n, preset);
+      if (i >= 0) n = placeAt(n, (i % 3) as 0 | 1 | 2, Math.floor(i / 3) as 0 | 1 | 2);
+      commit(n);
     } catch (e) {
       notify(e instanceof AiSetupError ? e.message : e instanceof SyntaxError ? "Jawaban AI tidak terbaca. Coba lagi." : e instanceof Error ? e.message : String(e));
     } finally { setBusy(""); }
@@ -130,18 +164,24 @@ export function FeedCreatorPage() {
     } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
   };
 
-  // Drag the text block on the preview.
+  // Drag the text block on the preview; it snaps to the vertical centre line.
   const down = (e: RPointerEvent<HTMLCanvasElement>) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { px: e.clientX, py: e.clientY, x: d.x, y: d.y }; };
   const move = (e: RPointerEvent<HTMLCanvasElement>) => {
     const g = drag.current; if (!g) return;
     const r = e.currentTarget.getBoundingClientRect(), clamp = (v: number) => Math.round(Math.min(97, Math.max(3, v)) * 10) / 10;
-    set({ x: clamp(g.x + ((e.clientX - g.px) / r.width) * 100), y: clamp(g.y + ((e.clientY - g.py) / r.height) * 100) });
+    const x = snap(clamp(g.x + ((e.clientX - g.px) / r.width) * 100));
+    setGuide(x === 50); set({ x, y: clamp(g.y + ((e.clientY - g.py) / r.height) * 100) });
   };
-  const up = () => { drag.current = null; };
+  const up = () => { drag.current = null; setGuide(false); };
 
   const cropAxis = crop && photo ? (crop.sw < photo.w ? "x" : crop.sh < photo.h ? "y" : null) : null;
-  const activePos = useMemo(() => [0, 1, 2].flatMap(r => [0, 1, 2].map(c => ({ c, r, p: positionPreset(c as 0 | 1 | 2, r as 0 | 1 | 2, d.width) }))).find(({ p }) => Math.abs(p.x - d.x) < 1 && Math.abs(p.y - d.y) < 1 && p.align === d.align), [d.x, d.y, d.width, d.align]);
+  const activePos = useMemo(() => {
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) { const p = positionPreset(c as 0 | 1 | 2, r as 0 | 1 | 2, d.width); if (Math.abs(p.x - d.x) < 1 && Math.abs(p.y - d.y) < 1) return r * 3 + c; }
+    return -1;
+  }, [d.x, d.y, d.width]);
+  void fontTick; // re-render (and so redraw) once fonts load
 
+  const fileInput = <input ref={file} type="file" accept="image/*" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = ""; }} />;
   if (!photo) return <div className="module-page fc-page">
     <div className="fc-head"><p>Tambahkan teks ke foto untuk Instagram tanpa mengubah bentuk dan kualitas foto asli.</p></div>
     <section className="panel fc-empty">
@@ -152,7 +192,7 @@ export function FeedCreatorPage() {
         <button className="primary-button" onClick={() => file.current?.click()}><ImagePlus size={15} /> Pilih dari perangkat</button>
         <button className="outline-button" onClick={sample}>Coba dengan foto contoh</button>
       </div>
-      <input ref={file} type="file" accept="image/*" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = ""; }} />
+      {fileInput}
     </section>
   </div>;
 
@@ -162,28 +202,57 @@ export function FeedCreatorPage() {
     {multi ? <textarea id={`fc-${f}`} rows={2} maxLength={LIMIT[f]} value={d[f]} onChange={e => set({ [f]: e.target.value } as Partial<FeedDesign>)} />
       : <input id={`fc-${f}`} maxLength={LIMIT[f]} value={d[f]} onChange={e => set({ [f]: e.target.value } as Partial<FeedDesign>)} />}
   </div>;
-  const slider = (label: string, value: number, min: number, max: number, onChange: (v: number) => void) => <label className="fc-slider"><span>{label}<b>{value}</b></span><input type="range" min={min} max={max} value={value} onChange={e => onChange(Number(e.target.value))} /></label>;
-  const aligns: [Align, typeof AlignLeft, string][] = [["left", AlignLeft, "Rata kiri"], ["center", AlignCenter, "Rata tengah"], ["right", AlignRight, "Rata kanan"]];
+  const slider = (label: string, value: number, min: number, max: number, onChange: (v: number) => void, unit = "") => <label className="fc-slider"><span>{label}<b>{value}{unit}</b></span><input type="range" min={min} max={max} value={value} onChange={e => onChange(Number(e.target.value))} /></label>;
+
+  /** Font · size · alignment · bold · colour for one text element. */
+  const styleControls = (f: Field) => {
+    const s = d.el[f], bold = s.weight >= 600;
+    const normal = f === "headline" ? (PRESETS.find(p => p.id === d.preset)?.headlineWeight ?? BASE_WEIGHT.headline) : BASE_WEIGHT[f];
+    return <>
+      <div className="fc-mini">Font</div>
+      <div className="fc-fonts" role="listbox" aria-label={`Font ${LABEL[f]}`}>{FONTS.map(fo => <button key={fo.name} role="option" aria-selected={s.font === fo.name} className={s.font === fo.name ? "on" : ""} style={{ fontFamily: cssFont(fo.name) }} ref={s.font === fo.name ? showInList : undefined} onClick={() => setEl(f, { font: fo.name })}>{fo.name}</button>)}</div>
+      {slider("Ukuran", s.size, SIZE[f][0], SIZE[f][1], v => setEl(f, { size: v }))}
+      <div className="fc-row">
+        <div className="fc-seg" role="group" aria-label={f === "handle" ? "Posisi" : "Rata teks"}>{ALIGNS.map(([a, I, l]) => <button key={a} aria-label={`${f === "handle" ? "Posisi" : "Rata"} ${l}`} aria-pressed={s.align === a} className={s.align === a ? "on" : ""} onClick={() => setEl(f, { align: a })}><I size={16} /></button>)}</div>
+        <button className={`fc-bold${bold ? " on" : ""}`} aria-pressed={bold} aria-label="Tebal" title="Tebal" onClick={() => setEl(f, { weight: bold ? Math.min(normal, 500) : 700 })}><Bold size={16} /></button>
+        <div className="fc-colors">{COLORS.map(c => <button key={c} aria-label={`Warna ${c}`} className={s.color.toUpperCase() === c ? "on" : ""} style={{ background: c }} onClick={() => setEl(f, { color: c })} />)}
+          <label className="fc-color-pick" aria-label="Warna lain"><input type="color" value={s.color} onChange={e => setEl(f, { color: e.target.value })} /></label></div>
+      </div>
+    </>;
+  };
+  const summary = (f: Field) => d.show[f] ? `${d.el[f].font} · ${d.el[f].size}` : "Disembunyikan";
+  const toggle = (g: typeof group) => setGroup(group === g ? "" : g);
 
   return <div className="module-page fc-page">
     <div className="fc-head">
       <p>Satu foto · teks digambar di resolusi asli</p>
-      <div className="fc-head-actions">
-        <button className="outline-button" onClick={() => file.current?.click()}><RefreshCw size={14} /> Ganti foto</button>
-        <button className="primary-button fc-save-top" onClick={save} disabled={busy === "save"}>{busy === "save" ? <Loader2 size={15} className="lg-spin" /> : <Download size={15} />} Simpan HD</button>
-      </div>
-      <input ref={file} type="file" accept="image/*" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = ""; }} />
+      <button className="outline-button" onClick={() => file.current?.click()}><RefreshCw size={14} /> Ganti foto</button>
+      {fileInput}
     </div>
 
     <div className="fc-grid">
       <section className="panel fc-stage">
-        <div className="fc-ratios" role="group" aria-label="Rasio">{RATIOS.map(([r, l]) => <button key={r} className={d.ratio === r ? "on" : ""} aria-pressed={d.ratio === r} onClick={() => set({ ratio: r })}>{l}</button>)}</div>
-        <div className="fc-canvas-box" ref={box} style={crop ? { aspectRatio: `${crop.sw} / ${crop.sh}` } : undefined}><canvas ref={preview} className="fc-canvas" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Pratinjau. Seret untuk memindahkan teks." /></div>
-        {out && <p className="fc-out">Hasil: <b>{out.w.toLocaleString("id-ID")} × {out.h.toLocaleString("id-ID")} px</b> · {out.reduced ? "diperkecil karena batas browser HP" : d.ratio === "asli" ? "ukuran & bentuk asli" : "dipotong, tidak diperbesar"} · seret teks untuk memindahkan</p>}
+        <div className="fc-stage-top">
+          <div className="fc-ratios" role="group" aria-label="Rasio">{RATIOS.map(([r, l]) => <button key={r} className={d.ratio === r ? "on" : ""} aria-pressed={d.ratio === r} onClick={() => set({ ratio: r })}>{l}</button>)}</div>
+          <div className="fc-history">
+            <button className="icon-button" aria-label="Urungkan (Ctrl+Z)" title="Urungkan (Ctrl+Z)" onClick={undo} disabled={!hist.current.past.length}><Undo2 size={16} /></button>
+            <button className="icon-button" aria-label="Ulangi (Ctrl+Shift+Z)" title="Ulangi (Ctrl+Shift+Z)" onClick={redo} disabled={!hist.current.future.length}><Redo2 size={16} /></button>
+          </div>
+        </div>
+        <div className="fc-canvas-box" ref={box} style={crop ? { aspectRatio: `${crop.sw} / ${crop.sh}` } : undefined}>
+          <canvas ref={preview} className="fc-canvas" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Pratinjau. Seret untuk memindahkan teks." />
+          {guide && <i className="fc-guide" aria-hidden="true" />}
+        </div>
+        {cropAxis && slider(cropAxis === "x" ? "Geser foto ↔" : "Geser foto ↕", Math.round((cropAxis === "x" ? d.cropX : d.cropY) * 100), 0, 100, v => set(cropAxis === "x" ? { cropX: v / 100 } : { cropY: v / 100 }), "%")}
+        <div className="fc-save">
+          {out && <p className="fc-out"><b>{out.w.toLocaleString("id-ID")} × {out.h.toLocaleString("id-ID")} px</b> · {out.reduced ? "diperkecil karena batas browser HP" : d.ratio === "asli" ? "ukuran & bentuk asli" : "dipotong, tidak diperbesar"}</p>}
+          <div className="fc-seg fc-format" role="group" aria-label="Format">{(["jpg", "png"] as const).map(x => <button key={x} aria-pressed={format === x} title={x === "jpg" ? "JPG kualitas 95%" : "PNG tanpa kompresi (file besar)"} className={format === x ? "on" : ""} onClick={() => setFormat(x)}>{x.toUpperCase()}</button>)}</div>
+          <button className="primary-button fc-save-btn" onClick={save} disabled={busy === "save"}>{busy === "save" ? <Loader2 size={15} className="lg-spin" /> : <Download size={15} />} Simpan HD</button>
+        </div>
       </section>
 
       <section className="panel fc-panel">
-        <div className="fc-steps" role="tablist">{(["konten", "desain", "simpan"] as const).map((t, i) => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}><i>{i + 1}</i>{t === "konten" ? "Konten" : t === "desain" ? "Desain" : "Simpan"}</button>)}</div>
+        <div className="fc-steps" role="tablist">{(["konten", "desain"] as const).map((t, i) => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}><i>{i + 1}</i>{t === "konten" ? "Konten" : "Desain"}</button>)}</div>
 
         {tab === "konten" && <div className="fc-body">
           <div className="fc-ai">
@@ -193,43 +262,29 @@ export function FeedCreatorPage() {
           </div>
           {ideas && <div className="fc-ideas">{ideas.list.map((it, i) => <button key={i} className={d.headline === it.headline ? "on" : ""} onClick={() => set(it)}><b>{it.headline.replace("\n", " / ")}</b><span>{it.body}</span></button>)}</div>}
           <div className="fc-sub">Template</div>
-          <div className="fc-presets">{PRESETS.map(p => <button key={p.id} className={d.preset === p.id ? "on" : ""} aria-pressed={d.preset === p.id} onClick={() => setD(v => applyPreset(v, p))} style={{ fontFamily: `"${p.headlineFont}", serif`, fontWeight: p.headlineWeight }}>{p.name}</button>)}</div>
+          <div className="fc-presets">{PRESETS.map(p => <button key={p.id} className={d.preset === p.id ? "on" : ""} aria-pressed={d.preset === p.id} onClick={() => commit(applyPreset(cur.current, p))} style={{ fontFamily: cssFont(p.headlineFont), fontWeight: p.headlineWeight }}>{p.name}</button>)}</div>
           {field("headline", true)}{field("body", true)}{field("tagline")}{field("handle")}
           <button className="primary-button fc-next" onClick={() => setTab("desain")}>Lanjut: Desain →</button>
         </div>}
 
-        {tab === "desain" && <div className="fc-body">
-          <div className="fc-sub">Font headline</div>
-          <div className="fc-chips">{HEADLINE_FONTS.map(f => <button key={f} className={d.headlineFont === f ? "on" : ""} style={{ fontFamily: `"${f}", serif` }} onClick={() => set({ headlineFont: f })}>{f}</button>)}</div>
-          <div className="fc-sub">Font teks</div>
-          <div className="fc-chips">{BODY_FONTS.map(f => <button key={f} className={d.bodyFont === f ? "on" : ""} style={{ fontFamily: `"${f}", sans-serif` }} onClick={() => set({ bodyFont: f })}>{f}</button>)}</div>
-          <div className="fc-sub">Warna teks</div>
-          <div className="fc-colors">{COLORS.map(c => <button key={c} aria-label={`Warna ${c}`} className={d.color.toUpperCase() === c ? "on" : ""} style={{ background: c }} onClick={() => set({ color: c })} />)}
-            <label className="fc-color-pick" aria-label="Warna lain"><input type="color" value={d.color} onChange={e => set({ color: e.target.value })} /></label></div>
-          <div className="fc-sub">Rata teks</div>
-          <div className="fc-chips">{aligns.map(([a, I, l]) => <button key={a} aria-label={l} className={d.align === a ? "on" : ""} onClick={() => set({ align: a })}><I size={16} /></button>)}</div>
-          <div className="fc-sub">Ornamen</div>
-          <div className="fc-chips">{DIVIDERS.map(([v, l]) => <button key={v} className={d.divider === v ? "on" : ""} onClick={() => set({ divider: v })}>{l}</button>)}</div>
-          {slider("Ukuran headline", d.size.headline, 28, 120, v => set({ size: { ...d.size, headline: v } }))}
-          {slider("Ukuran deskripsi", d.size.body, 12, 40, v => set({ size: { ...d.size, body: v } }))}
-          {slider("Ukuran tagline", d.size.tagline, 10, 32, v => set({ size: { ...d.size, tagline: v } }))}
-          {slider("Lebar blok teks", d.width, 30, 94, v => set({ width: v }))}
-          {slider("Bayangan", d.shadow, 0, 90, v => set({ shadow: v }))}
-          <button className="primary-button fc-next" onClick={() => setTab("simpan")}>Lanjut: Simpan →</button>
-        </div>}
-
-        {tab === "simpan" && <div className="fc-body">
-          <div className="fc-sub">Posisi teks</div>
-          <div className="fc-pos">{[0, 1, 2].flatMap(r => [0, 1, 2].map(c => <button key={`${r}${c}`} aria-label={`Posisi ${POS[r * 3 + c]}`} className={activePos?.c === c && activePos?.r === r ? "on" : ""} onClick={() => set(positionPreset(c as 0 | 1 | 2, r as 0 | 1 | 2, d.width))}><i style={{ justifySelf: ["start", "center", "end"][c] }} /></button>))}</div>
-          <div className="fc-sub">Posisi akun Instagram</div>
-          <div className="fc-chips">{aligns.map(([a, I, l]) => <button key={a} aria-label={l} className={d.handleAlign === a ? "on" : ""} onClick={() => set({ handleAlign: a })}><I size={16} /></button>)}</div>
-          <div className="fc-sub">Rasio</div>
-          <div className="fc-chips">{RATIOS.map(([r, l]) => <button key={r} className={d.ratio === r ? "on" : ""} onClick={() => set({ ratio: r })}>{l}</button>)}</div>
-          {cropAxis && slider(cropAxis === "x" ? "Geser foto (kiri ↔ kanan)" : "Geser foto (atas ↕ bawah)", Math.round((cropAxis === "x" ? d.cropX : d.cropY) * 100), 0, 100, v => set(cropAxis === "x" ? { cropX: v / 100 } : { cropY: v / 100 }))}
-          <div className="fc-sub">Format</div>
-          <div className="fc-chips"><button className={format === "jpg" ? "on" : ""} onClick={() => setFormat("jpg")}>JPG 95%</button><button className={format === "png" ? "on" : ""} onClick={() => setFormat("png")}>PNG (tanpa kompresi)</button></div>
-          {out && <p className="fc-result">Hasil: <b>{out.w.toLocaleString("id-ID")} × {out.h.toLocaleString("id-ID")} px</b> · {format.toUpperCase()}{out.reduced ? " · diperkecil karena batas browser HP" : " · kualitas asli"}</p>}
-          <button className="primary-button fc-next" onClick={save} disabled={busy === "save"}>{busy === "save" ? <Loader2 size={15} className="lg-spin" /> : <Download size={15} />} Simpan HD</button>
+        {tab === "desain" && <div className="fc-body fc-groups">
+          <Group title="Judul" summary={summary("headline")} open={group === "headline"} onToggle={() => toggle("headline")}>
+            {styleControls("headline")}
+            <div className="fc-mini">Ornamen di bawah judul</div>
+            <div className="fc-chips">{DIVIDERS.map(([v, l]) => <button key={v} className={d.divider === v ? "on" : ""} aria-pressed={d.divider === v} onClick={() => set({ divider: v })}>{l}</button>)}</div>
+          </Group>
+          <Group title="Deskripsi" summary={summary("body")} open={group === "body"} onToggle={() => toggle("body")}>{styleControls("body")}</Group>
+          <Group title="Tagline" summary={summary("tagline")} open={group === "tagline"} onToggle={() => toggle("tagline")}>
+            {styleControls("tagline")}
+            {slider("Jarak huruf", Math.round(d.taglineSpacing * 100), 0, 40, v => set({ taglineSpacing: v / 100 }))}
+          </Group>
+          <Group title="Akun Instagram" summary={summary("handle")} open={group === "handle"} onToggle={() => toggle("handle")}>{styleControls("handle")}</Group>
+          <Group title="Posisi & tata letak" summary={`${activePos >= 0 ? POS_LABEL[activePos] : "Bebas"} · lebar ${d.width}%`} open={group === "layout"} onToggle={() => toggle("layout")}>
+            <div className="fc-pos">{POS.map((p, i) => { const c = i % 3; return <button key={p} aria-label={`Posisi ${POS_LABEL[i]}`} aria-pressed={activePos === i} className={activePos === i ? "on" : ""} onClick={() => commit(placeAt(cur.current, c as 0 | 1 | 2, Math.floor(i / 3) as 0 | 1 | 2))}><i style={{ justifySelf: ["start", "center", "end"][c] }} /></button>; })}</div>
+            <p className="fc-hint">Atau seret teks langsung di foto. Teks menempel ke garis tengah saat didekatkan.</p>
+            {slider("Lebar blok teks", d.width, 30, 94, v => set({ width: v }), "%")}
+            {slider("Bayangan teks", d.shadow, 0, 90, v => set({ shadow: v }))}
+          </Group>
         </div>}
       </section>
     </div>
