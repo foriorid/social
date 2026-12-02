@@ -1,7 +1,7 @@
 "use client";
 
 // Settings › Anggota tim: invite people to the business workspace, change roles, remove members.
-// Invites produce a hub.forior.id/?invite=… link shared by copy or WhatsApp (no email service needed);
+// Invites produce a app.forior.id/?invite=… link shared by copy or WhatsApp (no email service needed);
 // the link shows "Terima undangan", then "Buat kata sandi", then the person is inside the workspace.
 import { confirmDialog } from "./lib/confirm";
 import { useCallback, useEffect, useState } from "react";

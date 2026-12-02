@@ -1,6 +1,6 @@
 "use client";
 
-// Penawaran › Builder: quotations made as data in Hub, published as hub.forior.id/quote/<slug>/.
+// Penawaran › Builder: quotations made as data in Hub, published as app.forior.id/quote/<slug>/.
 // Drafts live in the workspace store ("quotes"); publishing writes a client-safe <slug>.json to the public
 // Storage bucket `quotes`, with photos under img/<quote id>/. The page itself is rendered by app/lib/quote.ts.
 import { confirmDialog } from "./lib/confirm";

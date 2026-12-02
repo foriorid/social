@@ -96,7 +96,7 @@ function HtmlQuotes() {
 
     <section className="panel">
       <div className="agent-section-heading"><div><h3>Daftar penawaran</h3></div><button className="qt-icon" title="Muat ulang" onClick={load}><RefreshCw size={16} /></button></div>
-      {noServer && <p className="qt-error">Link penawaran hanya jalan di hub.forior.id, tidak di GitHub Pages.</p>}
+      {noServer && <p className="qt-error">Link penawaran hanya jalan di app.forior.id, tidak di GitHub Pages.</p>}
       {items === null ? <p className="x-empty">Memuat…</p> : !items.length ? <p className="x-empty">Belum ada penawaran.</p> :
         <ul className="qt-list">{items.map(i => <li key={i.slug}>
           <FileText size={20} />
