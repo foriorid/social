@@ -3541,11 +3541,17 @@ body:has(.qb-pick) .qb-bottom, body:has(.qb-pick) .qb-fab { display:none; } .qb-
 .fc-row .fc-colors { margin-left:auto; }
 .fc-mini { font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
 .fc-hint { margin:0; font-size:12.5px; color:var(--muted); }
-.fc-fonts { position:relative; display:grid; grid-template-columns:repeat(auto-fill,minmax(128px,1fr)); gap:6px; max-height:150px; overflow-y:auto; padding:2px; scrollbar-width:thin; }
-.fc-fonts button { border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:10px; padding:9px 8px; font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.fc-fonts button.on { border-color:var(--purple); background:var(--lavender); color:#4b2aa8; box-shadow:0 0 0 1px var(--purple); }
+.fc-font { position:relative; }
+.fc-font-btn { width:100%; display:flex; align-items:center; justify-content:space-between; gap:10px; border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:11px; padding:10px 12px; font-size:16px; line-height:1.3; text-align:left; }
+.fc-font-btn svg { flex:none; color:var(--muted); }
+.fc-font-btn[aria-expanded=true] { border-color:var(--purple); box-shadow:0 0 0 2px rgba(135,86,232,.15); }
+.fc-font-list { position:absolute; z-index:30; left:0; right:0; top:calc(100% + 6px); max-height:300px; overflow-y:auto; background:#fff; border:1px solid var(--line); border-radius:12px; box-shadow:0 18px 40px -14px rgba(40,20,80,.35); padding:6px; }
+.fc-font-kind { font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); padding:8px 10px 4px; }
+.fc-font-list button { display:block; width:100%; border:0; background:transparent; color:var(--ink); text-align:left; font-size:17px; line-height:1.35; padding:8px 10px; border-radius:8px; }
+.fc-font-list button:hover { background:#f6f2ff; }
+.fc-font-list button.on { background:var(--lavender); color:#4b2aa8; }
 .fc-groups { gap:8px; }
-.fc-group { border:1px solid var(--line); border-radius:14px; background:#fff; overflow:hidden; }
+.fc-group { border:1px solid var(--line); border-radius:14px; background:#fff; }
 .fc-group.open { border-color:#dccff8; box-shadow:0 6px 20px -12px rgba(70,40,120,.25); }
 .fc-group-head { width:100%; display:flex; align-items:center; gap:10px; border:0; background:transparent; padding:13px 14px; text-align:left; color:var(--ink); }
 .fc-group-head b { font-size:14px; }
@@ -3693,12 +3699,15 @@ html[data-theme="dark"] .fc-pos button.on i { background:#a78bfa !important; }
 html[data-theme="dark"] .fc-empty-ic { background:rgba(135,86,232,.18) !important; color:#c7b2ff !important; }
 html[data-theme="dark"] .fc-colors > button, html[data-theme="dark"] .fc-color-pick { border-color:#1a1625 !important; }
 html[data-theme="dark"] .fc-out b, html[data-theme="dark"] .fc-result b { color:#86efac !important; }
-html[data-theme="dark"] .fc-group, html[data-theme="dark"] .fc-fonts button, html[data-theme="dark"] .fc-bold { background:#221d31 !important; border-color:#2c2640 !important; color:#ece8f6 !important; }
+html[data-theme="dark"] .fc-group, html[data-theme="dark"] .fc-font-btn, html[data-theme="dark"] .fc-bold { background:#221d31 !important; border-color:#2c2640 !important; color:#ece8f6 !important; }
 html[data-theme="dark"] .fc-group.open { border-color:#4a3a78 !important; }
 html[data-theme="dark"] .fc-group-head { color:#ece8f6 !important; }
-html[data-theme="dark"] .fc-fonts button.on { background:rgba(135,86,232,.22) !important; border-color:#8756e8 !important; color:#e9e2f7 !important; }
+html[data-theme="dark"] .fc-font-list button.on { background:rgba(135,86,232,.22) !important; border-color:#8756e8 !important; color:#e9e2f7 !important; }
 html[data-theme="dark"] .fc-bold.on { background:#8756e8 !important; border-color:#8756e8 !important; color:#fff !important; }
 html[data-theme="dark"] .fc-seg { background:#221d31 !important; }
 html[data-theme="dark"] .fc-seg button { color:#a99fc0 !important; }
 html[data-theme="dark"] .fc-seg button.on { background:#2c2640 !important; color:#e9e2f7 !important; }
 html[data-theme="dark"] .fc-save { border-color:#2c2640 !important; }
+html[data-theme="dark"] .fc-font-list { background:#1a1625 !important; border-color:#2c2640 !important; }
+html[data-theme="dark"] .fc-font-list button { color:#ece8f6 !important; }
+html[data-theme="dark"] .fc-font-list button:hover { background:#241e34 !important; }

@@ -23,12 +23,6 @@ const ALIGNS: [Align, typeof AlignLeft, string][] = [["left", AlignLeft, "kiri"]
 const POS = ["top-left", "top", "top-right", "middle-left", "middle", "middle-right", "bottom-left", "bottom", "bottom-right"];
 const POS_LABEL = ["Kiri atas", "Atas", "Kanan atas", "Kiri tengah", "Tengah", "Kanan tengah", "Kiri bawah", "Bawah", "Kanan bawah"];
 
-/** Scrolls the font list (not the page) so the chosen font is visible. */
-function showInList(el: HTMLElement | null) {
-  const c = el?.parentElement; if (!el || !c) return;
-  if (el.offsetTop < c.scrollTop || el.offsetTop + el.offsetHeight > c.scrollTop + c.clientHeight) c.scrollTop = el.offsetTop - 4;
-}
-
 function loadImage(url: string, name: string): Promise<Photo> {
   return new Promise((res, rej) => { const img = new Image(); img.decoding = "async"; img.onload = () => res({ url, name, img, w: img.naturalWidth, h: img.naturalHeight }); img.onerror = () => rej(new Error("Foto tidak bisa dibuka.")); img.src = url; });
 }
@@ -53,6 +47,31 @@ function Group({ title, summary, open, onToggle, children }: { title: string; su
   return <div className={`fc-group${open ? " open" : ""}`}>
     <button type="button" className="fc-group-head" aria-expanded={open} onClick={onToggle}><b>{title}</b><span>{summary}</span><ChevronDown size={17} /></button>
     {open && <div className="fc-group-body">{children}</div>}
+  </div>;
+}
+
+/** Font dropdown: the current font on the button, the full list (grouped, each name in its own font) on click. */
+function FontPicker({ label, value, onChange }: { label: string; value: string; onChange: (font: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null), list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    list.current?.querySelector<HTMLElement>("[aria-selected=true]")?.scrollIntoView({ block: "center" });
+    const away = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", away); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return <div className="fc-font" ref={wrap}>
+    <button type="button" className="fc-font-btn" aria-haspopup="listbox" aria-expanded={open} aria-label={`Font ${label}: ${value}`} onClick={() => setOpen(!open)}>
+      <span style={{ fontFamily: cssFont(value) }}>{value}</span><ChevronDown size={16} />
+    </button>
+    {open && <div className="fc-font-list" role="listbox" aria-label={`Font ${label}`} ref={list}>
+      {(["Serif", "Sans", "Script"] as const).map(kind => <div key={kind} role="group" aria-label={kind}>
+        <div className="fc-font-kind">{kind}</div>
+        {FONTS.filter(f => f.kind === kind).map(f => <button key={f.name} type="button" role="option" aria-selected={f.name === value} className={f.name === value ? "on" : ""} style={{ fontFamily: cssFont(f.name) }} onClick={() => { onChange(f.name); setOpen(false); }}>{f.name}</button>)}
+      </div>)}
+    </div>}
   </div>;
 }
 
@@ -210,7 +229,7 @@ export function FeedCreatorPage() {
     const normal = f === "headline" ? (PRESETS.find(p => p.id === d.preset)?.headlineWeight ?? BASE_WEIGHT.headline) : BASE_WEIGHT[f];
     return <>
       <div className="fc-mini">Font</div>
-      <div className="fc-fonts" role="listbox" aria-label={`Font ${LABEL[f]}`}>{FONTS.map(fo => <button key={fo.name} role="option" aria-selected={s.font === fo.name} className={s.font === fo.name ? "on" : ""} style={{ fontFamily: cssFont(fo.name) }} ref={s.font === fo.name ? showInList : undefined} onClick={() => setEl(f, { font: fo.name })}>{fo.name}</button>)}</div>
+      <FontPicker label={LABEL[f]} value={s.font} onChange={font => setEl(f, { font })} />
       {slider("Ukuran", s.size, SIZE[f][0], SIZE[f][1], v => setEl(f, { size: v }))}
       <div className="fc-row">
         <div className="fc-seg" role="group" aria-label={f === "handle" ? "Posisi" : "Rata teks"}>{ALIGNS.map(([a, I, l]) => <button key={a} aria-label={`${f === "handle" ? "Posisi" : "Rata"} ${l}`} aria-pressed={s.align === a} className={s.align === a ? "on" : ""} onClick={() => setEl(f, { align: a })}><I size={16} /></button>)}</div>
