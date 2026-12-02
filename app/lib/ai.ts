@@ -110,12 +110,12 @@ export type AiDoc = { name: string; kind: "pdf" | "image" | "text"; mediaType: s
  * Reads client documents (PDF, images, text from Word) with Claude. Server only: the files go through the
  * creator-api Edge Function. Haiku by default (≈Rp50 for a 6-page PDF); Sonnet when asked for a closer read.
  */
-export async function askAIDocs({ docs, prompt, model = CHEAP_MODEL, label, maxTokens = 3000 }: { docs: AiDoc[]; prompt: string; model?: string; label: string; maxTokens?: number }): Promise<string> {
+export async function askAIDocs({ docs, prompt, model = CHEAP_MODEL, label, maxTokens = 3000, system: role }: { docs: AiDoc[]; prompt: string; model?: string; label: string; maxTokens?: number; system?: string }): Promise<string> {
   const settings = getSettings();
   if (!isSignedIn() || !readCloudKeys().anthropic) throw new AiSetupError("Analisis dokumen butuh API key Anthropic yang tersimpan di server. Buka Settings → AI & Models.");
   const usage = currentUsage();
   if (settings.budgetIdr > 0 && usage.idr >= settings.budgetIdr) throw new AiSetupError("Batas biaya AI bulan ini sudah tercapai. Naikkan batas di Settings → AI & Models.");
-  const system = `Kamu membantu ${settings.brandName}, studio fotografi & video interior/properti di Indonesia, menyusun penawaran harga dari dokumen kebutuhan klien. Jawab dalam bahasa Indonesia.`;
+  const system = role ?? `Kamu membantu ${settings.brandName}, studio fotografi & video interior/properti di Indonesia, menyusun penawaran harga dari dokumen kebutuhan klien. Jawab dalam bahasa Indonesia.`;
   try {
     const r = await callServer<{ text: string; stop_reason: string; usage: { input_tokens: number; output_tokens: number } }>("ai", { model, system, prompt, maxTokens, documents: docs });
     const idr = costIdr(model, r.usage.input_tokens, r.usage.output_tokens, settings.usdToIdr);

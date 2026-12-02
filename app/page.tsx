@@ -9,7 +9,7 @@ import {
   Search, Send, Settings, Sparkles, Target, Users, Video, X, Youtube,
   ChartNoAxesCombined, Clock3, Layers3, BriefcaseBusiness, TrendingUp, Bookmark,
   Hash, Eye, Flame, LayoutGrid, Sun, Moon, WandSparkles, PlusCircle, ChevronRight, Filter, CirclePlay,
-  MessageSquareText, ChartLine, Lightbulb as LightbulbIcon, Cloud, Database, UploadCloud, Music2, UserCircle2, UserPlus, History, ShieldCheck, Info, ExternalLink, FolderPlus, AtSign, Zap, Images, LogOut, ClipboardList, CalendarClock
+  MessageSquareText, ChartLine, Lightbulb as LightbulbIcon, Cloud, Database, UploadCloud, Music2, UserCircle2, UserPlus, History, ShieldCheck, Info, ExternalLink, FolderPlus, AtSign, Zap, Images, LogOut, ClipboardList, CalendarClock, Type
 } from "lucide-react";
 
 import { AiButton, AiCostBadge, AiError, ApiSettingsTab, ApprovalList, InboxLeadsPage, ModelRouterPanel, notify, runAgentTask, useAI, useCloud } from "./modules";
@@ -30,6 +30,7 @@ import { AutoDmPage } from "./autodm";
 import { StudioPage } from "./studio";
 import { DeliveryPage } from "./delivery";
 import { navigate, slugOf, useRoute } from "./lib/hashnav";
+import { FeedCreatorPage } from "./feed-creator";
 import { useTheme } from "./lib/theme";
 import { useQuoteSignals } from "./quote-builder";
 import type { Quote } from "./lib/quote";
@@ -42,13 +43,14 @@ import { greeting } from "./lib/dashboard";
 type Platform = "All channels" | "Instagram" | "TikTok" | "YouTube";
 type Range = "Last 7 Days" | "Last 30 Days" | "Last 90 Days";
 
-type NavItem = { name: string; icon: typeof Home; label?: string; child?: boolean; soon?: boolean };
+type NavItem = { name: string; icon: typeof Home; label?: string; child?: boolean; soon?: boolean; fresh?: boolean };
 /** Menu per workspace: the personal brand gets social tools; FORIOR puts its client work, in workflow order, under Dashboard. */
 function navGroupsFor(kind: "personal" | "business" | undefined, role?: string): { label: string; items: NavItem[]; flat?: boolean }[] {
   // Make → produce → store first; insight and automation after. Research and Analytics share one "Insight" page.
   const sosmed: NavItem[] = [
     { name: "Content Plan", icon: CalendarDays },
     { name: "Production Studio", icon: Clapperboard },
+    { name: "Feed Creator", icon: Type, fresh: true },
     { name: "Asset Library", icon: ImageIcon },
     { name: "Research & Insight", icon: Compass, label: "Insight" },
     { name: "AI Agent Team", icon: Sparkles },
@@ -398,7 +400,7 @@ function AppShell() {
             const open = navOpen === group.label;
             const renderItem = (item: NavItem) => { const Icon = item.icon; return (
               <button key={item.name} className={`nav-item${item.child ? " child" : ""} ${activeNav === item.name || (item.name === "Research & Insight" && activeNav === "Analytics") ? "active" : ""}`} onClick={() => { setActiveNav(item.name); setMobileNav(false); }}>
-                <Icon size={item.child ? 16 : 18} strokeWidth={1.8} /><span>{item.label ?? item.name}</span>{item.soon && <em className="nav-soon">Segera</em>}
+                <Icon size={item.child ? 16 : 18} strokeWidth={1.8} /><span>{item.label ?? item.name}</span>{item.soon && <em className="nav-soon">Segera</em>}{item.fresh && <em className="nav-soon nav-new">Baru</em>}
               </button>
             ); };
             // Single-item groups (Dashboard) stay as a plain item; multi-item groups collapse.
@@ -477,14 +479,14 @@ function AppShell() {
           </div>
         </header>
 
-        {activeNav !== "Dashboard" && activeNav !== "Research & Insight" && activeNav !== "Content Plan" && activeNav !== "Production Studio" && activeNav !== "Photo Delivery" && activeNav !== "Photo Planner" && activeNav !== "Calendar" && activeNav !== "Feed & Carousel" && activeNav !== "Reels & Video" && activeNav !== "Templates" && activeNav !== "Asset Library" && activeNav !== "AI Agent Team" && activeNav !== "Analytics" && activeNav !== "Asset Library" && activeNav !== "Settings" && activeNav !== "Automation" && activeNav !== "Auto DM" && activeNav !== "Inbox & Leads" && activeNav !== "Penawaran" && (
+        {activeNav !== "Dashboard" && activeNav !== "Research & Insight" && activeNav !== "Content Plan" && activeNav !== "Production Studio" && activeNav !== "Feed Creator" && activeNav !== "Photo Delivery" && activeNav !== "Photo Planner" && activeNav !== "Calendar" && activeNav !== "Feed & Carousel" && activeNav !== "Reels & Video" && activeNav !== "Templates" && activeNav !== "Asset Library" && activeNav !== "AI Agent Team" && activeNav !== "Analytics" && activeNav !== "Asset Library" && activeNav !== "Settings" && activeNav !== "Automation" && activeNav !== "Auto DM" && activeNav !== "Inbox & Leads" && activeNav !== "Penawaran" && (
           <div className="section-notice">
             <div><b>{activeNav}</b><span>Preview navigasi — modul ini akan dikembangkan pada tahap berikutnya.</span></div>
             <button onClick={() => setActiveNav("Dashboard")}>Kembali ke Dashboard <ArrowRight size={15} /></button>
           </div>
         )}
 
-        {activeNav === "Research & Insight" || activeNav === "Analytics" ? <><InsightTabs active={activeNav} go={setActiveNav} />{activeNav === "Analytics" ? <AnalyticsPage onAddToPlan={(idea)=>{addIdea(idea);notify("Ide masuk ke inbox ide di Content Plan.");setActiveNav("Content Plan");}} /> : <ResearchPage />}</> : activeNav === "Auto DM" ? <AutoDmPage /> : activeNav === "Content Plan" ? <ContentPlanPage target={planTarget} onTargetDone={()=>setPlanTarget(null)} onOpenStudio={(campaignId,day)=>{setStudioTarget({campaignId,day});setActiveNav("Production Studio");}} onShare={(data)=>{const token=btoa(unescape(encodeURIComponent(JSON.stringify(data))));const link=window.location.origin+window.location.pathname+"#share="+token;navigator.clipboard?.writeText(link);window.open(link,"_blank","noopener,noreferrer");}} /> : activeNav === "AI Agent Team" ? <AgentsPage /> : activeNav === "Asset Library" ? <AssetLibraryPage /> : activeNav === "Inbox & Leads" ? <InboxLeadsPage /> : activeNav === "Automation" ? <div className="module-page automation-simple"><section className="panel automation-simple-card"><span className="automation-simple-icon"><Zap size={24}/></span><div><h2>Automation</h2><p>Atur pengingat dan workflow sederhana. Trigger otomatis akan diaktifkan setelah backend tersedia.</p></div><button className="primary-button" onClick={()=>setQuickAction("Create automation")}><Plus size={14}/> New automation</button></section><div className="automation-simple-grid"><article><Clock3 size={18}/><b>Content reminder</b><p>Pengingat jadwal konten yang akan tayang.</p><span>Coming soon</span></article><article><MessageCircle size={18}/><b>Approval reminder</b><p>Pengingat untuk brief yang menunggu review.</p><span>Coming soon</span></article></div></div> : activeNav === "Penawaran" ? <QuotePage /> : activeNav === "Settings" ? <SettingsPage /> : activeNav === "Photo Delivery" ? <DeliveryPage /> : activeNav === "Photo Planner" ? <PhotoPlannerPage openGallery={openGallery} /> : activeNav === "Calendar" ? <CalendarPage go={setActiveNav} openGallery={openGallery} /> : activeNav === "Dashboard" && isBiz ? <BusinessDashboard go={setActiveNav} openGallery={openGallery} /> : activeNav === "Production Studio" ? <StudioPage target={studioTarget} onOpenPlan={(ref)=>{setPlanTarget(ref ?? null);setActiveNav("Content Plan");}} /> : <div className="dashboard-content">
+        {activeNav === "Research & Insight" || activeNav === "Analytics" ? <><InsightTabs active={activeNav} go={setActiveNav} />{activeNav === "Analytics" ? <AnalyticsPage onAddToPlan={(idea)=>{addIdea(idea);notify("Ide masuk ke inbox ide di Content Plan.");setActiveNav("Content Plan");}} /> : <ResearchPage />}</> : activeNav === "Auto DM" ? <AutoDmPage /> : activeNav === "Feed Creator" ? <FeedCreatorPage /> : activeNav === "Content Plan" ? <ContentPlanPage target={planTarget} onTargetDone={()=>setPlanTarget(null)} onOpenStudio={(campaignId,day)=>{setStudioTarget({campaignId,day});setActiveNav("Production Studio");}} onShare={(data)=>{const token=btoa(unescape(encodeURIComponent(JSON.stringify(data))));const link=window.location.origin+window.location.pathname+"#share="+token;navigator.clipboard?.writeText(link);window.open(link,"_blank","noopener,noreferrer");}} /> : activeNav === "AI Agent Team" ? <AgentsPage /> : activeNav === "Asset Library" ? <AssetLibraryPage /> : activeNav === "Inbox & Leads" ? <InboxLeadsPage /> : activeNav === "Automation" ? <div className="module-page automation-simple"><section className="panel automation-simple-card"><span className="automation-simple-icon"><Zap size={24}/></span><div><h2>Automation</h2><p>Atur pengingat dan workflow sederhana. Trigger otomatis akan diaktifkan setelah backend tersedia.</p></div><button className="primary-button" onClick={()=>setQuickAction("Create automation")}><Plus size={14}/> New automation</button></section><div className="automation-simple-grid"><article><Clock3 size={18}/><b>Content reminder</b><p>Pengingat jadwal konten yang akan tayang.</p><span>Coming soon</span></article><article><MessageCircle size={18}/><b>Approval reminder</b><p>Pengingat untuk brief yang menunggu review.</p><span>Coming soon</span></article></div></div> : activeNav === "Penawaran" ? <QuotePage /> : activeNav === "Settings" ? <SettingsPage /> : activeNav === "Photo Delivery" ? <DeliveryPage /> : activeNav === "Photo Planner" ? <PhotoPlannerPage openGallery={openGallery} /> : activeNav === "Calendar" ? <CalendarPage go={setActiveNav} openGallery={openGallery} /> : activeNav === "Dashboard" && isBiz ? <BusinessDashboard go={setActiveNav} openGallery={openGallery} /> : activeNav === "Production Studio" ? <StudioPage target={studioTarget} onOpenPlan={(ref)=>{setPlanTarget(ref ?? null);setActiveNav("Content Plan");}} /> : <div className="dashboard-content">
           <section className="metrics-row">
             {metrics.map((metric) => {
               const Icon = metric.icon;
