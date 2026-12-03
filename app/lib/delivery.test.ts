@@ -168,18 +168,36 @@ test("discord: messages only for client actions that matter, with notes and link
   assert.ok(!d.DISCORD_WEBHOOK.test("https://evil.example/api/webhooks/1/x"));
 });
 
-test("discord: Draft and Done ping the admin with the client link on its own line", async () => {
+test("discord: editing is FYI, draft and final ping the admin with the client link on its own line", async () => {
   const d = await import("../../supabase/functions/gallery/delivery.ts");
   const links = { hub: "https://app.forior.id/#/photo-delivery/r1", client: "https://app.forior.id/gallery/villa/" };
   const g = { ...d.newGallery({ id: "g", slug: "villa", title: "Villa Kirana" }), client: { company: "Kirana" }, feedbackByDate: "2026-12-17" };
-  assert.equal(d.discordPhaseMessage({ ...g, phase: "Editing Progress" }, links, []), null);
+  const e = d.discordPhaseMessage(g, "editing", links, ["123456789012345678"], "Raka");
+  assert.match(e.content!, /^✂️ \*\*Raka\*\* mulai edit foto/);
+  assert.deepEqual(e.allowed_mentions, { parse: [], users: [] });
   assert.deepEqual(d.discordMentions("<@123456789012345678>, 223456789012345678 x 123456789012345678"), ["123456789012345678", "223456789012345678"]);
-  const m = d.discordPhaseMessage({ ...g, phase: "Client Review" }, links, ["123456789012345678"])!;
+  const m = d.discordPhaseMessage(g, "draft", links, ["123456789012345678"]);
   assert.match(m.content!, /^<@123456789012345678> 📤 Foto \*\*draft\*\*/);
   assert.match(m.content!, /review sampai 17 Des 2026/);
   assert.ok(m.content!.endsWith("\nhttps://app.forior.id/gallery/villa/"));
   assert.deepEqual(m.allowed_mentions, { parse: [], users: ["123456789012345678"] });
-  assert.match(d.discordPhaseMessage({ ...g, phase: "Done" }, links, [])!.content!, /^🎉 Foto \*\*final\*\*/);
+  assert.match(d.discordPhaseMessage(g, "final", links, [])!.content!, /^📦 File \*\*final\*\* sudah siap diunduh/);
+});
+
+test("discord: Edit + RAW picks are one message; new project thread pings members", async () => {
+  const d = await import("../../supabase/functions/gallery/delivery.ts");
+  const links = { hub: "h", client: "c" };
+  const g = { ...d.newGallery({ id: "g", slug: "villa", title: "Villa" }), rawSelectionLimit: 2 };
+  const s1 = d.applyClientAction(g, { action: "submit" }, "x");
+  assert.equal(d.discordMessage(g, s1, { action: "submit" }, links), null);
+  const s2 = d.applyClientAction(s1, { action: "submit-raw" }, "x");
+  assert.match(d.discordMessage(s1, s2, { action: "submit-raw" }, links)!.embeds![0].description, /foto Edit · \*\*0\*\* foto RAW \(kuota 2\)/);
+  const plain = { ...g, rawSelectionLimit: 0 };
+  assert.ok(d.discordMessage(plain, d.applyClientAction(plain, { action: "submit" }, "x"), { action: "submit" }, links));
+  const p = d.discordProjectMessage(g, links, ["123456789012345678"]);
+  assert.equal(p.content, "<@123456789012345678>");
+  assert.deepEqual(d.discordProjectMessage(g, links, "everyone").allowed_mentions, { parse: ["everyone"], users: [] });
+  assert.equal(d.discordProjectMessage(g, links).content, undefined);
 });
 
 test("discord threads: city codes, thread names, month channels, pasted links", async () => {

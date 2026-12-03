@@ -337,13 +337,15 @@ export const DISCORD_MENTION_KEY = "discordMention";
 export const DISCORD_GUILD_KEY = "discordGuild";
 const dateId = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T00:00:00Z`).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "");
 /** First message in a new project thread. */
-export function discordProjectMessage(g: Gallery, links: { hub: string; client: string }): DiscordPayload {
+export function discordProjectMessage(g: Gallery, links: { hub: string; client: string }, ping: string[] | "everyone" = []): DiscordPayload {
   const t = ymd(g.shootDate);
   const when = t ? `${HARI[new Date(Date.UTC(t.y, t.m - 1, t.d)).getUTCDay()]}, ${t.d} ${BLN[t.m - 1]} ${t.y}${/T(\d{2}:\d{2})/.exec(g.shootDate ?? "")?.[1] ? ` · ${/T(\d{2}:\d{2})/.exec(g.shootDate!)![1]}` : ""}` : "";
   const who = [g.client?.company, g.client?.contact].filter(Boolean).join(" · ");
   const lines = [[when && `Shoot **${when}**`, g.city, `${KIND_LABEL[g.kind ?? "PH"]} (${g.kind ?? "PH"})`].filter(Boolean).join(" · ")];
   if (who) lines.push(`Klien: ${who}`);
-  return { embeds: [{ title: cut(`📁 Project baru · ${g.title}`, 250), url: links.hub, description: lines.join("\n"), color: 0x8756e8, footer: { text: "FORIOR Workspace · Projects" }, timestamp: new Date().toISOString() }], components: discordButtons(links) };
+  // Mentioning someone in a thread adds them to it, so the whole team gets its notifications.
+  const content = ping === "everyone" ? "@everyone" : ping.map(id => `<@${id}>`).join(" ");
+  return { ...(content ? { content, allowed_mentions: ping === "everyone" ? { parse: ["everyone"], users: [] } : { parse: [], users: ping } } : {}), embeds: [{ title: cut(`📁 Project baru · ${g.title}`, 250), url: links.hub, description: lines.join("\n"), color: 0x8756e8, footer: { text: "FORIOR Workspace · Projects" }, timestamp: new Date().toISOString() }], components: discordButtons(links) };
 }
 /** Sends to the project's thread through the bot when it has one, else to the channel webhook (#lobby). Never throws. */
 export async function sendDiscord(payload: DiscordPayload, to: { thread?: string | null; bot?: string | null; webhook?: string | null }, f: typeof fetch = fetch): Promise<"thread" | "webhook" | null> {
@@ -362,15 +364,20 @@ export async function sendDiscord(payload: DiscordPayload, to: { thread?: string
   } catch (e) { console.error("discord", e); }
   return null;
 }
-/** Team message when the editor moves a project to Draft (Client Review) or Done: pings the admin, with the client link on its own line to copy. */
-export function discordPhaseMessage(g: Gallery, links: { hub: string; client: string }, mentions: string[]): DiscordPayload | null {
-  const draft = g.phase === "Client Review";
-  if (!draft && g.phase !== "Done") return null;
-  const n = draft ? g.draftPhotos.length : g.finalPhotos.length, until = dateId(draft ? g.feedbackByDate : g.downloadExpiry);
+export type DiscordStage = "editing" | "draft" | "final";
+/** Team message for the editor's steps: started editing (FYI, no ping), draft ready for review, final ready to download (both ping the admin, client link on its own line to copy). */
+export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hub: string; client: string }, mentions: string[], editor = ""): DiscordPayload {
   const who = [g.client?.company, g.client?.contact].filter(Boolean).join(" · ");
+  if (stage === "editing") {
+    const n = g.previewPhotos.filter(p => p.selected).length;
+    const line = [`**${cut(g.title, 120)}**`, who && cut(who, 120), n ? `${n} foto pilihan` : ""].filter(Boolean).join(" · ");
+    return { content: `✂️ ${editor ? `**${cut(editor, 60)}** mulai` : "Mulai"} edit foto — status **Editing Progress**.\n${line}`, flags: 4, components: discordButtons(links), allowed_mentions: { parse: [], users: [] } };
+  }
+  const draft = stage === "draft";
+  const n = draft ? g.draftPhotos.length : g.finalPhotos.length, until = dateId(draft ? g.feedbackByDate : g.downloadExpiry);
   const ping = mentions.map(id => `<@${id}>`).join(" ");
   const lines = [
-    `${ping ? `${ping} ` : ""}${draft ? "📤 Foto **draft** siap dikirim ke klien untuk review." : "🎉 Foto **final** siap dikirim ke klien."}`,
+    `${ping ? `${ping} ` : ""}${draft ? "📤 Foto **draft** siap dikirim ke klien untuk review." : "📦 File **final** sudah siap diunduh klien."}`,
     [`**${cut(g.title, 120)}**`, who && cut(who, 120), n ? `${n} foto ${draft ? "draft" : "final"}` : "", until ? `${draft ? "review sampai" : "unduhan sampai"} ${until}` : ""].filter(Boolean).join(" · "),
     "", "Link untuk klien:", links.client
   ];
@@ -383,11 +390,13 @@ export function discordMessage(before: Gallery, after: Gallery, a: ClientAction,
   const picked = after.previewPhotos.filter(p => p.selected).length, limit = Number(after.selectionLimit) || 0;
   switch (a.action) {
     case "submit":
-      head = "📸 Klien mengirim pilihan foto Edit"; lines.push(`**${picked}** foto dipilih${limit ? ` dari kuota ${limit}` : ""}.`);
-      if ((Number(after.rawSelectionLimit) || 0) > 0) lines.push("Berikutnya klien memilih foto RAW."); else lines.push("Siap masuk editing.");
+      // Edit + RAW picks are one package: with a RAW quota the single message goes out on submit-raw.
+      if ((Number(after.rawSelectionLimit) || 0) > 0) return null;
+      head = "📸 Klien mengirim pilihan foto"; lines.push(`**${picked}** foto Edit dipilih${limit ? ` dari kuota ${limit}` : ""}.`, "Siap masuk editing.");
       break;
     case "submit-raw":
-      head = "📸 Klien mengirim pilihan foto RAW"; lines.push(`**${after.previewPhotos.filter(p => p.rawSelected).length}** foto RAW · **${picked}** foto Edit. Pemilihan selesai.`); break;
+      head = "📸 Klien mengirim pilihan foto";
+      lines.push(`**${picked}** foto Edit${limit ? ` (kuota ${limit})` : ""} · **${after.previewPhotos.filter(p => p.rawSelected).length}** foto RAW${after.rawSelectionLimit ? ` (kuota ${after.rawSelectionLimit})` : ""}.`, "Pemilihan selesai, siap masuk editing."); break;
     case "addon": {
       const ad = (after.quotaAddons ?? [])[(after.quotaAddons ?? []).length - 1]; color = 0xf59e0b;
       head = "➕ Klien menambah kuota foto edit";
