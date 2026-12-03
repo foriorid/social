@@ -29,7 +29,7 @@ async function discordApi<T>(bot: string, path: string, body?: unknown, method =
 }
 class DiscordError extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
 /** Bot permissions the invite link asks for: view, send, embed links, read history, manage channels (month channels), create public threads, send in threads. */
-const BOT_PERMISSIONS = (1024n + 2048n + 16384n + 65536n + 16n + (1n << 35n) + (1n << 38n)).toString();
+const BOT_PERMISSIONS = (1024n + 2048n + 16384n + 65536n + 16n + (1n << 17n) + (1n << 35n) + (1n << 38n)).toString();
 const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -103,7 +103,7 @@ Deno.serve(async req => {
         return json({ ok: true });
       }
       case "discord.phase": {
-        // The editor moved a project to Draft (Client Review) or Done: tell the admin(s) on Discord with the client link.
+        // The editor started editing (FYI), or loaded the draft / final photos: tell the admin(s) on Discord with the client link.
         const rowId = String(body.rowId ?? "");
         if (!UUID.test(rowId)) return fail("input", "Project tidak dikenal.");
         const [row] = await sql`select data from public.galleries where id = ${rowId}::uuid and workspace_id = ${ws}::uuid`;
@@ -112,8 +112,10 @@ Deno.serve(async req => {
         const [webhook, bot] = await Promise.all([secret(ws, "discord_webhook"), g.discord?.id ? secret(ws, "discord_bot") : null]);
         if (!webhook && !bot) return json({ ok: false, skipped: "no_discord" });
         const [m] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_MENTION_KEY} limit 1`;
-        const msg = discordPhaseMessage(g, links(rowId, g), discordMentions(m?.value));
-        if (!msg) return json({ ok: false, skipped: "phase" });
+        const stage = String(body.stage ?? "");
+        if (stage !== "editing" && stage !== "draft" && stage !== "final") return fail("input", "Tahap tidak dikenal.");
+        const editor = String(who.user.user_metadata?.display_name || who.user.email?.split("@")[0] || "");
+        const msg = discordPhaseMessage(g, stage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor);
         const sent = await sendDiscord(msg, { thread: g.discord?.id, bot, webhook });
         if (!sent) return fail("upstream", "Discord menolak pesan. Cek bot / webhook di Settings › Integrasi.", 502);
         return json({ ok: true, sent });
@@ -160,7 +162,10 @@ Deno.serve(async req => {
           }
           const made = await discordApi<{ id: string; name: string }>(bot, `/channels/${target.id}/threads`, { name, type: 11, auto_archive_duration: 10080 });
           thread = { id: made.id, name: made.name, guild };
-          await sendDiscord(discordProjectMessage(g, links(rowId, g)), { thread: made.id, bot });
+          // Ping every member so all of them join the thread. Listing members needs the Server Members Intent; without it fall back to @everyone.
+          const members = await discordApi<{ user: { id: string; bot?: boolean } }[]>(bot, `/guilds/${guild}/members?limit=1000`).catch(() => null);
+          const ids = members?.filter(x => !x.user.bot).map(x => x.user.id) ?? [];
+          await sendDiscord(discordProjectMessage(g, links(rowId, g), ids.length && ids.length <= 80 ? ids : "everyone"), { thread: made.id, bot });
         }
         await sql`update public.galleries set data = jsonb_set(data, '{discord}', ${sql.json(thread as never)}), updated_at = now() where id = ${rowId}::uuid`;
         return json({ discord: thread });

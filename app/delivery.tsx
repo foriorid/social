@@ -416,11 +416,17 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
     const action = g.phase === "Client Review" || g.phase === "Revision" ? "me-review hasil editan" : g.phase === "Done" ? "mengunduh foto final Anda" : "memilih foto favorit Anda";
     window.open(`https://wa.me/${num}?text=${encodeURIComponent(`Halo ${g.client?.contact || ""}, galeri foto FORIOR "${g.title}" sudah siap. Silakan buka tautan ini untuk ${action}: ${link}`)}`, "_blank", "noopener");
   };
+  const tellDiscord = (stage: string) => callServer("discord.phase", { rowId: row.id, stage }).catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
   const load = (type: FolderType) => async (url: string) => {
     try {
       const files = await listSectioned(url);
-      if (!(await onSave(withFolder(g, type, url, files)))) return false;
-      notify(`${files.length} foto ${SET_LABEL[type].toLowerCase()} dimuat dari Google Drive.`); setSet(type); setFilter("all"); setTab("galeri");
+      // Loading the draft moves the project to Client Review, loading the final to Done; both tell the admin on Discord.
+      const to = files.length && type === "draft" && PHASES.indexOf(g.phase) < PHASES.indexOf("Client Review") ? "Client Review" : files.length && type === "final" && g.phase !== "Done" ? "Done" : null;
+      const next = withFolder(to ? setPhase(g, to) : g, type, url, files);
+      if (!(await onSave(next))) return false;
+      notify(`${files.length} foto ${SET_LABEL[type].toLowerCase()} dimuat dari Google Drive.${to ? ` Tahap diubah ke ${PHASE_SHORT[to]}.` : ""}`); setSet(type); setFilter("all"); setTab("galeri");
+      const first = type === "draft" ? !g.draftPhotos.length : type === "final" ? !g.finalPhotos.length : false;
+      if (files.length && (to || first) && (type === "draft" || type === "final")) tellDiscord(type);
       return true;
     } catch (e) { notify(e instanceof Error ? e.message : String(e)); return false; }
   };
@@ -429,8 +435,9 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
     const ok = await onSave(setPhase(g, p));
     if (!ok) return;
     notify(`Tahap diubah ke ${PHASE_SHORT[p as Phase] ?? p}.`);
-    // Draft and Done: ping the admin on Discord with the client link (skipped quietly when no webhook is set).
-    if (p !== g.phase && (p === "Client Review" || p === "Done")) callServer("discord.phase", { rowId: row.id }).catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
+    // Started editing (FYI), Draft and Done (ping the admin with the client link); skipped quietly without Discord.
+    const stage = { "Editing Progress": "editing", "Client Review": "draft", Done: "final" }[p as string];
+    if (p !== g.phase && stage) tellDiscord(stage);
   };
   const resolve = (id: string, status: "Open" | "Resolved") => onSave({ ...g, revisions: g.revisions.map(r => (r.id === id ? { ...r, status } : r)) });
 
