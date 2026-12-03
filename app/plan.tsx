@@ -1,11 +1,13 @@
 "use client";
 
 // Content Plan: pick a client and a batch, see its content as a calendar, timeline or list, and open one
-// content item into Brief / Storyboard / Desain. Clients are plan.accounts and batches are plan.campaigns.
+// content item into Brief + Storyboard (Reels) or Brief + Desain (Feed, Carousel). Clients are plan.accounts and batches are plan.campaigns.
 import { confirmDialog } from "./lib/confirm";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Palette, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock, Code2, Copy, FileText, Film, Image as ImageIcon, Layers3, List, MoreHorizontal, Pencil, Play, Plus, Printer, Search, Send, Share2, Sparkles, Trash2, Users, X, Zap } from "lucide-react";
-import { DriveBrowser } from "./assets";
+import { driveThumb } from "./assets";
+import { BRIEF_GOALS, ctaFor, joinCaption, parseRef, splitCaption } from "./lib/brief";
+import { photosFor } from "./lib/stock";
 import { enqueue, enqueueCampaign } from "./agents";
 import { KIND_LABEL, PIPELINE, STAGES, clock, dateOf, isVideo, monthGrid, nextStep, sceneTimes, secOf, stageKey, stageOf, type Stage } from "./lib/flow";
 import { addApproval, useIdeas, useStored, useTasks, writeStored, type Task } from "./lib/store";
@@ -34,7 +36,14 @@ const SLIDE_PRESETS: { name: string; hint: string; slides: [string, string, stri
 const DAYS = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 const targetOf = (c: CampaignData) => c.target ?? 30;
-const thumbOf = (x: CampaignContent, c: CampaignData) => x.assets?.find(a => a.kind === "Foto")?.thumb ?? x.board?.find(s => s.image)?.image ?? c.cover;
+/** Thumbnail: the one picked, else a linked photo, a storyboard picture, the stock photo matching the title, then the campaign cover. */
+const thumbOf = (x: CampaignContent, c: CampaignData) => {
+  if (x.thumb) return x.thumb;
+  const own = x.assets?.find(a => a.kind === "Foto")?.thumb ?? x.board?.find(s => s.image)?.image;
+  if (own) return own;
+  const hit = c.stock?.files.length ? photosFor(x.title, c.stock.files)[0] : undefined;
+  return hit ? driveThumb(hit.id, 600) : c.cover;
+};
 const coverOf = (c: CampaignData) => c.items.flatMap(x => x.assets ?? []).find(a => a.kind === "Foto")?.thumb ?? c.cover;
 const shortDate = (iso: string | null) => { if (!iso) return "Belum dijadwalkan"; const d = new Date(iso + "T00:00:00"); return `${DAYS[(d.getDay() + 6) % 7]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`; };
 const longDate = (iso?: string) => { if (!iso) return ""; const d = new Date(iso + "T00:00:00"); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
@@ -47,12 +56,14 @@ type Row = { c: CampaignData; x: CampaignContent };
 function Fmt({ f }: { f: CampaignContent["format"] }) { const I = FORMAT_ICON[f]; return <em className={`cx-fmt cx-f-${f.toLowerCase()}`}><I size={13} /> {f}</em>; }
 function StagePill({ s }: { s: Stage }) { return <em className={`cx-stage cx-s-${stageKey(s)}`}>{s}</em>; }
 
-function Field({ label, value, onChange, rows = 2, placeholder }: { label: string; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string }) {
-  const id = "f-" + label.replace(/\W+/g, "-").toLowerCase();
-  return <div className="cx-field"><label htmlFor={id}>{label}</label><textarea id={id} rows={rows} value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)} /></div>;
+/** Caption and hashtags edited as one text; kept local while typing so trailing lines are not eaten. */
+function CaptionField({ caption, hashtags, onChange }: { caption: string; hashtags?: string; onChange: (v: { caption: string; hashtags: string }) => void }) {
+  const joined = joinCaption(caption, hashtags);
+  const [text, setText] = useState(joined);
+  useEffect(() => { const cur = splitCaption(text); if (joinCaption(cur.caption, cur.hashtags) !== joined) setText(joined); }, [joined]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <AutoText aria-label="Caption dan hashtag" className="cx-caption" rows={6} value={text} placeholder={"Caption…\n\n#hashtag #lainnya"} onChange={e => { setText(e.target.value); onChange(splitCaption(e.target.value)); }} />;
 }
 
-/** Textarea that grows with its text, so storyboard cards never show inner scrollbars. */
 function AutoText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => { const t = ref.current; if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; } });
@@ -69,10 +80,11 @@ function Picker({ label, icon, children, open, onToggle, wide }: { label: React.
 
 /** Brief, storyboard and design for one content item, as a full page. */
 function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: CampaignData; item: CampaignContent; onBack: () => void; onOpenStudio: () => void }) {
-  const [tab, setTab] = useStored<"Brief" | "Storyboard" | "Desain">("cxTab", "Brief");
+  const [storedTab, setTab] = useStored<"Brief" | "Storyboard" | "Desain">("cxTab", "Brief");
   const [tasks] = useTasks();
   const [ideas, setIdeas] = useIdeas();
-  const [picking, setPicking] = useState(false);
+  const [refUrl, setRefUrl] = useState("");
+  const [thumbOpen, setThumbOpen] = useState(false);
   const [mode, setMode] = useState<"ai" | "manual">(item.board?.length ? "manual" : "ai");
   const [menu, setMenu] = useState<number | "head" | null>(null);
   const ready = useAiReady();
@@ -93,6 +105,17 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
   const stepInfo = step ? PIPELINE.find(s => s.kind === step) : null;
   const photos = (item.assets ?? []).filter(a => a.kind === "Foto");
   const stage = stageOf(item.status);
+  // Reels are planned as a storyboard; Feed and Carousel go straight to design.
+  const tabs = video ? (["Brief", "Storyboard"] as const) : (["Brief", "Desain"] as const);
+  const tab = (tabs as readonly string[]).includes(storedTab) ? storedTab : "Brief";
+  const goals = [...new Set([...BRIEF_GOALS, ...goalsOf(campaign), ...(item.objective ? [item.objective] : [])])];
+  const stockPhotos = campaign.stock?.files.length ? photosFor(item.title, campaign.stock.files).slice(0, 12) : [];
+  const thumb = thumbOf(item, campaign);
+  const addRef = () => {
+    const r = parseRef(refUrl);
+    if (!r) return notify("Tempel link Instagram atau TikTok, contoh: https://www.instagram.com/reel/…");
+    set({ refs: [...(item.refs ?? []).filter(x => x.url !== r.url), r] }); setRefUrl("");
+  };
 
   const generate = async () => {
     if (!ready) return notify("Isi API key di Settings → AI & Models dulu.");
@@ -112,7 +135,15 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
   return <div className="cx-detail">
     <BackButton label="Content Plan" onClick={onBack} />
     <header className="panel cx-dhead">
-      <ImageTile kind={thumbOf(item, campaign)} className="cx-dthumb" />
+      <div className="cx-thumb-wrap">
+        <button className="cx-thumb-btn" onClick={() => setThumbOpen(!thumbOpen)} aria-label="Ganti thumbnail" aria-expanded={thumbOpen}><ImageTile kind={thumb} className="cx-dthumb" /><i>{stockPhotos.length ? "Ganti dari stok foto" : "Thumbnail"}</i></button>
+        {thumbOpen && <div className="panel cx-thumb-pop">
+          <h4>Pilih thumbnail dari stok foto</h4>
+          {stockPhotos.length ? <><p>Urut dari yang paling cocok dengan judul.</p><div className="cx-thumb-grid">{stockPhotos.map(f => { const url = driveThumb(f.id, 600); return <button key={f.id} className={thumb === url ? "on" : ""} style={{ backgroundImage: `url("${driveThumb(f.id, 300)}")` }} title={`${f.path ? `${f.path} / ` : ""}${f.name}`} onClick={() => { set({ thumb: url }); setThumbOpen(false); }}>{f.path && <em>{f.path.split(" / ").pop()}</em>}</button>; })}</div>
+            {item.thumb && <button className="cx-link" onClick={() => { set({ thumb: undefined }); setThumbOpen(false); }}>Kembali ke pilihan otomatis</button>}</>
+            : <p>Belum ada stok foto. Tautkan folder Drive di panel <b>Stok materi</b> campaign ini, lalu thumbnail dipilih otomatis sesuai judul.</p>}
+        </div>}
+      </div>
       <div className="cx-dtitle">
         <div className="cx-row"><Fmt f={item.format} /><span className="cx-num">#{pad(item.day)}</span></div>
         <input aria-label="Judul konten" value={item.title} onChange={e => set({ title: e.target.value, untitled: false })} />
@@ -132,7 +163,7 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
       </div>
     </header>
 
-    <div className="cx-tabs" role="tablist">{(["Brief", "Storyboard", "Desain"] as const).map(t => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{t === "Brief" ? <FileText size={15} /> : t === "Storyboard" ? <Clapperboard size={15} /> : <Pencil size={15} />} {t}{t === "Storyboard" && board.length ? <small>{board.length}</small> : null}</button>)}</div>
+    <div className="cx-tabs" role="tablist">{tabs.map(t => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{t === "Brief" ? <FileText size={15} /> : t === "Storyboard" ? <Clapperboard size={15} /> : <Pencil size={15} />} {t}{t === "Storyboard" && board.length ? <small>{board.length}</small> : null}</button>)}</div>
 
     {(active || failed || (stepInfo && tab === "Brief")) && <section className={`cx-agent ${failed && !active ? "bad" : ""}`}>
       <Sparkles size={18} /><div><b>{active ? `${active.agent} — ${active.status === "running" ? "sedang mengerjakan" : "dalam antrean"}` : failed ? "Agen gagal" : `Langkah berikut: ${stepInfo!.output}`}</b><small>{active ? "Hasil muncul di halaman ini otomatis." : failed ? failed.error : stepInfo!.job}</small></div>
@@ -141,28 +172,25 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
 
     {tab === "Brief" && <div className="cx-brief">
       <section className="panel cx-card">
-        <div className="cx-card-head"><h3><FileText size={18} /> Detail Brief</h3><div className="cx-row">{goalsOf(campaign).length > 0 && <select aria-label="Tujuan konten" value={item.objective ?? ""} onChange={e => set({ objective: e.target.value || undefined })}><option value="">Tujuan konten…</option>{goalsOf(campaign).map(g => <option key={g}>{g}</option>)}</select>}<select aria-label="Format" value={item.format} onChange={e => set({ format: e.target.value as CampaignContent["format"] })}>{FORMATS.map(f => <option key={f}>{f}</option>)}</select></div></div>
-        <div className="cx-grid2">
-          <Field label="Tujuan" value={item.goal} onChange={v => set({ goal: v })} />
-          <Field label="Pesan utama" value={item.message ?? ""} onChange={v => set({ message: v })} placeholder="Satu kalimat yang harus diingat audiens" />
-          <Field label="Hook pembuka" value={item.hook} onChange={v => set({ hook: v })} />
-          <Field label="Ajakan (CTA)" value={item.cta} onChange={v => set({ cta: v })} />
-        </div>
-        <Field label="Arah visual" value={item.visualDirection} onChange={v => set({ visualDirection: v })} rows={3} />
-        <Field label="Caption" value={item.caption} onChange={v => set({ caption: v })} rows={5} />
-        <div className="cx-grid2"><Field label="Hashtag" value={item.hashtags ?? ""} onChange={v => set({ hashtags: v })} rows={2} placeholder="#fotointerior #propertijakarta" /><Field label="Pilar konten" value={item.pillar} onChange={v => set({ pillar: v })} rows={2} /></div>
+        <div className="cx-card-head"><h3><FileText size={18} /> Brief</h3><select aria-label="Format" value={item.format} onChange={e => set({ format: e.target.value as CampaignContent["format"] })}>{FORMATS.map(f => <option key={f}>{f}</option>)}</select></div>
+        <div className="cx-field"><label htmlFor="cx-title">Judul / topik konten</label><input id="cx-title" className="cx-title-input" value={item.title} onChange={e => set({ title: e.target.value, untitled: false })} placeholder="Contoh: Tur kamar utama dengan view alam" /></div>
+        <div className="cx-field"><label>Tujuan</label><div className="cx-chipsel" role="group" aria-label="Tujuan konten">{goals.map(g => { const on = item.objective === g; return <button type="button" key={g} className={on ? "active" : ""} aria-pressed={on} onClick={() => set(on ? { objective: undefined } : { objective: g, goal: g, cta: ctaFor(g) || item.cta })}>{on && <Check size={13} />}{g}</button>; })}</div></div>
+        <div className="cx-field"><label htmlFor="cx-cta">Ajakan (CTA)</label><div className="cx-cta"><small>{item.objective ? `Otomatis dari tujuan “${item.objective}” — boleh diubah` : "Pilih tujuan untuk mengisi otomatis"}</small><input id="cx-cta" value={item.cta} onChange={e => set({ cta: e.target.value })} placeholder="Cek ketersediaan & booking via link di bio." /></div></div>
+        <div className="cx-field"><div className="cx-label-row"><label>Caption + hashtag</label><button className="outline-button cx-ai" onClick={generate} disabled={!!active}><Sparkles size={14} /> {active ? "Agen sedang menulis…" : item.caption ? "Tulis ulang dengan AI" : "Tulis dengan AI"}</button></div>
+          <CaptionField caption={item.caption} hashtags={item.hashtags} onChange={v => set(v)} /></div>
       </section>
       <aside className="cx-side-stack">
         <ClientFeedback day={item.day} review={review} boardLabels={board.map(s => s.label)} extra={clientStatusOf(review.row, item.day) === "approved" && !["Terjadwal", "Dipublish"].includes(stage) ? <button className="outline-button" onClick={() => set({ status: "Terjadwal" })}><Check size={14} /> Tandai Terjadwal</button> : null} />
         <section className="panel cx-card">
-          <div className="cx-card-head"><h3><ImageIcon size={18} /> Referensi</h3><button className="outline-button" onClick={() => setPicking(!picking)}>{picking ? "Tutup" : <><Plus size={14} /> Drive</>}</button></div>
-          {item.assets?.length ? <div className="cx-refs">{item.assets.map(a => <div key={a.id}><a href={a.url} target="_blank" rel="noreferrer"><img src={a.thumb} alt={a.name} referrerPolicy="no-referrer" /></a><button aria-label={`Lepas ${a.name}`} onClick={() => set({ assets: item.assets!.filter(x => x.id !== a.id) })}><X size={13} /></button></div>)}</div> : <p className="x-empty">Belum ada foto referensi. Tautkan dari Google Drive.</p>}
-          {picking && <DriveBrowser pickLabel="Tautkan" onPick={ref => { set({ assets: [...(item.assets ?? []).filter(a => a.id !== ref.id), ref] }); notify(`${ref.name} ditautkan.`); }} />}
+          <div className="cx-card-head"><h3><ImageIcon size={18} /> Referensi</h3></div>
+          <div className="cx-ref-add"><input aria-label="Link referensi" value={refUrl} onChange={e => setRefUrl(e.target.value)} onKeyDown={e => { if (e.key === "Enter") addRef(); }} placeholder="Tempel link Instagram / TikTok…" /><button className="primary-button" onClick={addRef}>Tambah</button></div>
+          {(item.refs ?? []).map(r => <div key={r.url} className="cx-ref"><span className={`cx-ref-ic ${r.platform === "TikTok" ? "tt" : "ig"}`}>{r.platform === "TikTok" ? "TT" : "IG"}</span><div><b>{r.label}</b><small>{r.url.replace(/^https:\/\/(www\.)?/, "")}</small></div><a className="outline-button" href={r.url} target="_blank" rel="noreferrer">Buka</a><button className="cx-icon" aria-label={`Hapus ${r.label}`} onClick={() => set({ refs: item.refs!.filter(x => x.url !== r.url) })}><X size={14} /></button></div>)}
+          {item.assets?.length ? <div className="cx-refs">{item.assets.map(a => <div key={a.id}><a href={a.url} target="_blank" rel="noreferrer"><img src={a.thumb} alt={a.name} referrerPolicy="no-referrer" /></a><button aria-label={`Lepas ${a.name}`} onClick={() => set({ assets: item.assets!.filter(x => x.id !== a.id) })}><X size={13} /></button></div>)}</div> : null}
+          {!item.refs?.length && !item.assets?.length && <p className="x-empty">Belum ada referensi.</p>}
         </section>
         <section className="panel cx-card cx-notes">
           <div className="cx-card-head"><h3><Clapperboard size={18} /> Catatan Produksi</h3></div>
-          <Field label="Kebutuhan aset" value={item.assetNeeds ?? ""} onChange={v => set({ assetNeeds: v })} rows={2} placeholder="Foto / footage yang perlu disiapkan" />
-          <Field label="Catatan untuk tim" value={item.production ?? ""} onChange={v => set({ production: v })} rows={4} placeholder="Gimbal, golden hour, teks maks 4 kata per scene…" />
+          <div className="cx-field"><AutoText aria-label="Catatan produksi" rows={5} value={[item.assetNeeds, item.production].filter(Boolean).join("\n\n")} onChange={e => set({ production: e.target.value, assetNeeds: "" })} placeholder={"Catatan untuk syuting: wardrobe talent, perlengkapan dari villa, jam terbaik, shot wajib…"} /></div>
           {item.schedule && <p className="cx-hint"><Clock size={14} /> Usulan jadwal: {item.schedule}</p>}
         </section>
         {ideas.length > 0 && <section className="panel cx-card"><div className="cx-card-head"><h3><Sparkles size={18} /> Inbox ide</h3></div>{ideas.slice(0, 4).map(idea => <div className="cx-idea" key={idea}><span>{idea}</span><button className="outline-button" onClick={() => { set({ title: idea, untitled: false, board: [], production: "", schedule: "", status: "Draft" }); setIdeas(old => old.filter(x => x !== idea)); }}>Pakai</button></div>)}</section>}
@@ -211,7 +239,7 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
           </li>)}</ol>}
         {board.length > 0 && <section className="panel cx-output">
           {video && <div className="cx-flow" aria-label="Alur durasi">{board.map((s, i) => <span key={i} style={{ flexGrow: secOf(s) }} title={s.label}><b>{pad(i + 1)}</b><small>{secOf(s)}s</small></span>)}</div>}
-          <div className="cx-row cx-output-actions"><b>Output & lanjutan</b><button className="outline-button" onClick={() => copy(shotlist(), "Shotlist")}><Copy size={14} /> Salin shotlist</button><button className="outline-button" onClick={print}><Printer size={14} /> PDF storyboard</button><button className="primary-button" onClick={() => setTab("Desain")}><Pencil size={14} /> Lanjut ke Desain</button></div>
+          <div className="cx-row cx-output-actions"><b>Output & lanjutan</b><button className="outline-button" onClick={() => copy(shotlist(), "Shotlist")}><Copy size={14} /> Salin shotlist</button><button className="outline-button" onClick={print}><Printer size={14} /> PDF storyboard</button></div>
         </section>}
       </section>
     </div>}
