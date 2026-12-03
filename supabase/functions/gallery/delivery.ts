@@ -364,7 +364,7 @@ export async function sendDiscord(payload: DiscordPayload, to: { thread?: string
   } catch (e) { console.error("discord", e); }
   return null;
 }
-export type DiscordStage = "editing" | "draft" | "final";
+export type DiscordStage = "editing" | "preview" | "draft" | "final";
 /** Team message for the editor's steps: started editing (FYI, no ping), draft ready for review, final ready to download (both ping the admin, client link on its own line to copy). */
 export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hub: string; client: string }, mentions: string[], editor = ""): DiscordPayload {
   const who = [g.client?.company, g.client?.contact].filter(Boolean).join(" · ");
@@ -373,12 +373,15 @@ export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hu
     const line = [`**${cut(g.title, 120)}**`, who && cut(who, 120), n ? `${n} foto pilihan` : ""].filter(Boolean).join(" · ");
     return { content: `✂️ ${editor ? `**${cut(editor, 60)}** mulai` : "Mulai"} edit foto — status **Editing Progress**.\n${line}`, flags: 4, components: discordButtons(links), allowed_mentions: { parse: [], users: [] } };
   }
-  const draft = stage === "draft";
-  const n = draft ? g.draftPhotos.length : g.finalPhotos.length, until = dateId(draft ? g.feedbackByDate : g.downloadExpiry);
-  const ping = mentions.map(id => `<@${id}>`).join(" ");
+  const t = {
+    preview: { n: g.previewPhotos.length, until: g.selectByDate, head: "🖼️ Foto **preview** siap dikirim ke klien untuk dipilih.", by: "pilih sampai" },
+    draft: { n: g.draftPhotos.length, until: g.feedbackByDate, head: "📤 Foto **draft** siap dikirim ke klien untuk review.", by: "review sampai" },
+    final: { n: g.finalPhotos.length, until: g.downloadExpiry, head: "📦 File **final** sudah siap diunduh klien.", by: "unduhan sampai" }
+  }[stage];
+  const until = dateId(t.until), ping = mentions.map(id => `<@${id}>`).join(" ");
   const lines = [
-    `${ping ? `${ping} ` : ""}${draft ? "📤 Foto **draft** siap dikirim ke klien untuk review." : "📦 File **final** sudah siap diunduh klien."}`,
-    [`**${cut(g.title, 120)}**`, who && cut(who, 120), n ? `${n} foto ${draft ? "draft" : "final"}` : "", until ? `${draft ? "review sampai" : "unduhan sampai"} ${until}` : ""].filter(Boolean).join(" · "),
+    `${ping ? `${ping} ` : ""}${t.head}`,
+    [`**${cut(g.title, 120)}**`, who && cut(who, 120), t.n ? `${t.n} foto ${stage}` : "", until ? `${t.by} ${until}` : ""].filter(Boolean).join(" · "),
     "", "Link untuk klien:", links.client
   ];
   // flags 4 = no link preview, so the message stays short and the link is easy to copy.

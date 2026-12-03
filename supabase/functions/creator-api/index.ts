@@ -6,7 +6,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
-import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, monthChannel, parseThreadLink, sendDiscord, threadName, type DiscordThread, type Gallery } from "./delivery.ts";
+import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, monthChannel, parseThreadLink, sendDiscord, threadName, type DiscordStage, type DiscordThread, type Gallery } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -103,7 +103,7 @@ Deno.serve(async req => {
         return json({ ok: true });
       }
       case "discord.phase": {
-        // The editor started editing (FYI), or loaded the draft / final photos: tell the admin(s) on Discord with the client link.
+        // The editor started editing (FYI), or loaded the preview / draft / final photos: tell the admin(s) on Discord with the client link.
         const rowId = String(body.rowId ?? "");
         if (!UUID.test(rowId)) return fail("input", "Project tidak dikenal.");
         const [row] = await sql`select data from public.galleries where id = ${rowId}::uuid and workspace_id = ${ws}::uuid`;
@@ -113,9 +113,9 @@ Deno.serve(async req => {
         if (!webhook && !bot) return json({ ok: false, skipped: "no_discord" });
         const [m] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_MENTION_KEY} limit 1`;
         const stage = String(body.stage ?? "");
-        if (stage !== "editing" && stage !== "draft" && stage !== "final") return fail("input", "Tahap tidak dikenal.");
+        if (!["editing", "preview", "draft", "final"].includes(stage)) return fail("input", "Tahap tidak dikenal.");
         const editor = String(who.user.user_metadata?.display_name || who.user.email?.split("@")[0] || "");
-        const msg = discordPhaseMessage(g, stage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor);
+        const msg = discordPhaseMessage(g, stage as DiscordStage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor);
         const sent = await sendDiscord(msg, { thread: g.discord?.id, bot, webhook });
         if (!sent) return fail("upstream", "Discord menolak pesan. Cek bot / webhook di Settings › Integrasi.", 502);
         return json({ ok: true, sent });

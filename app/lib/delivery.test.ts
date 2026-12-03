@@ -182,6 +182,9 @@ test("discord: editing is FYI, draft and final ping the admin with the client li
   assert.ok(m.content!.endsWith("\nhttps://app.forior.id/gallery/villa/"));
   assert.deepEqual(m.allowed_mentions, { parse: [], users: ["123456789012345678"] });
   assert.match(d.discordPhaseMessage(g, "final", links, [])!.content!, /^📦 File \*\*final\*\* sudah siap diunduh/);
+  const pv = d.discordPhaseMessage(g, "preview", links, ["123456789012345678"]);
+  assert.match(pv.content!, /^<@123456789012345678> 🖼️ Foto \*\*preview\*\* siap dikirim ke klien untuk dipilih/);
+  assert.match(pv.content!, /pilih sampai /);
 });
 
 test("discord: Edit + RAW picks are one message; new project thread pings members", async () => {

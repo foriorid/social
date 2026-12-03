@@ -420,13 +420,13 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
   const load = (type: FolderType) => async (url: string) => {
     try {
       const files = await listSectioned(url);
-      // Loading the draft moves the project to Client Review, loading the final to Done; both tell the admin on Discord.
+      // Loading the draft moves the project to Client Review, loading the final to Done; the first preview, draft or final load tells the admin on Discord.
       const to = files.length && type === "draft" && PHASES.indexOf(g.phase) < PHASES.indexOf("Client Review") ? "Client Review" : files.length && type === "final" && g.phase !== "Done" ? "Done" : null;
       const next = withFolder(to ? setPhase(g, to) : g, type, url, files);
       if (!(await onSave(next))) return false;
       notify(`${files.length} foto ${SET_LABEL[type].toLowerCase()} dimuat dari Google Drive.${to ? ` Tahap diubah ke ${PHASE_SHORT[to]}.` : ""}`); setSet(type); setFilter("all"); setTab("galeri");
-      const first = type === "draft" ? !g.draftPhotos.length : type === "final" ? !g.finalPhotos.length : false;
-      if (files.length && (to || first) && (type === "draft" || type === "final")) tellDiscord(type);
+      const first = !photosOf(g, type).length;
+      if (files.length && (to || first) && type !== "revision") tellDiscord(type);
       return true;
     } catch (e) { notify(e instanceof Error ? e.message : String(e)); return false; }
   };
