@@ -75,13 +75,13 @@ export function stepPrompt(kind: StepKind, c: CampaignData, item: CampaignConten
   }
   if (kind === "brief") return `${context(c, item, kit)}\n\nTulis storyboard, caption, dan jadwal dalam satu jawaban. Singkat dan padat. ${isVideo(item.format) ? "Storyboard video 4-6 scene: label = nama scene (mis. \"Establishing\"), sec = durasi detik (total sesuai durasi), visual = shot & gerakan kamera (maks. 15 kata), text = teks layar (maks. 8 kata), audio = VO atau musik (maks. 12 kata), note = catatan produksi (maks. 10 kata)." : "Storyboard 5-7 slide: label = nama slide (mis. \"Cover\"), visual = foto/komposisi (maks. 12 kata), text = teks slide (maks. 12 kata), note = catatan desain (maks. 10 kata), audio kosong."}\nBalas HANYA JSON tanpa spasi berlebih: {"caption":"maks. 70 kata, diakhiri CTA","cta":"maks. 10 kata","hashtags":"8 hashtag","schedule":"hari & jam WIB + alasan maks. 12 kata","board":[{"label":"","sec":0,"visual":"","text":"","audio":"","note":"","tags":["area/objek","jenis shot"]}]}\nTags tiap scene: 1-3 kata kunci visual untuk mencari foto/video stok (mis. "pool", "kitchen", "bedroom", "exterior", "aerial", "sunset", "detail", "people").`;
   const board = (item.board ?? []).map(s => `${s.label}: ${s.visual} | ${s.text}`).join("\n");
-  if (kind === "production") return `${context(c, item, kit)}\nStoryboard:\n${board}\n\n${isVideo(item.format) ? "Buat paket produksi video: shot list bernomor (lensa/angle, gerakan, durasi), urutan edit, transisi, saran audio, dan teks subtitle per scene." : "Buat paket produksi desain: untuk tiap slide tulis layout, hierarki teks, dan catatan pemilihan foto; lalu catatan konsistensi brand."} Maksimal 220 kata, poin-poin singkat, tanpa JSON.`;
+  if (kind === "production") return `${context(c, item, kit)}\nStoryboard:\n${board}\n${item.production?.trim() ? `\nCatatan produksi dari tim (ikuti):\n${item.production.trim()}\n` : ""}\n${isVideo(item.format) ? "Buat paket produksi video: shot list bernomor (lensa/angle, gerakan, durasi), urutan edit, transisi, saran audio, dan teks subtitle per scene." : "Buat paket produksi desain: untuk tiap slide tulis layout, hierarki teks, dan catatan pemilihan foto; lalu catatan konsistensi brand."} Maksimal 220 kata, poin-poin singkat, tanpa JSON.`;
   return `${context(c, item, kit)}\nDraf caption: ${item.caption}\n\nRapikan untuk tayang. Balas HANYA JSON: {"caption":"caption final siap tempel, termasuk CTA","hashtags":"8-12 hashtag dipisah spasi","schedule":"usulan hari dan jam tayang (WIB) beserta alasan singkat"}`;
 }
 
 /** Turn a step's model answer into the fields it fills on the content item. */
 export function applyStep(kind: Exclude<StepKind, "plan">, item: CampaignContent, answer: string): Partial<CampaignContent> {
-  if (kind === "production") return { production: answer.trim(), status: "Produksi" };
+  if (kind === "production") return { productionPlan: answer.trim(), status: "Produksi" }; // own field: production holds the team's shoot notes
   const o = extractJson(answer) as Record<string, unknown>;
   if (kind === "publish") {
     if (!str(o.caption)) throw new Error("Jawaban model tidak berisi caption. Coba lagi.");
@@ -145,7 +145,7 @@ export function applyPlan(items: CampaignContent[], rows: { title: string; forma
   return items.map(x => {
     if (x.board?.length || n >= rows.length) return x;
     const r = rows[n++];
-    return { ...x, ...r, untitled: false, status: "Draft", caption: "", cta: "", hashtags: "", production: "", schedule: "", scenes: [] };
+    return { ...x, ...r, untitled: false, status: "Draft", caption: "", cta: "", hashtags: "", production: "", productionPlan: "", schedule: "", scenes: [] };
   });
 }
 
@@ -218,8 +218,11 @@ ${c.brief?.trim() ? `- Brief campaign: ${c.brief.trim()}\n` : ""}
 |---|---|---|---|---|
 ${rows || "| - | - | (storyboard belum ada) | - | - |"}
 
-## Paket produksi
+## Catatan produksi
 ${item.production?.trim() || "(belum ada)"}
+
+## Paket produksi
+${item.productionPlan?.trim() || "(belum ada)"}
 
 ## Aset
 Struktur folder yang diharapkan:
