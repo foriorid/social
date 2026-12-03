@@ -269,6 +269,55 @@ export function applyClientAction(g: Gallery, a: ClientAction, makeId: () => str
   }
 }
 
+/* ---------- Discord: one message per client action worth telling the team about ---------- */
+export const DISCORD_WEBHOOK = /^https:\/\/(?:canary\.|ptb\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d{5,}\/[\w-]{20,}$/;
+type Embed = { title: string; url?: string; description: string; color: number; fields?: { name: string; value: string; inline?: boolean }[]; footer: { text: string }; timestamp: string };
+const rp = (n: number) => `Rp${Math.round(n).toLocaleString("id-ID")}`;
+const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+/** The Discord message for a client action, or null for actions the team need not hear about (picks, notes). */
+export function discordMessage(before: Gallery, after: Gallery, a: ClientAction, links: { hub: string; client: string }, now = new Date()): { embeds: Embed[] } | null {
+  let head = "", color = 0x8756e8; const lines: string[] = [];
+  const picked = after.previewPhotos.filter(p => p.selected).length, limit = Number(after.selectionLimit) || 0;
+  switch (a.action) {
+    case "submit":
+      head = "📸 Klien mengirim pilihan foto Edit"; lines.push(`**${picked}** foto dipilih${limit ? ` dari kuota ${limit}` : ""}.`);
+      if ((Number(after.rawSelectionLimit) || 0) > 0) lines.push("Berikutnya klien memilih foto RAW."); else lines.push("Siap masuk editing.");
+      break;
+    case "submit-raw":
+      head = "📸 Klien mengirim pilihan foto RAW"; lines.push(`**${after.previewPhotos.filter(p => p.rawSelected).length}** foto RAW · **${picked}** foto Edit. Pemilihan selesai.`); break;
+    case "addon": {
+      const ad = (after.quotaAddons ?? [])[(after.quotaAddons ?? []).length - 1]; color = 0xf59e0b;
+      head = "➕ Klien menambah kuota foto edit";
+      lines.push(ad?.custom ? "**Bebas pilih** — jumlah & harga perlu dikonfirmasi admin." : `**+${ad?.photos} foto** · tagihan tambahan **${rp(ad?.price ?? 0)}** (dibayar di akhir).`);
+      if (!ad?.custom) lines.push(`Kuota sekarang ${limit} foto.`);
+      break;
+    }
+    case "approve": head = "✅ Klien menyetujui hasil edit foto"; color = 0x16a36a; lines.push("Siapkan dan pasang foto final."); break;
+    case "revision": {
+      const r = after.revisions[after.revisions.length - 1]; head = "✏️ Klien minta revisi foto"; color = 0xf59e0b;
+      if (r?.text) lines.push(`> ${cut(r.text, 500).replace(/\n/g, "\n> ")}`);
+      (r?.photoNotes ?? []).slice(0, 10).forEach(n => lines.push(`• **${cut(n.name, 60)}** — ${cut(n.note, 200)}`));
+      if ((r?.photoNotes.length ?? 0) > 10) lines.push(`…dan ${(r!.photoNotes.length) - 10} catatan lain.`);
+      break;
+    }
+    case "video-revision":
+    case "video-approve": {
+      const v = (after.videos ?? []).find(x => x.id === a.videoId); if (!v) return null;
+      const ver = v.versions[v.versions.length - 1], label = v.versions.length === 1 ? "Draft" : `Revisi ${v.versions.length - 1}`;
+      if (a.action === "video-approve") { head = `✅ Klien menyetujui video · ${v.title}`; color = 0x16a36a; lines.push(`${label} disetujui. Pasang link file final.`); break; }
+      head = `🎬 Klien minta revisi video · ${v.title}`; color = 0xf59e0b; lines.push(`${label} · ${ver.notes.length} catatan:`);
+      ver.notes.slice(0, 15).forEach(n => lines.push(`\`${n.t !== null ? fmtTime(n.t) : "—"}\` ${cut(n.text, 200)}`));
+      if (ver.notes.length > 15) lines.push(`…dan ${ver.notes.length - 15} catatan lain.`);
+      break;
+    }
+    default: return null;
+  }
+  void before;
+  lines.push("", `[Buka di Hub](${links.hub}) · [Halaman klien](${links.client})`);
+  const who = [after.client?.company, after.client?.contact].filter(Boolean).join(" · ");
+  return { embeds: [{ title: cut(`${after.title} — ${head}`, 250), url: links.hub, description: cut(lines.join("\n"), 3900), color, ...(who ? { fields: [{ name: "Klien", value: cut(who, 200), inline: true }] } : {}), footer: { text: "FORIOR Hub · Projects" }, timestamp: now.toISOString() }] };
+}
+
 /** Turns a gallery document from the Workspace app (MongoDB) into this app's shape; missing fields get defaults. */
 export function fromWorkspace(doc: Record<string, unknown>, slug: string, now = new Date()): Gallery {
   const base = newGallery({ id: String(doc.id ?? ""), slug, title: String(doc.title ?? "Project") }, now);

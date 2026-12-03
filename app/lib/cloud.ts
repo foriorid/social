@@ -223,7 +223,7 @@ export async function refreshKeyStatus() {
   try { const { saved } = await callServer<{ saved: Record<string, string> }>("secrets.status"); setCloud({ keys: saved }); } catch { /* offline */ }
 }
 
-export async function saveSecret(name: "anthropic" | "google" | "meta_token" | "ig_user_id" | "meta_app_secret" | "google_client_id" | "google_client_secret", value: string) {
+export async function saveSecret(name: "anthropic" | "google" | "meta_token" | "ig_user_id" | "meta_app_secret" | "google_client_id" | "google_client_secret" | "discord_webhook", value: string) {
   await callServer("secrets.set", { name, value });
   await refreshKeyStatus();
 }
