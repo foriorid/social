@@ -19,7 +19,7 @@ async function tellDiscord(ws: string, rowId: string, before: Gallery, after: Ga
     if (!msg) return;
     const [r] = await sql`select private.get_secret(m.user_id, 'discord_webhook') as url from public.workspace_members m where m.workspace_id = ${ws}::uuid and m.role = 'owner' and private.get_secret(m.user_id, 'discord_webhook') is not null order by m.created_at limit 1`;
     if (!r?.url || !DISCORD_WEBHOOK.test(r.url)) return;
-    const res = await fetch(r.url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Workspace", ...msg }), signal: AbortSignal.timeout(6000) });
+    const res = await fetch(`${r.url}?with_components=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Workspace", ...msg }), signal: AbortSignal.timeout(6000) });
     if (!res.ok) console.error("discord", res.status, await res.text().catch(() => ""));
   } catch (e) { console.error("discord", e); }
 }

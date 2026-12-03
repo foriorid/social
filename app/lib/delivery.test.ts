@@ -158,12 +158,26 @@ test("discord: messages only for client actions that matter, with notes and link
   const withNotes = d.applyClientAction(d.applyClientAction(g, { action: "video-note", videoId: "v", text: "Logo kecil", t: 42 }, id), { action: "video-note", videoId: "v", text: "Musik keras", t: 65 }, id);
   const asked = d.applyClientAction(withNotes, { action: "video-revision", videoId: "v" }, id);
   const m = d.discordMessage(withNotes, asked, { action: "video-revision", videoId: "v" }, links)!;
-  assert.match(m.embeds[0].title, /Villa Kirana — 🎬 Klien minta revisi video · Cinematic/);
-  assert.match(m.embeds[0].description, /`0:42` Logo kecil\n`1:05` Musik keras/);
-  assert.match(m.embeds[0].description, /\[Buka di Workspace\]\(https:\/\/app\.forior\.id\/#\/photo-delivery\/r1\)/);
-  assert.equal(m.embeds[0].fields?.[0].value, "Kirana");
+  assert.match(m.embeds![0].title, /Villa Kirana — 🎬 Klien minta revisi video · Cinematic/);
+  assert.match(m.embeds![0].description, /`0:42` Logo kecil\n`1:05` Musik keras/);
+  assert.deepEqual(m.components?.[0].components.map(b => [b.label, b.url]), [["Buka project", links.hub], ["Halaman klien", links.client]]);
+  assert.equal(m.embeds![0].fields?.[0].value, "Kirana");
   const add = d.applyClientAction(g, { action: "addon", photos: 10 }, id);
-  assert.match(d.discordMessage(g, add, { action: "addon", photos: 10 }, links)!.embeds[0].description, /\+10 foto\*\* · tagihan tambahan \*\*Rp750\.000/);
+  assert.match(d.discordMessage(g, add, { action: "addon", photos: 10 }, links)!.embeds![0].description, /\+10 foto\*\* · tagihan tambahan \*\*Rp750\.000/);
   assert.ok(d.DISCORD_WEBHOOK.test("https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_ABC-123"));
   assert.ok(!d.DISCORD_WEBHOOK.test("https://evil.example/api/webhooks/1/x"));
+});
+
+test("discord: Draft and Done ping the admin with the client link on its own line", async () => {
+  const d = await import("../../supabase/functions/gallery/delivery.ts");
+  const links = { hub: "https://app.forior.id/#/photo-delivery/r1", client: "https://app.forior.id/gallery/villa/" };
+  const g = { ...d.newGallery({ id: "g", slug: "villa", title: "Villa Kirana" }), client: { company: "Kirana" }, feedbackByDate: "2026-12-17" };
+  assert.equal(d.discordPhaseMessage({ ...g, phase: "Editing Progress" }, links, []), null);
+  assert.deepEqual(d.discordMentions("<@123456789012345678>, 223456789012345678 x 123456789012345678"), ["123456789012345678", "223456789012345678"]);
+  const m = d.discordPhaseMessage({ ...g, phase: "Client Review" }, links, ["123456789012345678"])!;
+  assert.match(m.content!, /^<@123456789012345678> 📤 Foto \*\*draft\*\*/);
+  assert.match(m.content!, /review sampai 17 Des 2026/);
+  assert.ok(m.content!.endsWith("\nhttps://app.forior.id/gallery/villa/"));
+  assert.deepEqual(m.allowed_mentions, { parse: [], users: ["123456789012345678"] });
+  assert.match(d.discordPhaseMessage({ ...g, phase: "Done" }, links, [])!.content!, /^🎉 Foto \*\*final\*\*/);
 });
