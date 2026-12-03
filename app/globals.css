@@ -2359,6 +2359,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gv-pk-l { display:flex; flex-direction:column; gap:3px; font-weight:400 !important; }
 .gv-pk-l small { font-size:12px; color:var(--muted); font-weight:500; }
 .gv-pk-l small i { font-style:normal; color:var(--green); font-weight:700; }
+.gv-pk-note { margin:-9px 0 0 !important; padding:10px 14px !important; border-radius:0 0 12px 12px !important; border:1px solid var(--purple); border-top:0; background:#f5f0fe !important; font-size:13px; animation:gvNote .18s ease-out; }
+@keyframes gvNote { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:none; } }
+.gv-packages button.active:has(+ .gv-pk-note) { border-bottom-left-radius:0; border-bottom-right-radius:0; box-shadow:none; }
 .gv-best { font-style:normal; font-size:10.5px; font-weight:700; letter-spacing:.02em; padding:2px 8px; border-radius:999px; background:var(--green); color:#fff; }
 .gv-packages .gv-custom { border-style:dashed; } .gv-packages .gv-custom span { color:var(--muted); font-weight:600; }
 .gv-note { padding:10px 12px; border-radius:10px; background:#f5f2fa; }
