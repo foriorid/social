@@ -105,3 +105,9 @@ export function topTags(files: StockFile[], n = 12): { tag: string; count: numbe
   for (const f of files) for (const t of f.tags) c[t] = (c[t] ?? 0) + 1;
   return Object.entries(c).map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)).slice(0, n);
 }
+
+/** Stock photos for a content title, best match first (photos only). */
+export function photosFor(title: string, files: StockFile[]): StockFile[] {
+  const want = keywords(title);
+  return files.filter(f => f.kind === "Foto").map(f => ({ f, hits: want.filter(w => f.tags.includes(w)).length })).sort((a, b) => b.hits - a.hits || a.f.name.localeCompare(b.f.name)).map(x => x.f);
+}
