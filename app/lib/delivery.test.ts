@@ -103,3 +103,12 @@ test("add-on prices: workspace list is validated and used by the client action",
   assert.equal(next.selectionLimit, 25); assert.equal(next.quotaAddons?.[0].price, 1200000);
   assert.throws(() => applyClientAction(g, { action: "addon", photos: 5 }, () => "a2", new Date(), mine), /Paket tidak valid/);
 });
+
+test("add-on value: price per photo, saving vs the dearest, single best deal", async () => {
+  const { addonValue, ADDON_PACKAGES } = await import("../../supabase/functions/gallery/delivery.ts");
+  assert.deepEqual(addonValue(ADDON_PACKAGES), [
+    { perPhoto: 100000, savePct: 0, best: false }, { perPhoto: 75000, savePct: 25, best: false }, { perPhoto: 75000, savePct: 25, best: false },
+    { perPhoto: 73333, savePct: 26, best: true }, { perPhoto: 75000, savePct: 25, best: false }]);
+  assert.equal(addonValue([{ photos: 5, price: 500000 }]).some(v => v.best), false);
+  assert.equal(addonValue([{ photos: 5, price: 500000 }, { photos: 10, price: 1000000 }]).some(v => v.best), false); // same per photo: no "best"
+});

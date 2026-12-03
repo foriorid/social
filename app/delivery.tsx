@@ -594,7 +594,7 @@ function AddonPriceModal({ onClose }: { onClose: () => void }) {
       <div className="dl-addon-row dl-addon-th"><span>Jumlah foto</span><span>Harga (Rp)</span><span /></div>
       {rows.map((r, i) => <div className="dl-addon-row" key={i}>
         <label><span className="sr-only">Jumlah foto paket {i + 1}</span><input inputMode="numeric" value={r.photos} onChange={e => edit(i, "photos", e.target.value)} placeholder="10" /><em>foto</em></label>
-        <label><span className="sr-only">Harga paket {i + 1}</span><input inputMode="numeric" value={r.price} onChange={e => edit(i, "price", e.target.value)} placeholder="750000" /><small>{rp(r.price)}</small></label>
+        <label><span className="sr-only">Harga paket {i + 1}</span><input inputMode="numeric" value={r.price} onChange={e => edit(i, "price", e.target.value)} placeholder="750000" /><small>{rp(r.price)}{r.price && Number(r.photos) > 0 ? ` · Rp${Math.round(Number(r.price) / Number(r.photos)).toLocaleString("id-ID")}/foto` : ""}</small></label>
         <button type="button" className="icon-button" aria-label={`Hapus paket ${i + 1}`} onClick={() => setRows(x => x.filter((_, j) => j !== i))}><Trash2 size={15} /></button>
       </div>)}
       {rows.length < 12 && <button type="button" className="outline-button dl-addon-add" onClick={() => setRows(x => [...x, { photos: "", price: "" }])}><Plus size={15} /> Tambah paket</button>}
