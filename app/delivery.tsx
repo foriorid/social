@@ -5,13 +5,14 @@
 import { confirmDialog } from "./lib/confirm";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpDown, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FolderOpen, Heart, History, Images, LayoutGrid, Link2, List, Mail, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Search, Trash2, User, X } from "lucide-react";
+import { ArrowUpDown, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FolderOpen, Heart, History, Images, LayoutGrid, Link2, List, Mail, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Search, Tag, Trash2, User, X } from "lucide-react";
 import { listDriveFolder } from "./assets";
 import { driveFolderId } from "./lib/flow";
 import { useDetail } from "./lib/hashnav";
 import { activeWorkspace, callServer, readCloud, supabase, switchWorkspace } from "./lib/cloud";
 import { BackButton, notify, useCloud } from "./modules";
-import { PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, withFolder, type FolderType, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
+import { useStored } from "./lib/store";
+import { ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, withFolder, type FolderType, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; slug: string; data: Gallery; updated_at: string };
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -98,6 +99,8 @@ function DeliveryInner() {
   const [openId, setOpenId] = useDetail("Photo Delivery");
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [pricing, setPricing] = useState(false);
+  const canPrice = activeWorkspace()?.role !== "editor";
   const [query, setQuery] = useState(""), [phase, setPhaseFilter] = useState<"" | Phase>("");
   const open = rows.find(r => r.id === openId);
 
@@ -131,6 +134,7 @@ function DeliveryInner() {
         <div className="search-field"><Search size={15} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Cari galeri atau klien…" aria-label="Cari galeri" /></div>
         <div className="f-chips">{(["", ...PHASES] as const).map(p => <button key={p || "all"} className={phase === p ? "active" : ""} onClick={() => setPhaseFilter(p)}>{p ? PHASE_SHORT[p] : "Semua"}</button>)}</div>
         <button className="outline-button" onClick={load} aria-label="Muat ulang"><RefreshCw size={15} /></button>
+        {canPrice && <button className="outline-button" onClick={() => setPricing(true)}><Tag size={15} /> Harga add-on</button>}
         <button className="outline-button" onClick={() => setImporting(true)}><Download size={15} /> Impor dari Workspace</button>
         <button className="primary-button" onClick={() => setCreating(true)}><Plus size={15} /> Galeri baru</button>
       </div>
@@ -146,6 +150,7 @@ function DeliveryInner() {
       {state === "ready" && rows.length > 0 && !shown.length && <p className="x-empty">Tidak ada galeri yang cocok.</p>}
     </section>
     {importing && <ImportModal rows={rows} onClose={() => setImporting(false)} onDone={load} />}
+    {pricing && <AddonPriceModal onClose={() => setPricing(false)} />}
     {creating && <NewGalleryModal taken={rows.map(r => r.slug)} onClose={() => setCreating(false)} onCreated={row => { setRows(rs => [row, ...rs]); setCreating(false); setOpenId(row.id); }} />}
   </div>;
 }
@@ -566,4 +571,39 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
 
 function toForm(g: Gallery) {
   return { title: g.title, slug: g.slug, company: g.client?.company ?? "", contact: g.client?.contact ?? "", whatsapp: g.client?.whatsapp ?? "", email: g.client?.email ?? "", selectionLimit: String(g.selectionLimit || ""), rawSelectionLimit: String(g.rawSelectionLimit || ""), selectByDate: g.selectByDate?.slice(0, 10) ?? "", feedbackByDate: g.feedbackByDate?.slice(0, 10) ?? "", downloadExpiry: g.downloadExpiry?.slice(0, 10) ?? "", shootDate: g.shootDate?.slice(0, 16) ?? "" };
+}
+
+/** Projects › Harga add-on: the extra edited-photo packages clients can add on their gallery page (per workspace). */
+function AddonPriceModal({ onClose }: { onClose: () => void }) {
+  const [saved, setSaved] = useStored<AddonPackage[]>(ADDON_KEY, ADDON_PACKAGES);
+  const [rows, setRows] = useState(() => normalizeAddons(saved).map(p => ({ photos: String(p.photos), price: String(p.price) })));
+  const [error, setError] = useState("");
+  const edit = (i: number, k: "photos" | "price", v: string) => setRows(r => r.map((x, j) => (j === i ? { ...x, [k]: v.replace(/\D/g, "") } : x)));
+  const save = () => {
+    const list = rows.filter(r => r.photos || r.price).map(r => ({ photos: Number(r.photos), price: Number(r.price) }));
+    if (!list.length) return setError("Isi minimal satu paket.");
+    if (list.some(p => !(p.photos > 0))) return setError("Jumlah foto harus lebih dari 0.");
+    if (new Set(list.map(p => p.photos)).size !== list.length) return setError("Ada jumlah foto yang sama dua kali.");
+    setSaved(normalizeAddons(list)); notify("Harga add-on disimpan. Galeri klien langsung memakai harga baru."); onClose();
+  };
+  const rp = (v: string) => (v ? `Rp${Number(v).toLocaleString("id-ID")}` : "");
+  return <div className="modal-backdrop" onClick={onClose}><div className="quick-modal cp-modal dl-addon-modal" role="dialog" aria-label="Harga add-on" onClick={e => e.stopPropagation()}>
+    <button className="modal-close" onClick={onClose} aria-label="Tutup"><X size={18} /></button>
+    <div className="cp-modal-head"><span className="modal-icon"><Tag size={21} /></span><div><h2>Harga add-on foto edit</h2><p>Paket tambahan yang bisa diambil klien di halaman galeri saat kuota pilihannya habis. Berlaku untuk semua project.</p></div></div>
+    <div className="dl-addon-rows">
+      <div className="dl-addon-row dl-addon-th"><span>Jumlah foto</span><span>Harga (Rp)</span><span /></div>
+      {rows.map((r, i) => <div className="dl-addon-row" key={i}>
+        <label><span className="sr-only">Jumlah foto paket {i + 1}</span><input inputMode="numeric" value={r.photos} onChange={e => edit(i, "photos", e.target.value)} placeholder="10" /><em>foto</em></label>
+        <label><span className="sr-only">Harga paket {i + 1}</span><input inputMode="numeric" value={r.price} onChange={e => edit(i, "price", e.target.value)} placeholder="750000" /><small>{rp(r.price)}</small></label>
+        <button type="button" className="icon-button" aria-label={`Hapus paket ${i + 1}`} onClick={() => setRows(x => x.filter((_, j) => j !== i))}><Trash2 size={15} /></button>
+      </div>)}
+      {rows.length < 12 && <button type="button" className="outline-button dl-addon-add" onClick={() => setRows(x => [...x, { photos: "", price: "" }])}><Plus size={15} /> Tambah paket</button>}
+    </div>
+    <p className="dl-addon-note">Pilihan <b>Bebas pilih (tanya admin)</b> tetap tampil di galeri. Add-on yang sudah diambil klien tetap tercatat dengan harga lamanya.</p>
+    {error && <p className="x-error">{error}</p>}
+    <div className="cp-modal-actions">
+      <button className="outline-button" onClick={() => { setRows(ADDON_PACKAGES.map(p => ({ photos: String(p.photos), price: String(p.price) }))); setError(""); }}><RotateCcw size={15} /> Harga awal</button>
+      <button className="primary-button" onClick={save}><Check size={15} /> Simpan</button>
+    </div>
+  </div></div>;
 }

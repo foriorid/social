@@ -3,12 +3,14 @@
 // verify_jwt is off for this function; every change goes through applyClientAction.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.9";
-import { applyClientAction, DeliveryError, forClient, type ClientAction, type Gallery } from "./delivery.ts";
+import { ADDON_KEY, applyClientAction, DeliveryError, forClient, normalizeAddons, type ClientAction, type Gallery } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 const fail = (code: string, error: string, status = 400) => json({ code, error }, status);
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 });
+/** The workspace's add-on price list (falls back to the defaults). */
+const packagesFor = async (q: typeof sql, ws: string) => { const [r] = await q`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${ADDON_KEY} limit 1`; return normalizeAddons(r?.value); };
 const ACTIONS = new Set(["photo", "draft-note", "revision-note", "addon", "submit", "submit-raw", "approve", "revision"]);
 
 Deno.serve(async req => {
@@ -22,19 +24,20 @@ Deno.serve(async req => {
 
   try {
     if (action === "get") {
-      const [row] = await sql`select data from public.galleries where slug = ${slug}`;
-      return row ? json(forClient(row.data as Gallery)) : fail("not_found", "Galeri tidak ditemukan.", 404);
+      const [row] = await sql`select data, workspace_id from public.galleries where slug = ${slug}`;
+      return row ? json({ ...forClient(row.data as Gallery), addonPackages: await packagesFor(sql, row.workspace_id) }) : fail("not_found", "Galeri tidak ditemukan.", 404);
     }
     if (!ACTIONS.has(action)) return fail("input", "Aksi tidak dikenal.");
     // Row lock so two quick taps on different photos never overwrite each other.
     const updated = await sql.begin(async tx => {
-      const [row] = await tx`select id, data from public.galleries where slug = ${slug} for update`;
+      const [row] = await tx`select id, data, workspace_id from public.galleries where slug = ${slug} for update`;
       if (!row) throw new DeliveryError("not_found", "Galeri tidak ditemukan.");
-      const next = applyClientAction(row.data as Gallery, { ...body, action } as ClientAction, () => crypto.randomUUID());
+      const packages = await packagesFor(tx as unknown as typeof sql, row.workspace_id);
+      const next = applyClientAction(row.data as Gallery, { ...body, action } as ClientAction, () => crypto.randomUUID(), new Date(), packages);
       await tx`update public.galleries set data = ${tx.json(next as never)}, updated_at = now() where id = ${row.id}`;
-      return next;
+      return { next, packages };
     });
-    return json(forClient(updated));
+    return json({ ...forClient(updated.next), addonPackages: updated.packages });
   } catch (e) {
     if (e instanceof DeliveryError) return fail(e.code, e.message, e.code === "not_found" ? 404 : 400);
     console.error(e);
