@@ -160,7 +160,7 @@ test("discord: messages only for client actions that matter, with notes and link
   const m = d.discordMessage(withNotes, asked, { action: "video-revision", videoId: "v" }, links)!;
   assert.match(m.embeds[0].title, /Villa Kirana — 🎬 Klien minta revisi video · Cinematic/);
   assert.match(m.embeds[0].description, /`0:42` Logo kecil\n`1:05` Musik keras/);
-  assert.match(m.embeds[0].description, /\[Buka di Hub\]\(https:\/\/app\.forior\.id\/#\/photo-delivery\/r1\)/);
+  assert.match(m.embeds[0].description, /\[Buka di Workspace\]\(https:\/\/app\.forior\.id\/#\/photo-delivery\/r1\)/);
   assert.equal(m.embeds[0].fields?.[0].value, "Kirana");
   const add = d.applyClientAction(g, { action: "addon", photos: 10 }, id);
   assert.match(d.discordMessage(g, add, { action: "addon", photos: 10 }, links)!.embeds[0].description, /\+10 foto\*\* · tagihan tambahan \*\*Rp750\.000/);

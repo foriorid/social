@@ -51,7 +51,7 @@ export function LoginScreen() {
   return <Shell>
     <form className="lg-card" onSubmit={submit} noValidate>
       <Brand />
-      <div className="lg-head"><h2>{mode === "reset" ? "Lupa password" : "Welcome back"}</h2><p>{mode === "reset" ? "Kami kirim link untuk membuat kata sandi baru." : "Masuk ke FORIOR Hub untuk mengelola project dan konten."}</p></div>
+      <div className="lg-head"><h2>{mode === "reset" ? "Lupa password" : "Welcome back"}</h2><p>{mode === "reset" ? "Kami kirim link untuk membuat kata sandi baru." : "Masuk ke FORIOR Workspace untuk mengelola project dan konten."}</p></div>
       {mode !== "reset" && <div className="lg-seg" role="group" aria-label="Cara masuk">
         <button type="button" className={mode === "password" ? "active" : ""} aria-pressed={mode === "password"} onClick={() => switchMode("password")}>Kata sandi</button>
         <button type="button" className={mode === "link" ? "active" : ""} aria-pressed={mode === "link"} onClick={() => switchMode("link")}>Link via email</button>
@@ -101,7 +101,7 @@ export function AcceptInviteScreen({ onDone }: { onDone: () => void }) {
   };
   return <Shell>
     <div className="lg-card">
-      <div className="lg-head"><h2>Undangan FORIOR Hub</h2><p>Anda diundang bergabung ke FORIOR Hub. Tekan tombol di bawah, lalu buat kata sandi untuk masuk berikutnya.</p></div>
+      <div className="lg-head"><h2>Undangan FORIOR Workspace</h2><p>Anda diundang bergabung ke FORIOR Workspace. Tekan tombol di bawah, lalu buat kata sandi untuk masuk berikutnya.</p></div>
       {error && <p className="lg-error" role="alert">{error}</p>}
       <button type="button" className="lg-submit" disabled={busy} onClick={accept} autoFocus>{busy && <Loader2 size={17} className="lg-spin" />}Terima undangan <ArrowRight size={17} aria-hidden="true" /></button>
       {error && <button type="button" className="lg-link" onClick={() => { skipInvite(); onDone(); }}>Ke halaman masuk</button>}

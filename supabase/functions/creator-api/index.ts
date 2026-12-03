@@ -85,7 +85,7 @@ Deno.serve(async req => {
         if (RANK[role] < RANK.admin) return fail("forbidden", "Hanya Owner/Admin yang bisa mengirim pesan tes.", 403);
         const url = await secret(ws, "discord_webhook");
         if (!url) return fail("no_key", "Webhook Discord belum disimpan.");
-        const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Hub", embeds: [{ title: "✅ FORIOR Hub terhubung", description: "Notifikasi aksi klien di galeri project (pilihan foto, add-on, revisi, persetujuan foto & video) akan masuk ke channel ini.", color: 0x8756e8, footer: { text: "FORIOR Hub · Projects" }, timestamp: new Date().toISOString() }] }) });
+        const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Workspace", embeds: [{ title: "✅ FORIOR Workspace terhubung", description: "Notifikasi aksi klien di galeri project (pilihan foto, add-on, revisi, persetujuan foto & video) akan masuk ke channel ini.", color: 0x8756e8, footer: { text: "FORIOR Workspace · Projects" }, timestamp: new Date().toISOString() }] }) });
         if (!r.ok) return fail("upstream", r.status === 404 ? "Webhook tidak ditemukan — mungkin sudah dihapus di Discord. Buat webhook baru." : `Discord menolak (${r.status}).`, 502);
         return json({ ok: true });
       }

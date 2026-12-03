@@ -192,7 +192,7 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
   const fields = (list: { key: string; label: string; placeholder?: string }[]) => list.map(f => <div className="settings-field" key={f.key}><label>{f.label}</label><input type="password" autoComplete="off" value={values[f.key] || ""} onChange={e => setValues(v => ({ ...v, [f.key]: e.target.value }))} placeholder={f.placeholder ?? ""} /></div>);
   return <>
     {!isEditor && <>
-      <h3 className="sx-h">Terhubung ke Hub</h3>
+      <h3 className="sx-h">Terhubung ke FORIOR Workspace</h3>
       <Group icon={<CloudIcon size={17} />} title="Google Drive" sub="Asset Library · API key" status={<Ok on={!!k.google || !!settings.googleApiKey} />}>
         <KeyField id="gkey" label="GOOGLE API KEY (Asset Library — membaca folder Google Drive)" server="google" placeholder="AIza…" local={settings.googleApiKey} setLocal={v => setSettings(o => ({ ...o, googleApiKey: v }))} hint="Google Cloud Console → Credentials → API key, lalu aktifkan “Google Drive API”. Batasi key hanya ke Google Drive API; Application restrictions biarkan None. Folder harus dibagikan “Siapa saja yang memiliki link”." />
       </Group>
