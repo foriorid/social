@@ -3574,6 +3574,21 @@ body:has(.qb-pick) .qb-bottom, body:has(.qb-pick) .qb-fab { display:none; } .qb-
   .fc-save-btn { flex:1; justify-content:center; }
 }
 
+/* ---------- Projects › Harga add-on ---------- */
+.dl-addon-modal { max-width:520px; }
+.dl-addon-rows { display:flex; flex-direction:column; gap:8px; margin-top:6px; }
+.dl-addon-row { display:grid; grid-template-columns:120px 1fr 38px; gap:10px; align-items:start; }
+.dl-addon-th span { font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+.dl-addon-row label { display:flex; flex-direction:column; gap:3px; position:relative; }
+.dl-addon-row input { width:100%; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font:inherit; font-size:14px; color:var(--ink); background:#fff; }
+.dl-addon-row label:first-child input { padding-right:44px; }
+.dl-addon-row em { position:absolute; right:12px; top:11px; font-style:normal; font-size:13px; color:var(--muted); }
+.dl-addon-row small { font-size:12px; color:var(--muted); min-height:15px; }
+.dl-addon-row .icon-button { width:38px; height:40px; display:grid; place-items:center; }
+.dl-addon-add { align-self:flex-start; display:inline-flex; align-items:center; gap:6px; }
+.dl-addon-note { margin:10px 0 0; font-size:12.5px; color:var(--muted); line-height:1.5; }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+
 /* ---------- Dark mode (Settings › Profil › Tampilan). Generated from scratchpad dark-src.css; scoped to html[data-theme=dark]. ---------- */
 html[data-theme="dark"] { --ink:#ece8f6; --muted:#a49cb8; --line:#2c2640; --lavender:#241f35; color-scheme:dark; }
 html[data-theme="dark"] body, html[data-theme="dark"] .app-shell, html[data-theme="dark"] .main-area { background:#0f0c17 !important; color:#ece8f6; }
@@ -3722,3 +3737,4 @@ html[data-theme="dark"] .fc-font-list button:hover { background:#241e34 !importa
 html[data-theme="dark"] .fc-tpl { background:#221d31 !important; border-color:#2c2640 !important; color:#ece8f6 !important; }
 html[data-theme="dark"] .fc-tpl.on { border-color:#8756e8 !important; }
 html[data-theme="dark"] .fc-tpl-note { border-color:#2c2640 !important; }
+html[data-theme="dark"] .dl-addon-row input { background:#221d31 !important; border-color:#2c2640 !important; color:#ece8f6 !important; }

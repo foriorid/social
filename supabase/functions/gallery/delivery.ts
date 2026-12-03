@@ -14,7 +14,21 @@ export const PHASE_LABEL: Record<Phase, string> = {
   Done: "Done — Selesai & terkirim"
 };
 /** Extra edit-photo quota the client can take now and pay for at the end. */
-export const ADDON_PACKAGES = [{ photos: 5, price: 500000 }, { photos: 10, price: 750000 }, { photos: 20, price: 1500000 }, { photos: 30, price: 2200000 }, { photos: 40, price: 3000000 }];
+export type AddonPackage = { photos: number; price: number };
+/** Default add-on packages; a workspace can set its own (Projects › Harga add-on, app_state key "addonPackages"). */
+export const ADDON_PACKAGES: AddonPackage[] = [{ photos: 5, price: 500000 }, { photos: 10, price: 750000 }, { photos: 20, price: 1500000 }, { photos: 30, price: 2200000 }, { photos: 40, price: 3000000 }];
+export const ADDON_KEY = "addonPackages";
+/** A saved package list made safe: whole positive numbers, one row per photo count, sorted, at most 12; falls back to the defaults. */
+export function normalizeAddons(raw: unknown): AddonPackage[] {
+  if (!Array.isArray(raw)) return ADDON_PACKAGES;
+  const seen = new Set<number>(), out: AddonPackage[] = [];
+  for (const r of raw) {
+    const photos = Math.round(Number((r as AddonPackage)?.photos)), price = Math.round(Number((r as AddonPackage)?.price));
+    if (!(photos > 0 && photos <= 1000 && price >= 0 && price <= 1e10) || seen.has(photos)) continue;
+    seen.add(photos); out.push({ photos, price });
+  }
+  return out.length ? out.sort((a, b) => a.photos - b.photos).slice(0, 12) : ADDON_PACKAGES;
+}
 
 export type Photo = { id: string; name: string; section: string | null; thumbnailUrl: string; url: string; selected?: boolean; rawSelected?: boolean; note?: string };
 export type Revision = { id: string; text: string; photoNotes: { name: string; note: string }[]; status: "Open" | "Resolved"; createdAt: string };
@@ -110,7 +124,7 @@ export type ClientAction =
 export class DeliveryError extends Error { code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
 
 /** Applies one action from the client's gallery page. Throws DeliveryError when the rules forbid it. */
-export function applyClientAction(g: Gallery, a: ClientAction, makeId: () => string, now = new Date()): Gallery {
+export function applyClientAction(g: Gallery, a: ClientAction, makeId: () => string, now = new Date(), packages: AddonPackage[] = ADDON_PACKAGES): Gallery {
   const at = now.toISOString();
   switch (a.action) {
     case "photo": {
@@ -137,7 +151,7 @@ export function applyClientAction(g: Gallery, a: ClientAction, makeId: () => str
     case "addon": {
       if (g.previewSubmittedAt) throw new DeliveryError("locked", "Pilihan sudah dikirim.");
       if (a.custom) return { ...g, selectionLimit: 0, quotaAddons: [...(g.quotaAddons ?? []), { id: makeId(), custom: true, photos: null, price: null, at }] };
-      const pkg = ADDON_PACKAGES.find(p => p.photos === Number(a.photos));
+      const pkg = packages.find(p => p.photos === Number(a.photos));
       if (!pkg) throw new DeliveryError("input", "Paket tidak valid.");
       return { ...g, selectionLimit: (Number(g.selectionLimit) || 0) + pkg.photos, quotaAddons: [...(g.quotaAddons ?? []), { id: makeId(), photos: pkg.photos, price: pkg.price, at }] };
     }

@@ -90,3 +90,16 @@ test("Lightroom list: no extensions, no duplicates, one line", async () => {
   const { lightroomList } = await import("../../supabase/functions/gallery/delivery.ts");
   assert.equal(lightroomList(["11F02785.jpg", "11F02791.JPG", "11F02785.jpeg", " IMG_0001.CR3 "]), "11F02785 11F02791 IMG_0001");
 });
+
+test("add-on prices: workspace list is validated and used by the client action", async () => {
+  const { normalizeAddons, ADDON_PACKAGES, applyClientAction, newGallery } = await import("../../supabase/functions/gallery/delivery.ts");
+  assert.deepEqual(normalizeAddons(null), ADDON_PACKAGES);
+  assert.deepEqual(normalizeAddons([{ photos: 10, price: 900000 }, { photos: "5", price: "450000" }, { photos: 10, price: 1 }, { photos: 0, price: 5 }, { photos: 3, price: -1 }]),
+    [{ photos: 5, price: 450000 }, { photos: 10, price: 900000 }]);
+  assert.deepEqual(normalizeAddons([{ photos: -1, price: 1 }]), ADDON_PACKAGES);
+  const g = { ...newGallery({ id: "g", slug: "g", title: "T", selectionLimit: 10 }, new Date("2026-12-01T00:00:00Z")), phase: "Preview" as const };
+  const mine = [{ photos: 15, price: 1200000 }];
+  const next = applyClientAction(g, { action: "addon", photos: 15 }, () => "a1", new Date(), mine);
+  assert.equal(next.selectionLimit, 25); assert.equal(next.quotaAddons?.[0].price, 1200000);
+  assert.throws(() => applyClientAction(g, { action: "addon", photos: 5 }, () => "a2", new Date(), mine), /Paket tidak valid/);
+});
