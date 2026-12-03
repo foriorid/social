@@ -6,7 +6,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
-import { DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, type Gallery } from "./delivery.ts";
+import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, monthChannel, parseThreadLink, sendDiscord, threadName, type DiscordThread, type Gallery } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -17,9 +17,19 @@ const auth = createClient(Deno.env.get("SUPABASE_URL")!, JSON.parse(Deno.env.get
 // Admin client for invitations only (creates the invited account and its sign-in link; sends no email).
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}").default ?? "";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-const NAMES = ["anthropic", "google", "meta_token", "ig_user_id", "meta_app_secret", "google_client_id", "google_client_secret", "discord_webhook"] as const;
+const NAMES = ["anthropic", "google", "meta_token", "ig_user_id", "meta_app_secret", "google_client_id", "google_client_secret", "discord_webhook", "discord_bot"] as const;
 /** Discord channel webhook (Settings › Integrasi): only real Discord webhook URLs are accepted. */
 const DISCORD = /^https:\/\/(?:canary\.|ptb\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d{5,}\/[\w-]{20,}$/;
+/** Discord REST call as the workspace's bot; throws with Discord's own message when it refuses. */
+async function discordApi<T>(bot: string, path: string, body?: unknown, method = body ? "POST" : "GET"): Promise<T> {
+  const r = await fetch(`https://discord.com/api/v10${path}`, { method, headers: { Authorization: `Bot ${bot}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new DiscordError(r.status, data?.message ?? `Discord error ${r.status}`);
+  return data as T;
+}
+class DiscordError extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
+/** Bot permissions the invite link asks for: view, send, embed links, read history, manage channels (month channels), create public threads, send in threads. */
+const BOT_PERMISSIONS = (1024n + 2048n + 16384n + 65536n + 16n + (1n << 35n) + (1n << 38n)).toString();
 const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -53,6 +63,7 @@ Deno.serve(async req => {
   /** Invite links open Hub itself, and the token is used only when the person presses "Terima undangan":
    *  Supabase's own link is spent by the first GET, which WhatsApp's link preview already makes. */
   const hubBase = (() => { try { const u = new URL(redirectTo ?? ""); if (u.hostname === "forior.id" || u.hostname.endsWith(".forior.id")) return u.origin; } catch { /* default */ } return "https://app.forior.id"; })();
+  const links = (rowId: string, g: Gallery) => ({ hub: `${hubBase}/#/photo-delivery/${rowId}`, client: `${hubBase}/gallery/${g.slug}/` });
   /** A fresh sign-in link that lands on "choose a password": invite for new accounts, recovery once confirmed. */
   const inviteLink = async (email: string) => {
     const hubLink = (type: string, hash: string) => `${hubBase}/?invite=${encodeURIComponent(hash)}&t=${type}`;
@@ -78,6 +89,7 @@ Deno.serve(async req => {
         const name = String(body.name ?? ""), value = typeof body.value === "string" ? body.value.trim() : "";
         if (!NAMES.includes(name as typeof NAMES[number])) return fail("input", "Nama key tidak dikenal.");
         if (value.length > 4000) return fail("input", "Key terlalu panjang.");
+        if (name === "discord_bot" && value && !/^[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}$/.test(value)) return fail("input", "Itu bukan token bot Discord. Salin dari Discord Developer Portal › Bot › Reset Token.");
         if (name === "discord_webhook" && value && !DISCORD.test(value)) return fail("input", "Itu bukan URL webhook Discord. Salin dari Discord: Pengaturan Server › Integrasi › Webhook › Salin URL Webhook.");
         await sql`select private.set_secret(${user}::uuid, ${name}, ${value})`;
         return json({ ok: true });
@@ -96,15 +108,62 @@ Deno.serve(async req => {
         if (!UUID.test(rowId)) return fail("input", "Project tidak dikenal.");
         const [row] = await sql`select data from public.galleries where id = ${rowId}::uuid and workspace_id = ${ws}::uuid`;
         if (!row) return fail("input", "Project tidak ditemukan.");
-        const url = await secret(ws, "discord_webhook");
-        if (!url) return json({ ok: false, skipped: "no_webhook" });
-        const [m] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_MENTION_KEY} limit 1`;
         const g = row.data as Gallery;
-        const msg = discordPhaseMessage(g, { hub: `${hubBase}/#/photo-delivery/${rowId}`, client: `${hubBase}/gallery/${g.slug}/` }, discordMentions(m?.value));
+        const [webhook, bot] = await Promise.all([secret(ws, "discord_webhook"), g.discord?.id ? secret(ws, "discord_bot") : null]);
+        if (!webhook && !bot) return json({ ok: false, skipped: "no_discord" });
+        const [m] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_MENTION_KEY} limit 1`;
+        const msg = discordPhaseMessage(g, links(rowId, g), discordMentions(m?.value));
         if (!msg) return json({ ok: false, skipped: "phase" });
-        const r = await fetch(`${url}?with_components=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Workspace", ...msg }) });
-        if (!r.ok) return fail("upstream", `Discord menolak (${r.status}).`, 502);
-        return json({ ok: true });
+        const sent = await sendDiscord(msg, { thread: g.discord?.id, bot, webhook });
+        if (!sent) return fail("upstream", "Discord menolak pesan. Cek bot / webhook di Settings › Integrasi.", 502);
+        return json({ ok: true, sent });
+      }
+      case "discord.bot": {
+        // Settings: who the bot is, which servers it is in, and the link to invite it.
+        if (RANK[role] < RANK.admin) return fail("forbidden", "Hanya Owner/Admin yang bisa mengatur bot Discord.", 403);
+        const bot = await secret(ws, "discord_bot");
+        if (!bot) return fail("no_key", "Token bot Discord belum disimpan.");
+        const me = await discordApi<{ id: string; username: string }>(bot, "/users/@me");
+        const guilds = await discordApi<{ id: string; name: string }[]>(bot, "/users/@me/guilds");
+        return json({ name: me.username, guilds: guilds.map(x => ({ id: x.id, name: x.name })), invite: `https://discord.com/oauth2/authorize?client_id=${me.id}&scope=bot&permissions=${BOT_PERMISSIONS}` });
+      }
+      case "discord.thread.create":
+      case "discord.thread.link": {
+        // Gives a project its Discord thread: a new one in the month channel, or one the team already made (pasted link).
+        const rowId = String(body.rowId ?? "");
+        if (!UUID.test(rowId)) return fail("input", "Project tidak dikenal.");
+        const [row] = await sql`select data from public.galleries where id = ${rowId}::uuid and workspace_id = ${ws}::uuid`;
+        if (!row) return fail("input", "Project tidak ditemukan.");
+        const bot = await secret(ws, "discord_bot");
+        if (!bot) return fail("no_key", "Bot Discord belum dipasang. Buka Settings › Integrasi › Discord.");
+        const g = row.data as Gallery;
+        let thread: DiscordThread;
+        if (body.action === "discord.thread.link") {
+          const link = parseThreadLink(String(body.link ?? ""));
+          if (!link) return fail("input", "Itu bukan link Discord. Di Discord: tekan lama thread › Salin Link.");
+          const ch = await discordApi<{ id: string; name: string; type: number }>(bot, `/channels/${link.id}`).catch(e => { throw e instanceof DiscordError && (e.status === 403 || e.status === 404) ? new DiscordError(e.status, "Bot tidak bisa membuka thread itu. Pastikan bot sudah diundang ke server dan boleh melihat channel-nya.") : e; });
+          if (![10, 11, 12].includes(ch.type)) return fail("input", "Link itu channel, bukan thread. Salin link thread project-nya.");
+          thread = { id: ch.id, name: ch.name, guild: link.guild };
+        } else {
+          const [gv] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_GUILD_KEY} limit 1`;
+          const guild = String(gv?.value?.id ?? "");
+          if (!/^\d{15,21}$/.test(guild)) return fail("input", "Pilih server Discord dulu di Settings › Integrasi › Discord.");
+          const name = threadName(g), month = monthChannel(g.shootDate);
+          if (!name || !month) return fail("input", "Isi jadwal shoot dulu — thread masuk ke channel bulan shoot.");
+          type Ch = { id: string; name: string; type: number; parent_id?: string | null };
+          const channels = await discordApi<Ch[]>(bot, `/guilds/${guild}/channels`);
+          const lower = (x: string) => x.toLowerCase();
+          let target = channels.find(c => c.type === 0 && c.name === month.name) ?? (month.legacy ? channels.find(c => c.type === 0 && c.name === month.legacy) : undefined);
+          if (!target) {
+            const cat = channels.find(c => c.type === 4 && lower(c.name) === lower(month.category)) ?? await discordApi<Ch>(bot, `/guilds/${guild}/channels`, { name: month.category, type: 4 });
+            target = await discordApi<Ch>(bot, `/guilds/${guild}/channels`, { name: month.name, type: 0, parent_id: cat.id });
+          }
+          const made = await discordApi<{ id: string; name: string }>(bot, `/channels/${target.id}/threads`, { name, type: 11, auto_archive_duration: 10080 });
+          thread = { id: made.id, name: made.name, guild };
+          await sendDiscord(discordProjectMessage(g, links(rowId, g)), { thread: made.id, bot });
+        }
+        await sql`update public.galleries set data = jsonb_set(data, '{discord}', ${sql.json(thread as never)}), updated_at = now() where id = ${rowId}::uuid`;
+        return json({ discord: thread });
       }
       case "ai": {
         const key = await secret(ws, "anthropic");
@@ -232,6 +291,7 @@ Deno.serve(async req => {
         return fail("input", "Aksi tidak dikenal.");
     }
   } catch (e) {
+    if (e instanceof DiscordError) return fail("upstream", e.status === 401 ? "Token bot Discord ditolak. Simpan ulang token di Settings." : e.status === 403 ? `Bot tidak punya izin (${e.message}). Undang ulang bot lewat link di Settings › Integrasi.` : `Discord: ${e.message}`, 502);
     console.error(e);
     return fail("server", "Terjadi kesalahan di server. Coba lagi.", 500);
   }

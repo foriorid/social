@@ -3685,6 +3685,18 @@ body:has(.qb-pick) .qb-bottom, body:has(.qb-pick) .qb-fab { display:none; } .qb-
   .vd-admin { grid-template-columns:1fr; }
 }
 
+/* Discord thread per project (Projects › kartu Discord, form Jenis/Kota) */
+.dl-kinds button { min-height:38px; padding:0 13px; }
+.dl-thread-opt span { display:flex; align-items:center; gap:8px; font-size:14px; }
+.dl-thread-opt input { width:18px; height:18px; accent-color:#8756e8; }
+.dl-thread-opt .dl-hint { text-align:left; }
+.dl-thread-opt code { display:inline-block; margin-top:4px; background:#1e1f22; color:#dbdee1; border-radius:8px; padding:6px 10px; font:600 13px/1.4 "DM Sans", sans-serif; white-space:normal; }
+.dl-discord .x-row { flex-wrap:wrap; }
+.dl-dc-thread { display:flex; gap:11px; align-items:center; padding:12px; border:1px solid #eee9f6; border-radius:14px; margin-bottom:10px; }
+.dl-dc-thread > span { width:36px; height:36px; border-radius:11px; background:#5865f2; color:#fff; display:grid; place-items:center; font-weight:800; flex:none; }
+.dl-dc-thread b { display:block; font-size:14px; line-height:1.35; word-break:break-word; } .dl-dc-thread small { color:#827b91; font-size:12.5px; }
+.dl-dc-paste { margin-top:10px; } .dl-dc-paste input { flex:1; min-width:0; }
+
 /* ---------- Dark mode (Settings › Profil › Tampilan). Generated from scratchpad dark-src.css; scoped to html[data-theme=dark]. ---------- */
 html[data-theme="dark"] { --ink:#ece8f6; --muted:#a49cb8; --line:#2c2640; --lavender:#241f35; color-scheme:dark; }
 html[data-theme="dark"] body, html[data-theme="dark"] .app-shell, html[data-theme="dark"] .main-area { background:#0f0c17 !important; color:#ece8f6; }
@@ -3841,3 +3853,5 @@ html[data-theme="dark"] .vd-addcard { background:#1a1625 !important; border-colo
 html[data-theme="dark"] .vd-orient { background:#221d31 !important; }
 html[data-theme="dark"] .vd-orient button { color:#a99fc0 !important; }
 html[data-theme="dark"] .vd-orient button.on { background:#2c2640 !important; color:#e9e2f7 !important; }
+html[data-theme="dark"] .dl-dc-thread { border-color:#2c2640 !important; }
+html[data-theme="dark"] .dl-dc-thread small { color:#a99fc0 !important; }

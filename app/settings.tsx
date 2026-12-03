@@ -3,7 +3,7 @@
 // Settings: everything the old eight tabs held, grouped into four (Workspace, AI & Models, Integrasi, Akses)
 // with collapsible cards so a phone screen shows a short list instead of one long page.
 import { confirmDialog } from "./lib/confirm";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Bell, Bot, UserRound, BriefcaseBusiness, Calculator, Check, ChevronDown, Cloud as CloudIcon, Database, Info, Instagram, KeyRound, Layers, Music2, ShieldCheck, Sparkles, Trash2, Users, WandSparkles, Youtube, CalendarDays, Gauge, History } from "lucide-react";
 import { AccountPanel, AiButton, AiError, KeyField, MODELS, notify, TRIGGERS, useAI, useCloud, useMonthUsage } from "./modules";
 import { TeamSettings } from "./team";
@@ -12,7 +12,7 @@ import { activeWorkspace, callServer, setDisplayName } from "./lib/cloud";
 import { useTheme, type ThemeChoice } from "./lib/theme";
 import { costIdr, rupiah } from "./lib/logic";
 import { useCallLog, useSettings, useStored } from "./lib/store";
-import { DISCORD_MENTION_KEY, discordMentions } from "../supabase/functions/gallery/delivery";
+import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions } from "../supabase/functions/gallery/delivery";
 
 type Tab = "Workspace" | "AI & Models" | "Integrasi" | "Akses";
 const Toggle = ({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) => <button className={`settings-toggle ${checked ? "on" : ""}`} onClick={() => onChange(!checked)} aria-pressed={checked}><i /></button>;
@@ -208,6 +208,8 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
       </Group>
       <Group icon={<Bell size={17} />} title="Discord" sub="Notifikasi project ke channel tim" status={<Ok on={!!k.discord_webhook} />}>
         <KeyField id="discord" label="URL WEBHOOK DISCORD" server="discord_webhook" placeholder="https://discord.com/api/webhooks/…" local="" setLocal={() => {}} hint="Discord → Pengaturan Server → Integrasi → Webhook → Webhook Baru → pilih channel (mis. #project-updates) → Salin URL Webhook. Pesan masuk saat klien mengirim pilihan foto, menambah kuota, minta revisi, atau menyetujui foto/video." />
+        <KeyField id="dbot" label="TOKEN BOT DISCORD (THREAD PER PROJECT)" server="discord_bot" placeholder="MTA…" local="" setLocal={() => {}} hint="Sekali saja: discord.com/developers/applications → New Application, beri nama “FORIOR Workspace” → menu Bot → Reset Token → salin. Simpan di sini, lalu undang bot ke server lewat tombol di bawah. Dengan bot, notif tiap project masuk ke thread-nya sendiri; webhook di atas tetap jadi cadangan (#lobby)." />
+        {k.discord_bot && <DiscordBot />}
         <DiscordMention />
         {k.discord_webhook && <DiscordTest />}
       </Group>
@@ -244,6 +246,30 @@ function AccessTab() {
       {[{ t: "Role-based access control", d: "Restrict projects, assets, and settings by team role." }, { t: "Session management", d: "Review active sessions and revoke access." }, { t: "Activity audit log", d: "Track approvals, edits, exports, and integration changes." }, { t: "Two-factor authentication", d: "Require an additional verification step for team members." }].map(item => <div className="settings-option-row" key={item.t}><div><b>{item.t}</b><small>{item.d}</small></div><span className="muted-chip">Planned</span></div>)}
     </Group>
   </>;
+}
+
+/** Bot status, the invite link, and which Discord server gets the project threads. */
+function DiscordBot() {
+  const [info, setInfo] = useState<{ name: string; guilds: { id: string; name: string }[]; invite: string } | null>(null);
+  const [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [guild, setGuild] = useStored<{ id: string; name: string } | null>(DISCORD_GUILD_KEY, null);
+  const load = async () => {
+    setBusy(true); setError("");
+    try {
+      const r = await callServer<{ name: string; guilds: { id: string; name: string }[]; invite: string }>("discord.bot");
+      setInfo(r);
+      if (r.guilds.length === 1 && guild?.id !== r.guilds[0].id) setGuild(r.guilds[0]);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return <div className="settings-field"><label htmlFor="dguild">SERVER UNTUK THREAD PROJECT</label>
+    {info && <p className="x-ok">Bot “{info.name}” terhubung · ada di {info.guilds.length} server</p>}
+    {info && (info.guilds.length
+      ? <select id="dguild" value={guild?.id ?? ""} onChange={e => { const x = info.guilds.find(g => g.id === e.target.value); setGuild(x ?? null); if (x) notify(`Thread project dibuat di server ${x.name}.`); }}><option value="">Pilih server…</option>{info.guilds.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+      : <p className="x-empty">Bot belum ada di server mana pun. Undang dulu lewat tombol di bawah, lalu tekan Cek ulang.</p>)}
+    <div className="x-row">{info && <a className="outline-button" href={info.invite} target="_blank" rel="noopener noreferrer">Undang bot ke server</a>}<button className="outline-button" onClick={load} disabled={busy}>{busy ? "Mengecek…" : "Cek ulang"}</button></div>
+    {error && <p className="x-error">{error}</p>}
+    <small>Thread masuk ke channel bulan shoot: kategori “Projects 2027” › #januari-2027, dibuat otomatis kalau belum ada. Untuk 2026 dipakai channel lama seperti #project-desember.</small></div>;
 }
 
 /** Who gets @-mentioned when a project moves to Draft or Done (Discord user IDs, stored with the workspace). */

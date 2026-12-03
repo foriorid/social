@@ -13,7 +13,7 @@ import { activeWorkspace, callServer, readCloud, supabase, switchWorkspace } fro
 import { BackButton, notify, useCloud } from "./modules";
 import { useStored } from "./lib/store";
 import { AdminVideos } from "./video-delivery";
-import { videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, withFolder, type FolderType, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
+import { CITIES, cityCode, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, withFolder, type FolderType, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; slug: string; data: Gallery; updated_at: string };
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -223,8 +223,10 @@ function ImportModal({ rows, onClose, onDone }: { rows: Row[]; onClose: () => vo
 }
 
 function NewGalleryModal({ taken, onClose, onCreated }: { taken: string[]; onClose: () => void; onCreated: (row: Row) => void }) {
-  const [form, setForm] = useState({ title: "", company: "", contact: "", whatsapp: "", email: "", selectionLimit: "", rawSelectionLimit: "", previewFolderUrl: "", shootDate: "" });
+  const [form, setForm] = useState({ title: "", company: "", contact: "", whatsapp: "", email: "", selectionLimit: "", rawSelectionLimit: "", previewFolderUrl: "", shootDate: "", kind: "PH" as ProjectKind, city: "" });
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [cloud] = useCloud(), [thread, setThread] = useState(true);
+  const bot = !!cloud.keys.discord_bot, tname = threadName(form);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [k]: e.target.value }));
   const create = async () => {
     if (!form.title.trim()) return setError("Isi judul galeri.");
@@ -233,12 +235,18 @@ function NewGalleryModal({ taken, onClose, onCreated }: { taken: string[]; onClo
       const id = crypto.randomUUID();
       let g = newGallery({ id, slug: uniqueSlug(slugify(form.title), taken), title: form.title.trim(), client: { company: form.company, contact: form.contact, whatsapp: form.whatsapp, email: form.email }, selectionLimit: Number(form.selectionLimit), rawSelectionLimit: Number(form.rawSelectionLimit), previewFolderUrl: form.previewFolderUrl.trim() });
       if (form.shootDate) g = { ...g, shootDate: form.shootDate, plan: { source: "manual" } };
+      g = { ...g, kind: form.kind, ...(form.city.trim() ? { city: form.city.trim() } : {}) };
       let warning = "";
       if (g.previewFolderUrl) { try { g = withFolder(g, "preview", g.previewFolderUrl, await listSectioned(g.previewFolderUrl)); } catch (e) { warning = e instanceof Error ? e.message : String(e); } }
       const { data, error } = await supabase.from("galleries").insert({ id, slug: g.slug, data: g, workspace_id: readCloud().workspaceId }).select("id, slug, data, updated_at").single();
       if (error) throw new Error(error.message);
+      let row = data as Row;
+      if (bot && thread && tname) {
+        try { const { discord } = await callServer<{ discord: DiscordThread }>("discord.thread.create", { rowId: id }); row = { ...row, data: { ...row.data, discord } }; }
+        catch (e) { warning ||= `thread Discord belum dibuat (${e instanceof Error ? e.message : e}) — coba lagi dari halaman project`; }
+      }
       notify(warning ? `Galeri dibuat, tapi foto belum termuat: ${warning}` : `Galeri dibuat${g.previewPhotos.length ? ` dengan ${g.previewPhotos.length} foto` : ""}.`);
-      onCreated(data as Row);
+      onCreated(row);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   return <div className="modal-backdrop" onClick={onClose}><div className="quick-modal cp-modal" role="dialog" aria-label="Galeri baru" onClick={e => e.stopPropagation()}>
@@ -251,6 +259,9 @@ function NewGalleryModal({ taken, onClose, onCreated }: { taken: string[]; onClo
       <div className="settings-field"><label htmlFor="g-wa">WhatsApp</label><input id="g-wa" value={form.whatsapp} onChange={set("whatsapp")} placeholder="+62 …" /></div>
       <div className="settings-field"><label htmlFor="g-email">Email</label><input id="g-email" value={form.email} onChange={set("email")} /></div>
       <div className="settings-field full"><label htmlFor="g-shoot">Jadwal shoot (opsional)</label><input id="g-shoot" type="datetime-local" value={form.shootDate} onChange={set("shootDate")} /><small className="dl-hint">Muncul di Jadwal Shoot dan dashboard. Rencana dari Photo Planner mengisi ini otomatis.</small></div>
+      <KindCity kind={form.kind} city={form.city} onKind={kind => setForm(f => ({ ...f, kind }))} onCity={city => setForm(f => ({ ...f, city }))} />
+      {bot && <label className="settings-field full dl-thread-opt"><span><input type="checkbox" checked={thread} onChange={e => setThread(e.target.checked)} /> <b>Buat thread Discord otomatis</b></span>
+        <small className="dl-hint">{tname ? <>Nama thread: <code>{tname}</code></> : "Isi jadwal shoot dulu — thread dibuat di channel bulan shoot."}</small></label>}
       <div className="settings-field"><label htmlFor="g-limit">Kuota foto Edit</label><input id="g-limit" type="number" min="0" value={form.selectionLimit} onChange={set("selectionLimit")} placeholder="mis. 30 (0 = tanpa batas)" /></div>
       <div className="settings-field"><label htmlFor="g-raw">Kuota foto RAW</label><input id="g-raw" type="number" min="0" value={form.rawSelectionLimit} onChange={set("rawSelectionLimit")} placeholder="0 = tanpa tahap RAW" /></div>
       <div className="settings-field full"><label htmlFor="g-folder">Folder Google Drive — foto preview</label><input id="g-folder" value={form.previewFolderUrl} onChange={set("previewFolderUrl")} placeholder="https://drive.google.com/drive/folders/…" /><small className="dl-hint">Bagikan folder sebagai “Siapa saja yang memiliki link”. Sub-folder (mis. “Kamar 1”, “Lobby”) tampil sebagai bagian. Bisa juga diisi nanti.</small></div>
@@ -295,12 +306,46 @@ function FolderModal({ type, initial, onLoad, onClose }: { type: FolderType; ini
   </div></div>;
 }
 
+/** Jenis (thread code) and city; the city's 3-letter code shows as you type. */
+function KindCity({ kind, city, onKind, onCity }: { kind: ProjectKind; city: string; onKind: (k: ProjectKind) => void; onCity: (c: string) => void }) {
+  return <>
+    <div className="settings-field"><label>Jenis project</label><div className="f-chips dl-kinds">{PROJECT_KINDS.map(k => <button type="button" key={k} className={kind === k ? "active" : ""} onClick={() => onKind(k)} title={KIND_LABEL[k]}>{k}</button>)}</div><small className="dl-hint">{KIND_LABEL[kind]}</small></div>
+    <div className="settings-field"><label htmlFor="g-city">Kota shoot</label><input id="g-city" list="dl-cities" value={city} onChange={e => onCity(e.target.value)} placeholder="mis. Bogor" /><datalist id="dl-cities">{CITIES.map(c => <option key={c} value={c} />)}</datalist><small className="dl-hint">{city.trim() ? <>Kode kota: <b>{cityCode(city)}</b></> : "Kode 3 huruf dibuat otomatis (Bogor → BGR)."}</small></div>
+  </>;
+}
+
+/** Where this project's Discord notifications go: its own thread (through the bot) or the team channel. */
+function DiscordCard({ rowId, g, onSave }: { rowId: string; g: Gallery; onSave: (g: Gallery) => Promise<boolean> }) {
+  const [cloud] = useCloud();
+  const [busy, setBusy] = useState(""), [pasting, setPasting] = useState(false), [link, setLink] = useState("");
+  if (!cloud.keys.discord_bot && !g.discord) return null;
+  const run = (action: string, extra: Record<string, unknown> = {}) => async () => {
+    setBusy(action);
+    try {
+      const { discord } = await callServer<{ discord: DiscordThread }>(action, { rowId, ...extra });
+      if (await onSave({ ...g, discord })) { notify(action === "discord.thread.create" ? "Thread Discord dibuat." : "Thread Discord tersambung."); setPasting(false); setLink(""); }
+    } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
+  };
+  const unlink = async () => { if (await confirmDialog("Lepas thread ini dari project? Thread di Discord tidak dihapus; notif kembali masuk ke channel tim.")) onSave({ ...g, discord: undefined }); };
+  return <section className="panel dl-card-side dl-discord">
+    <div className="dl-side-head"><h3>Discord</h3></div>
+    {g.discord
+      ? <><div className="dl-dc-thread"><span>#</span><div><b>{g.discord.name}</b><small>Notif project ini masuk ke thread ini</small></div></div>
+        <div className="x-row"><a className="outline-button" href={threadUrl(g.discord)} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} /> Buka di Discord</a><button className="outline-button" onClick={() => setPasting(p => !p)}>Ganti thread</button><button className="outline-button x-danger" onClick={unlink}>Lepas</button></div></>
+      : <><p className="dl-hint">Belum ada thread — notif project ini masuk ke channel tim.</p>
+        <div className="x-row"><button className="primary-button" disabled={!!busy || !g.shootDate} onClick={run("discord.thread.create")}><Plus size={15} /> {busy === "discord.thread.create" ? "Membuat…" : "Buat thread Discord"}</button><button className="outline-button" onClick={() => setPasting(p => !p)}><Link2 size={14} /> Tempel link thread</button></div>
+        {!g.shootDate && <small className="dl-hint">Isi jadwal shoot dulu (Edit detail) — thread dibuat di channel bulan shoot.</small>}</>}
+    {pasting && <div className="x-row dl-dc-paste"><input value={link} onChange={e => setLink(e.target.value)} placeholder="https://discord.com/channels/…" aria-label="Link thread Discord" /><button className="primary-button" disabled={!link.trim() || !!busy} onClick={run("discord.thread.link", { link: link.trim() })}>{busy === "discord.thread.link" ? "Menyambung…" : "Sambungkan"}</button></div>}
+    {pasting && <small className="dl-hint">Di Discord: tekan lama (atau klik kanan) thread project → Salin Link.</small>}
+  </section>;
+}
+
 function EditDetailsModal({ g, link, onSave, onClose }: { g: Gallery; link: string; onSave: (g: Gallery) => Promise<boolean>; onClose: () => void }) {
   const [form, setForm] = useState(() => toForm(g)), [busy, setBusy] = useState(false);
   const f = (k: keyof typeof form, label: string, type = "text") => <div className="settings-field"><label htmlFor={`e-${k}`}>{label}</label><input id={`e-${k}`} type={type} value={form[k]} onChange={e => setForm(x => ({ ...x, [k]: e.target.value }))} /></div>;
   const save = async () => {
     setBusy(true);
-    const next: Gallery = { ...g, title: form.title.trim() || g.title, slug: slugify(form.slug || form.title), client: { company: form.company, contact: form.contact, whatsapp: form.whatsapp, email: form.email }, selectionLimit: Math.max(0, Number(form.selectionLimit) || 0), rawSelectionLimit: Math.max(0, Number(form.rawSelectionLimit) || 0), selectByDate: form.selectByDate, feedbackByDate: form.feedbackByDate, downloadExpiry: form.downloadExpiry, shootDate: form.shootDate || undefined };
+    const next: Gallery = { ...g, title: form.title.trim() || g.title, slug: slugify(form.slug || form.title), client: { company: form.company, contact: form.contact, whatsapp: form.whatsapp, email: form.email }, selectionLimit: Math.max(0, Number(form.selectionLimit) || 0), rawSelectionLimit: Math.max(0, Number(form.rawSelectionLimit) || 0), selectByDate: form.selectByDate, feedbackByDate: form.feedbackByDate, downloadExpiry: form.downloadExpiry, shootDate: form.shootDate || undefined, kind: form.kind as ProjectKind, city: form.city.trim() || undefined };
     const ok = await onSave(next); setBusy(false);
     if (ok) { notify("Detail galeri disimpan."); onClose(); }
   };
@@ -313,6 +358,7 @@ function EditDetailsModal({ g, link, onSave, onClose }: { g: Gallery; link: stri
       {f("company", "Klien / perusahaan")}{f("contact", "Nama PIC")}{f("whatsapp", "WhatsApp")}{f("email", "Email")}
       {f("selectionLimit", "Kuota Edit (0 = tanpa batas)", "number")}{f("rawSelectionLimit", "Kuota RAW (0 = nonaktif)", "number")}
       {f("shootDate", "Jadwal shoot", "datetime-local")}{f("selectByDate", "Pilih foto sebelum", "date")}{f("feedbackByDate", "Feedback sebelum", "date")}{f("downloadExpiry", "Unduhan sampai", "date")}
+      <KindCity kind={form.kind as ProjectKind} city={form.city} onKind={kind => setForm(x => ({ ...x, kind }))} onCity={city => setForm(x => ({ ...x, city }))} />
     </div>
     <div className="cp-modal-actions"><button className="outline-button" onClick={onClose} disabled={busy}>Batal</button><button className="primary-button" onClick={save} disabled={busy}><Check size={15} /> {busy ? "Menyimpan…" : "Simpan"}</button></div>
   </div></div>;
@@ -553,6 +599,7 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
           {g.plan?.details && <p className="dl-brief-text">{g.plan.details}</p>}
           {!!g.plan?.areas?.length && <div className="dl-areas">{g.plan.areas.map(a => <span key={a}>{a}</span>)}</div>}
         </section>}
+        <DiscordCard rowId={row.id} g={g} onSave={onSave} />
         <section className="panel dl-card-side">
           <div className="dl-side-head"><h3>Statistik Project</h3></div>
           <div className="dl-stat4">
@@ -577,7 +624,7 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
 }
 
 function toForm(g: Gallery) {
-  return { title: g.title, slug: g.slug, company: g.client?.company ?? "", contact: g.client?.contact ?? "", whatsapp: g.client?.whatsapp ?? "", email: g.client?.email ?? "", selectionLimit: String(g.selectionLimit || ""), rawSelectionLimit: String(g.rawSelectionLimit || ""), selectByDate: g.selectByDate?.slice(0, 10) ?? "", feedbackByDate: g.feedbackByDate?.slice(0, 10) ?? "", downloadExpiry: g.downloadExpiry?.slice(0, 10) ?? "", shootDate: g.shootDate?.slice(0, 16) ?? "" };
+  return { title: g.title, slug: g.slug, company: g.client?.company ?? "", contact: g.client?.contact ?? "", whatsapp: g.client?.whatsapp ?? "", email: g.client?.email ?? "", selectionLimit: String(g.selectionLimit || ""), rawSelectionLimit: String(g.rawSelectionLimit || ""), selectByDate: g.selectByDate?.slice(0, 10) ?? "", feedbackByDate: g.feedbackByDate?.slice(0, 10) ?? "", downloadExpiry: g.downloadExpiry?.slice(0, 10) ?? "", shootDate: g.shootDate?.slice(0, 16) ?? "", kind: g.kind ?? "PH", city: g.city ?? "" };
 }
 
 /** Projects › Harga add-on: the extra edited-photo packages clients can add on their gallery page (per workspace). */
