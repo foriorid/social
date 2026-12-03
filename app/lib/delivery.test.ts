@@ -147,3 +147,23 @@ test("video: one revision round, then approve only; notes sorted by time", async
   assert.equal(g.videos![0].status, "final"); assert.equal(d.videoSummary(g)?.tone, "green");
   assert.ok(d.isVideoOnly(g));
 });
+
+test("discord: messages only for client actions that matter, with notes and links", async () => {
+  const d = await import("../../supabase/functions/gallery/delivery.ts");
+  const links = { hub: "https://app.forior.id/#/photo-delivery/r1", client: "https://app.forior.id/gallery/villa/" };
+  let g = d.addVideo({ ...d.newGallery({ id: "g", slug: "villa", title: "Villa Kirana", selectionLimit: 10 }), client: { company: "Kirana" } }, { id: "v", title: "Cinematic", orientation: "landscape", url: "https://youtu.be/dQw4w9WgXcQ" });
+  assert.equal(d.discordMessage(g, g, { action: "photo", photoId: "x", selected: true }, links), null);
+  assert.equal(d.discordMessage(g, g, { action: "video-note", videoId: "v", text: "x" }, links), null);
+  let k = 0; const id = () => `n${++k}`;
+  const withNotes = d.applyClientAction(d.applyClientAction(g, { action: "video-note", videoId: "v", text: "Logo kecil", t: 42 }, id), { action: "video-note", videoId: "v", text: "Musik keras", t: 65 }, id);
+  const asked = d.applyClientAction(withNotes, { action: "video-revision", videoId: "v" }, id);
+  const m = d.discordMessage(withNotes, asked, { action: "video-revision", videoId: "v" }, links)!;
+  assert.match(m.embeds[0].title, /Villa Kirana — 🎬 Klien minta revisi video · Cinematic/);
+  assert.match(m.embeds[0].description, /`0:42` Logo kecil\n`1:05` Musik keras/);
+  assert.match(m.embeds[0].description, /\[Buka di Hub\]\(https:\/\/app\.forior\.id\/#\/photo-delivery\/r1\)/);
+  assert.equal(m.embeds[0].fields?.[0].value, "Kirana");
+  const add = d.applyClientAction(g, { action: "addon", photos: 10 }, id);
+  assert.match(d.discordMessage(g, add, { action: "addon", photos: 10 }, links)!.embeds[0].description, /\+10 foto\*\* · tagihan tambahan \*\*Rp750\.000/);
+  assert.ok(d.DISCORD_WEBHOOK.test("https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_ABC-123"));
+  assert.ok(!d.DISCORD_WEBHOOK.test("https://evil.example/api/webhooks/1/x"));
+});

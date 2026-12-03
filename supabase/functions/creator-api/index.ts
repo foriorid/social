@@ -16,7 +16,9 @@ const auth = createClient(Deno.env.get("SUPABASE_URL")!, JSON.parse(Deno.env.get
 // Admin client for invitations only (creates the invited account and its sign-in link; sends no email).
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}").default ?? "";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-const NAMES = ["anthropic", "google", "meta_token", "ig_user_id", "meta_app_secret", "google_client_id", "google_client_secret"] as const;
+const NAMES = ["anthropic", "google", "meta_token", "ig_user_id", "meta_app_secret", "google_client_id", "google_client_secret", "discord_webhook"] as const;
+/** Discord channel webhook (Settings › Integrasi): only real Discord webhook URLs are accepted. */
+const DISCORD = /^https:\/\/(?:canary\.|ptb\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d{5,}\/[\w-]{20,}$/;
 const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -75,7 +77,16 @@ Deno.serve(async req => {
         const name = String(body.name ?? ""), value = typeof body.value === "string" ? body.value.trim() : "";
         if (!NAMES.includes(name as typeof NAMES[number])) return fail("input", "Nama key tidak dikenal.");
         if (value.length > 4000) return fail("input", "Key terlalu panjang.");
+        if (name === "discord_webhook" && value && !DISCORD.test(value)) return fail("input", "Itu bukan URL webhook Discord. Salin dari Discord: Pengaturan Server › Integrasi › Webhook › Salin URL Webhook.");
         await sql`select private.set_secret(${user}::uuid, ${name}, ${value})`;
+        return json({ ok: true });
+      }
+      case "discord.test": {
+        if (RANK[role] < RANK.admin) return fail("forbidden", "Hanya Owner/Admin yang bisa mengirim pesan tes.", 403);
+        const url = await secret(ws, "discord_webhook");
+        if (!url) return fail("no_key", "Webhook Discord belum disimpan.");
+        const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Hub", embeds: [{ title: "✅ FORIOR Hub terhubung", description: "Notifikasi aksi klien di galeri project (pilihan foto, add-on, revisi, persetujuan foto & video) akan masuk ke channel ini.", color: 0x8756e8, footer: { text: "FORIOR Hub · Projects" }, timestamp: new Date().toISOString() }] }) });
+        if (!r.ok) return fail("upstream", r.status === 404 ? "Webhook tidak ditemukan — mungkin sudah dihapus di Discord. Buat webhook baru." : `Discord menolak (${r.status}).`, 502);
         return json({ ok: true });
       }
       case "ai": {

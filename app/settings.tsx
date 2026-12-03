@@ -8,7 +8,7 @@ import { Bell, Bot, UserRound, BriefcaseBusiness, Calculator, Check, ChevronDown
 import { AccountPanel, AiButton, AiError, KeyField, MODELS, notify, TRIGGERS, useAI, useCloud, useMonthUsage } from "./modules";
 import { TeamSettings } from "./team";
 import { askAI, CHEAP_MODEL } from "./lib/ai";
-import { activeWorkspace, setDisplayName } from "./lib/cloud";
+import { activeWorkspace, callServer, setDisplayName } from "./lib/cloud";
 import { useTheme, type ThemeChoice } from "./lib/theme";
 import { costIdr, rupiah } from "./lib/logic";
 import { useCallLog, useSettings } from "./lib/store";
@@ -205,6 +205,10 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
         <KeyField id="appsecret" label="META APP SECRET (Auto DM — verifikasi webhook)" server="meta_app_secret" placeholder="32 karakter dari App settings → Basic" local="" setLocal={() => {}} hint="Meta for Developers → aplikasi Anda → App settings → Basic → App secret. Dipakai server untuk memastikan webhook benar-benar dari Meta." />
         <KeyField id="igid" label="INSTAGRAM USER ID (akun Business/Creator Anda)" server="ig_user_id" placeholder="1784…" local={settings.igUserId} setLocal={v => setSettings(o => ({ ...o, igUserId: v }))} hint="Tanpa token Meta dan ID ini, Bedah Akun tetap jalan dari caption yang Anda tempel." />
       </Group>
+      <Group icon={<Bell size={17} />} title="Discord" sub="Notifikasi project ke channel tim" status={<Ok on={!!k.discord_webhook} />}>
+        <KeyField id="discord" label="URL WEBHOOK DISCORD" server="discord_webhook" placeholder="https://discord.com/api/webhooks/…" local="" setLocal={() => {}} hint="Discord → Pengaturan Server → Integrasi → Webhook → Webhook Baru → pilih channel (mis. #project-updates) → Salin URL Webhook. Pesan masuk saat klien mengirim pilihan foto, menambah kuota, minta revisi, atau menyetujui foto/video." />
+        {k.discord_webhook && <DiscordTest />}
+      </Group>
     </>}
     <h3 className="sx-h">Akun sosial</h3>
     <Group icon={<Users size={17} />} title="Social accounts" sub="Instagram, TikTok, YouTube" status={<em className="sx-no">Belum terhubung</em>}>
@@ -238,4 +242,13 @@ function AccessTab() {
       {[{ t: "Role-based access control", d: "Restrict projects, assets, and settings by team role." }, { t: "Session management", d: "Review active sessions and revoke access." }, { t: "Activity audit log", d: "Track approvals, edits, exports, and integration changes." }, { t: "Two-factor authentication", d: "Require an additional verification step for team members." }].map(item => <div className="settings-option-row" key={item.t}><div><b>{item.t}</b><small>{item.d}</small></div><span className="muted-chip">Planned</span></div>)}
     </Group>
   </>;
+}
+
+/** Sends a test message to the saved Discord webhook (through the server; the URL never reaches the browser). */
+function DiscordTest() {
+  const [busy, setBusy] = useState(false);
+  return <div className="settings-field"><button className="outline-button" disabled={busy} onClick={async () => {
+    setBusy(true);
+    try { await callServer("discord.test"); notify("Pesan tes terkirim — cek channel Discord Anda."); } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }}><Bell size={15} /> {busy ? "Mengirim…" : "Kirim pesan tes"}</button></div>;
 }
