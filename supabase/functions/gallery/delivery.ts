@@ -67,7 +67,14 @@ export type Gallery = {
   quotaAddons?: Addon[]; notes?: string; createdAt: string; importedFrom?: string; importedAt?: string;
   /** Planned shoot, local time "YYYY-MM-DDTHH:mm". */ shootDate?: string; plan?: ProjectPlan;
   videos?: Video[];
+  /** Thread code: PH foto, VID video, FULL foto + video, DRO drone. */ kind?: ProjectKind;
+  /** Shoot city as typed (its 3-letter code comes from cityCode). */ city?: string;
+  /** The project's Discord thread; notifications go there through the bot. */ discord?: DiscordThread;
 };
+export const PROJECT_KINDS = ["PH", "VID", "FULL", "DRO"] as const;
+export type ProjectKind = (typeof PROJECT_KINDS)[number];
+export const KIND_LABEL: Record<ProjectKind, string> = { PH: "Foto", VID: "Video", FULL: "Foto + Video", DRO: "Drone" };
+export type DiscordThread = { id: string; name: string; guild?: string };
 
 /** Where a video link plays: Drive and YouTube/Vimeo embed; anything else opens in a new tab. */
 export function videoSource(url: string): { kind: "drive" | "youtube" | "vimeo" | "link"; embed: string | null } {
@@ -269,12 +276,56 @@ export function applyClientAction(g: Gallery, a: ClientAction, makeId: () => str
   }
 }
 
+/* ---------- Discord threads: one per project, in a channel per month ---------- */
+/** Cities picked often; the form suggests these so the same city always gets the same code. */
+export const CITIES = ["Jakarta", "Bogor", "Bandung", "Bekasi", "Depok", "Tangerang", "Tangerang Selatan", "Puncak", "Sukabumi", "Cianjur", "Bali", "Yogyakarta", "Semarang", "Surabaya", "Malang", "Lombok", "Labuan Bajo"];
+/** Where the rule reads badly, the usual code wins. */
+const CITY_OVERRIDE: Record<string, string> = { tangerang: "TGR", semarang: "SMG", yogyakarta: "JOG", jogja: "JOG", surabaya: "SBY", "labuan bajo": "LBJ" };
+/**
+ * City code, 3 letters: the first, middle and last consonant of the name (Bogor BGR, Jakarta JKT, Bandung BDG).
+ * Two or more words: first + middle consonant of the first word, then the first consonant of the second (Tangerang Selatan TGS).
+ * A name starting with a vowel keeps that letter first (Ubud UBD); too few consonants are filled with the last letter (Bali BLI).
+ */
+export function cityCode(city?: string): string {
+  const name = String(city ?? "").toLowerCase().normalize("NFKD").replace(/[^a-z ]/g, "").trim().replace(/\s+/g, " ");
+  if (!name) return "";
+  if (CITY_OVERRIDE[name]) return CITY_OVERRIDE[name];
+  const cons = (w: string) => [w[0], ...w.slice(1).replace(/[aeiou ]/g, "")];
+  const pick = (c: string[]) => [c[0], c[Math.floor((c.length - 1) / 2)], c[c.length - 1]];
+  const words = name.split(" ");
+  let out: string[];
+  if (words.length > 1) { const c = cons(words[0]); out = [c[0], c.length > 2 ? c[Math.floor((c.length - 1) / 2)] : c[c.length - 1], cons(words[1])[0]]; }
+  else { const c = cons(name); out = c.length >= 3 ? pick(c) : [...c, name[name.length - 1], name[name.length - 1]].slice(0, 3); }
+  return out.join("").toUpperCase();
+}
+const BULAN = ["januari", "februari", "maret", "april", "mei", "juni", "juli", "agustus", "september", "oktober", "november", "desember"];
+const BLN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+const HARI = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+const ymd = (d?: string) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d ?? ""); return m ? { y: +m[1], m: +m[2], d: +m[3] } : null; };
+/** "[PH - Kam, 3 Des - BGR] Villa Kura Cisarua" (the team's naming); null without a shoot date. */
+export function threadName(g: Pick<Gallery, "title" | "shootDate" | "kind" | "city">): string | null {
+  const t = ymd(g.shootDate); if (!t) return null;
+  const day = HARI[new Date(Date.UTC(t.y, t.m - 1, t.d)).getUTCDay()], code = cityCode(g.city);
+  return cut(`[${g.kind ?? "PH"} - ${day}, ${t.d} ${BLN[t.m - 1]}${code ? ` - ${code}` : ""}] ${g.title}`, 100);
+}
+/** Month channel for a shoot date: category "Projects 2027" › #januari-2027. Before 2027 the team's old #project-desember channels are used. */
+export function monthChannel(shootDate?: string): { category: string; name: string; legacy: string | null } | null {
+  const t = ymd(shootDate); if (!t) return null;
+  const b = BULAN[t.m - 1];
+  return { category: `Projects ${t.y}`, name: `${b}-${t.y}`, legacy: t.y <= 2026 ? `project-${b}` : null };
+}
+/** A pasted Discord link (discord.com/channels/<server>/<channel or thread>[/<message>]) → server and thread id. */
+export function parseThreadLink(link: string): { guild: string; id: string } | null {
+  const m = /discord(?:app)?\.com\/channels\/(\d{15,21})\/(\d{15,21})(?:\/(\d{15,21}))?/.exec(String(link || ""));
+  return m ? { guild: m[1], id: m[2] } : null;
+}
+export const threadUrl = (t: DiscordThread) => `https://discord.com/channels/${t.guild ?? "@me"}/${t.id}`;
+
 /* ---------- Discord: one message per client action worth telling the team about ---------- */
 export const DISCORD_WEBHOOK = /^https:\/\/(?:canary\.|ptb\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d{5,}\/[\w-]{20,}$/;
 type Embed = { title: string; url?: string; description: string; color: number; fields?: { name: string; value: string; inline?: boolean }[]; footer: { text: string }; timestamp: string };
 const rp = (n: number) => `Rp${Math.round(n).toLocaleString("id-ID")}`;
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
-/** The Discord message for a client action, or null for actions the team need not hear about (picks, notes). */
 type Buttons = { type: 1; components: { type: 2; style: 5; label: string; url: string }[] }[];
 export type DiscordPayload = { content?: string; flags?: number; embeds?: Embed[]; components?: Buttons; allowed_mentions?: { parse: string[]; users: string[] } };
 /** Link buttons under a message (webhooks send them with ?with_components=true). */
@@ -282,7 +333,35 @@ export const discordButtons = (links: { hub: string; client: string }): Buttons 
 /** Discord user IDs from Settings › Integrasi (IDs or <@id>, separated by anything), at most 5. */
 export const discordMentions = (raw: unknown) => [...new Set(String(raw ?? "").match(/\d{15,21}/g) ?? [])].slice(0, 5);
 export const DISCORD_MENTION_KEY = "discordMention";
+/** The Discord server the bot creates project threads in ({ id, name }, Settings › Integrasi). */
+export const DISCORD_GUILD_KEY = "discordGuild";
 const dateId = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T00:00:00Z`).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "");
+/** First message in a new project thread. */
+export function discordProjectMessage(g: Gallery, links: { hub: string; client: string }): DiscordPayload {
+  const t = ymd(g.shootDate);
+  const when = t ? `${HARI[new Date(Date.UTC(t.y, t.m - 1, t.d)).getUTCDay()]}, ${t.d} ${BLN[t.m - 1]} ${t.y}${/T(\d{2}:\d{2})/.exec(g.shootDate ?? "")?.[1] ? ` · ${/T(\d{2}:\d{2})/.exec(g.shootDate!)![1]}` : ""}` : "";
+  const who = [g.client?.company, g.client?.contact].filter(Boolean).join(" · ");
+  const lines = [[when && `Shoot **${when}**`, g.city, `${KIND_LABEL[g.kind ?? "PH"]} (${g.kind ?? "PH"})`].filter(Boolean).join(" · ")];
+  if (who) lines.push(`Klien: ${who}`);
+  return { embeds: [{ title: cut(`📁 Project baru · ${g.title}`, 250), url: links.hub, description: lines.join("\n"), color: 0x8756e8, footer: { text: "FORIOR Workspace · Projects" }, timestamp: new Date().toISOString() }], components: discordButtons(links) };
+}
+/** Sends to the project's thread through the bot when it has one, else to the channel webhook (#lobby). Never throws. */
+export async function sendDiscord(payload: DiscordPayload, to: { thread?: string | null; bot?: string | null; webhook?: string | null }, f: typeof fetch = fetch): Promise<"thread" | "webhook" | null> {
+  try {
+    if (to.thread && to.bot) {
+      // Posting into an archived thread re-opens it.
+      const r = await f(`https://discord.com/api/v10/channels/${to.thread}/messages`, { method: "POST", headers: { Authorization: `Bot ${to.bot}`, "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      if (r.ok) return "thread";
+      console.error("discord bot", r.status, await r.text().catch(() => ""));
+    }
+    if (to.webhook && DISCORD_WEBHOOK.test(to.webhook)) {
+      const r = await f(`${to.webhook}?with_components=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Workspace", ...payload }) });
+      if (r.ok) return "webhook";
+      console.error("discord webhook", r.status, await r.text().catch(() => ""));
+    }
+  } catch (e) { console.error("discord", e); }
+  return null;
+}
 /** Team message when the editor moves a project to Draft (Client Review) or Done: pings the admin, with the client link on its own line to copy. */
 export function discordPhaseMessage(g: Gallery, links: { hub: string; client: string }, mentions: string[]): DiscordPayload | null {
   const draft = g.phase === "Client Review";
@@ -298,6 +377,7 @@ export function discordPhaseMessage(g: Gallery, links: { hub: string; client: st
   // flags 4 = no link preview, so the message stays short and the link is easy to copy.
   return { content: lines.join("\n"), flags: 4, components: discordButtons(links), allowed_mentions: { parse: [], users: mentions } };
 }
+/** The Discord message for a client action, or null for actions the team need not hear about (picks, notes). */
 export function discordMessage(before: Gallery, after: Gallery, a: ClientAction, links: { hub: string; client: string }, now = new Date()): DiscordPayload | null {
   let head = "", color = 0x8756e8; const lines: string[] = [];
   const picked = after.previewPhotos.filter(p => p.selected).length, limit = Number(after.selectionLimit) || 0;

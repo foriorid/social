@@ -181,3 +181,26 @@ test("discord: Draft and Done ping the admin with the client link on its own lin
   assert.deepEqual(m.allowed_mentions, { parse: [], users: ["123456789012345678"] });
   assert.match(d.discordPhaseMessage({ ...g, phase: "Done" }, links, [])!.content!, /^🎉 Foto \*\*final\*\*/);
 });
+
+test("discord threads: city codes, thread names, month channels, pasted links", async () => {
+  const d = await import("../../supabase/functions/gallery/delivery.ts");
+  assert.deepEqual(["Bogor", "Jakarta", "Bandung", "Bekasi", "Depok", "Tangerang Selatan", "Bali", "Ubud", "Tangerang", "Yogyakarta", " cisarua ", ""].map(c => d.cityCode(c)), ["BGR", "JKT", "BDG", "BKS", "DPK", "TGS", "BLI", "UBD", "TGR", "JOG", "CSR", ""]);
+  assert.equal(d.threadName({ title: "Villa Kura Cisarua", shootDate: "2026-12-03T09:00", kind: "PH", city: "Bogor" }), "[PH - Kam, 3 Des - BGR] Villa Kura Cisarua");
+  assert.equal(d.threadName({ title: "Rumah A", shootDate: "2027-01-10", kind: "DRO" }), "[DRO - Min, 10 Jan] Rumah A");
+  assert.equal(d.threadName({ title: "X" }), null);
+  assert.deepEqual(d.monthChannel("2027-01-10"), { category: "Projects 2027", name: "januari-2027", legacy: null });
+  assert.equal(d.monthChannel("2026-12-03T09:00")?.legacy, "project-desember");
+  assert.deepEqual(d.parseThreadLink("https://discord.com/channels/111111111111111111/222222222222222222"), { guild: "111111111111111111", id: "222222222222222222" });
+  assert.equal(d.parseThreadLink("https://example.com/x"), null);
+});
+
+test("discord: sends to the thread through the bot, falls back to the webhook", async () => {
+  const d = await import("../../supabase/functions/gallery/delivery.ts");
+  const hook = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_ABC-123";
+  const calls: string[] = [];
+  const f = (ok: boolean) => (async (url: string) => { calls.push(url); return new Response("", { status: url.includes("/channels/") && !ok ? 403 : 200 }); }) as unknown as typeof fetch;
+  assert.equal(await d.sendDiscord({ content: "x" }, { thread: "999", bot: "t", webhook: hook }, f(true)), "thread");
+  assert.equal(await d.sendDiscord({ content: "x" }, { thread: "999", bot: "t", webhook: hook }, f(false)), "webhook");
+  assert.equal(await d.sendDiscord({ content: "x" }, { webhook: null }, f(true)), null);
+  assert.deepEqual(calls, ["https://discord.com/api/v10/channels/999/messages", "https://discord.com/api/v10/channels/999/messages", `${hook}?with_components=true`]);
+});
