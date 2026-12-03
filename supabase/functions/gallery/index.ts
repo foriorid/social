@@ -11,7 +11,7 @@ const fail = (code: string, error: string, status = 400) => json({ code, error }
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 });
 /** The workspace's add-on price list (falls back to the defaults). */
 const packagesFor = async (q: typeof sql, ws: string) => { const [r] = await q`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${ADDON_KEY} limit 1`; return normalizeAddons(r?.value); };
-const ACTIONS = new Set(["photo", "draft-note", "revision-note", "addon", "submit", "submit-raw", "approve", "revision"]);
+const ACTIONS = new Set(["photo", "draft-note", "revision-note", "addon", "submit", "submit-raw", "approve", "revision", "video-note", "video-note-del", "video-revision", "video-approve"]);
 
 Deno.serve(async req => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });

@@ -41,6 +41,20 @@ export type Revision = { id: string; text: string; photoNotes: { name: string; n
 export type Addon = { id: string; photos: number | null; price: number | null; custom?: boolean; at: string };
 /** The project brief, usually filled by Photo Planner, so a project never has to be typed twice. */
 export type ProjectPlan = { source: "planner" | "manual"; propertyType?: string; propertyName?: string; size?: string; areas?: string[]; details?: string; estimatedPhotos?: number; packageName?: string; packagePrice?: string };
+/* ---------- Video: own flow, no preview/selection: Draft → (1 revision) → Approved → Final ---------- */
+export type VideoNote = { id: string; t: number | null; text: string; at: string };
+export type VideoVersion = { id: string; url: string; at: string; notes: VideoNote[]; decidedAt?: string | null };
+export type VideoStatus = "review" | "revision" | "approved" | "final";
+export type Video = {
+  id: string; title: string; orientation: "landscape" | "portrait";
+  versions: VideoVersion[]; status: VideoStatus;
+  /** How many revision rounds the client may ask for (FORIOR: 1). */ maxRevisions: number;
+  approvedAt?: string | null; finalUrl?: string; finalAt?: string | null; createdAt: string;
+};
+export const VIDEO_STATUS: Record<VideoStatus, string> = { review: "Menunggu review", revision: "Revisi diminta", approved: "Disetujui", final: "Final" };
+export const revisionsUsed = (v: Video) => Math.max(0, v.versions.length - 1) + (v.status === "revision" ? 1 : 0);
+export const revisionsLeft = (v: Video) => Math.max(0, (v.maxRevisions ?? 1) - revisionsUsed(v));
+
 export type Gallery = {
   id: string; slug: string; title: string; projectName?: string;
   client: { company?: string; contact?: string; whatsapp?: string; email?: string };
@@ -52,7 +66,54 @@ export type Gallery = {
   selectByDate: string; feedbackByDate: string; downloadExpiry: string;
   quotaAddons?: Addon[]; notes?: string; createdAt: string; importedFrom?: string; importedAt?: string;
   /** Planned shoot, local time "YYYY-MM-DDTHH:mm". */ shootDate?: string; plan?: ProjectPlan;
+  videos?: Video[];
 };
+
+/** Where a video link plays: Drive and YouTube/Vimeo embed; anything else opens in a new tab. */
+export function videoSource(url: string): { kind: "drive" | "youtube" | "vimeo" | "link"; embed: string | null } {
+  const u = String(url || "").trim();
+  let m = /drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=\w+&)?id=)([\w-]{10,})/.exec(u);
+  if (m) return { kind: "drive", embed: `https://drive.google.com/file/d/${m[1]}/preview` };
+  m = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([\w-]{11})/.exec(u);
+  if (m) return { kind: "youtube", embed: `https://www.youtube.com/embed/${m[1]}?enablejsapi=1&rel=0&playsinline=1` };
+  m = /vimeo\.com\/(?:video\/)?(\d{6,})(?:\/([\da-f]{6,}))?/.exec(u);
+  if (m) return { kind: "vimeo", embed: `https://player.vimeo.com/video/${m[1]}${m[2] ? `?h=${m[2]}` : ""}` };
+  return { kind: "link", embed: null };
+}
+/** 65 → "1:05", 3725 → "1:02:05". */
+export const fmtTime = (t: number) => { const s = Math.max(0, Math.round(t)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`; };
+/** "1:05" / "01:05" / "1.05" / "1:02:05" → seconds; null when it is not a time. */
+export function parseTime(text: string): number | null {
+  const m = /^\s*(?:(\d{1,2})[:.])?(\d{1,3})[:.](\d{2})\s*$/.exec(String(text || ""));
+  if (!m || Number(m[3]) > 59) return null;
+  return (Number(m[1] ?? 0) * 3600) + Number(m[2]) * 60 + Number(m[3]);
+}
+
+/* Admin edits (Hub). */
+export function addVideo(g: Gallery, input: { id: string; title: string; orientation: Video["orientation"]; url: string; maxRevisions?: number }, now = new Date()): Gallery {
+  const at = now.toISOString();
+  const v: Video = { id: input.id, title: input.title.trim() || "Video", orientation: input.orientation, versions: [{ id: `${input.id}-v1`, url: input.url.trim(), at, notes: [] }], status: "review", maxRevisions: input.maxRevisions ?? 1, createdAt: at };
+  return { ...g, videos: [...(g.videos ?? []), v] };
+}
+const mapVideo = (g: Gallery, id: string, f: (v: Video) => Video): Gallery => ({ ...g, videos: (g.videos ?? []).map(v => (v.id === id ? f(v) : v)) });
+/** Next version after the client asked for a revision. */
+export const addVideoVersion = (g: Gallery, id: string, url: string, now = new Date()) => mapVideo(g, id, v => ({ ...v, status: "review", versions: [...v.versions, { id: `${v.id}-v${v.versions.length + 1}`, url: url.trim(), at: now.toISOString(), notes: [] }] }));
+export const setVideoFinal = (g: Gallery, id: string, url: string, now = new Date()) => mapVideo(g, id, v => ({ ...v, status: "final", approvedAt: v.approvedAt ?? now.toISOString(), finalUrl: url.trim(), finalAt: now.toISOString() }));
+export const editVideo = (g: Gallery, id: string, patch: Partial<Pick<Video, "title" | "orientation" | "maxRevisions">>) => mapVideo(g, id, v => ({ ...v, ...patch }));
+export const removeVideo = (g: Gallery, id: string): Gallery => ({ ...g, videos: (g.videos ?? []).filter(v => v.id !== id) });
+/** Replace the link of the version under review (a wrong link), keeping the client's notes. */
+export const replaceVideoLink = (g: Gallery, id: string, url: string) => mapVideo(g, id, v => ({ ...v, versions: v.versions.map((x, i) => (i === v.versions.length - 1 ? { ...x, url: url.trim() } : x)) }));
+/** A project with videos but no photo folder shows only the video steps. */
+export const isVideoOnly = (g: Gallery) => (g.videos?.length ?? 0) > 0 && !g.previewFolderUrl && !g.previewPhotos.length && !g.draftPhotos.length && !g.finalPhotos.length;
+/** One line for cards: what the videos need. */
+export function videoSummary(g: Gallery): { text: string; tone: "amber" | "purple" | "green" } | null {
+  const vs = g.videos ?? []; if (!vs.length) return null;
+  const n = (s: VideoStatus) => vs.filter(v => v.status === s).length;
+  if (n("revision")) return { text: `Video · ${n("revision")} revisi diminta`, tone: "amber" };
+  if (n("approved")) return { text: `Video · ${n("approved")} perlu file final`, tone: "amber" };
+  if (n("review")) return { text: `Video · ${n("review")} menunggu review`, tone: "purple" };
+  return { text: "Video · semua final", tone: "green" };
+}
 export type FolderType = "preview" | "draft" | "revision" | "final";
 
 export const daysFromNow = (n: number, now = new Date()) => new Date(now.getTime() + n * 864e5).toISOString().slice(0, 10);
@@ -125,7 +186,10 @@ export type ClientAction =
   | { action: "draft-note" | "revision-note"; photoId: string; note: string }
   | { action: "addon"; photos?: number; custom?: boolean }
   | { action: "submit" | "submit-raw" | "approve" }
-  | { action: "revision"; text?: string };
+  | { action: "revision"; text?: string }
+  | { action: "video-note"; videoId: string; text: string; t?: number | null }
+  | { action: "video-note-del"; videoId: string; noteId: string }
+  | { action: "video-revision" | "video-approve"; videoId: string };
 
 export class DeliveryError extends Error { code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
 
@@ -173,6 +237,32 @@ export function applyClientAction(g: Gallery, a: ClientAction, makeId: () => str
       const photoNotes = [...g.draftPhotos, ...g.revisionPhotos].filter(p => p.note).map(p => ({ name: p.name, note: p.note! }));
       const rev: Revision = { id: makeId(), text: String(a.text ?? "").slice(0, 4000), photoNotes, status: "Open", createdAt: at };
       return { ...g, revisions: [...g.revisions, rev], draftApprovedAt: null, phase: "Revision" };
+    }
+    case "video-note":
+    case "video-note-del":
+    case "video-revision":
+    case "video-approve": {
+      const v = (g.videos ?? []).find(x => x.id === a.videoId);
+      if (!v) throw new DeliveryError("not_found", "Video tidak ditemukan.");
+      if (v.status !== "review") throw new DeliveryError("locked", v.status === "revision" ? "Revisi sedang dikerjakan." : "Video sudah disetujui.");
+      const cur = v.versions[v.versions.length - 1];
+      const put = (next: Video) => mapVideo(g, v.id, () => next);
+      const withNotes = (notes: VideoNote[]) => ({ ...v, versions: v.versions.map(x => (x.id === cur.id ? { ...x, notes } : x)) });
+      if (a.action === "video-note") {
+        const text = String(a.text ?? "").trim().slice(0, 1000);
+        if (!text) throw new DeliveryError("input", "Catatan masih kosong.");
+        if (cur.notes.length >= 60) throw new DeliveryError("limit", "Catatan sudah terlalu banyak untuk satu video.");
+        const t = a.t == null ? null : Math.round(Number(a.t));
+        if (t !== null && !(t >= 0 && t <= 36000)) throw new DeliveryError("input", "Waktu catatan tidak valid.");
+        return put(withNotes([...cur.notes, { id: makeId(), t, text, at }].sort((x, y) => (x.t ?? 1e9) - (y.t ?? 1e9))));
+      }
+      if (a.action === "video-note-del") return put(withNotes(cur.notes.filter(n => n.id !== a.noteId)));
+      if (a.action === "video-revision") {
+        if (revisionsLeft(v) <= 0) throw new DeliveryError("limit", "Kesempatan revisi untuk video ini sudah terpakai. Hubungi admin untuk perubahan lain.");
+        if (!cur.notes.length) throw new DeliveryError("input", "Tambahkan catatan revisi dulu.");
+        return put({ ...v, status: "revision", versions: v.versions.map(x => (x.id === cur.id ? { ...x, decidedAt: at } : x)) });
+      }
+      return put({ ...v, status: "approved", approvedAt: at, versions: v.versions.map(x => (x.id === cur.id ? { ...x, decidedAt: at } : x)) });
     }
     default:
       throw new DeliveryError("input", "Aksi tidak dikenal.");

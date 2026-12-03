@@ -112,3 +112,38 @@ test("add-on value: price per photo, saving vs the dearest, single best deal", a
   assert.equal(addonValue([{ photos: 5, price: 500000 }]).some(v => v.best), false);
   assert.equal(addonValue([{ photos: 5, price: 500000 }, { photos: 10, price: 1000000 }]).some(v => v.best), false); // same per photo: no "best"
 });
+
+test("video: link sources, time format and parsing", async () => {
+  const { videoSource, fmtTime, parseTime } = await import("../../supabase/functions/gallery/delivery.ts");
+  assert.equal(videoSource("https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view?usp=sharing").embed, "https://drive.google.com/file/d/1AbCdEfGhIjKlMn/preview");
+  assert.equal(videoSource("https://youtu.be/dQw4w9WgXcQ?t=3").kind, "youtube");
+  assert.ok(videoSource("https://www.youtube.com/shorts/dQw4w9WgXcQ").embed?.startsWith("https://www.youtube.com/embed/dQw4w9WgXcQ"));
+  assert.equal(videoSource("https://vimeo.com/123456789/abcdef1234").embed, "https://player.vimeo.com/video/123456789?h=abcdef1234");
+  assert.deepEqual(videoSource("https://wetransfer.com/x"), { kind: "link", embed: null });
+  assert.equal(fmtTime(65), "1:05"); assert.equal(fmtTime(3725), "1:02:05");
+  assert.equal(parseTime("1:05"), 65); assert.equal(parseTime("0.42"), 42); assert.equal(parseTime("1:02:05"), 3725);
+  assert.equal(parseTime("1:75"), null); assert.equal(parseTime("abc"), null);
+});
+
+test("video: one revision round, then approve only; notes sorted by time", async () => {
+  const d = await import("../../supabase/functions/gallery/delivery.ts");
+  let k = 0; const id = () => `n${++k}`;
+  let g = d.addVideo(d.newGallery({ id: "g", slug: "g", title: "T" }), { id: "v", title: "Cinematic", orientation: "landscape", url: "https://youtu.be/dQw4w9WgXcQ" });
+  assert.equal(d.revisionsLeft(g.videos![0]), 1);
+  assert.throws(() => d.applyClientAction(g, { action: "video-revision", videoId: "v" }, id), /catatan/);
+  g = d.applyClientAction(g, { action: "video-note", videoId: "v", text: "Musik keras", t: 65 }, id);
+  g = d.applyClientAction(g, { action: "video-note", videoId: "v", text: "Logo kecil", t: 42 }, id);
+  assert.deepEqual(g.videos![0].versions[0].notes.map(n => n.t), [42, 65]);
+  g = d.applyClientAction(g, { action: "video-revision", videoId: "v" }, id);
+  assert.equal(g.videos![0].status, "revision"); assert.equal(d.revisionsLeft(g.videos![0]), 0);
+  assert.throws(() => d.applyClientAction(g, { action: "video-note", videoId: "v", text: "x" }, id), /dikerjakan/);
+  g = d.addVideoVersion(g, "v", "https://youtu.be/aaaaaaaaaaa");
+  assert.equal(g.videos![0].status, "review"); assert.equal(g.videos![0].versions.length, 2);
+  g = d.applyClientAction(g, { action: "video-note", videoId: "v", text: "Satu lagi", t: 3 }, id);
+  assert.throws(() => d.applyClientAction(g, { action: "video-revision", videoId: "v" }, id), /sudah terpakai/);
+  g = d.applyClientAction(g, { action: "video-approve", videoId: "v" }, id);
+  assert.equal(g.videos![0].status, "approved"); assert.equal(d.videoSummary(g)?.text, "Video · 1 perlu file final");
+  g = d.setVideoFinal(g, "v", "https://drive.google.com/file/d/finalfile123/view");
+  assert.equal(g.videos![0].status, "final"); assert.equal(d.videoSummary(g)?.tone, "green");
+  assert.ok(d.isVideoOnly(g));
+});
