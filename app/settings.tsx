@@ -11,7 +11,8 @@ import { askAI, CHEAP_MODEL } from "./lib/ai";
 import { activeWorkspace, callServer, setDisplayName } from "./lib/cloud";
 import { useTheme, type ThemeChoice } from "./lib/theme";
 import { costIdr, rupiah } from "./lib/logic";
-import { useCallLog, useSettings } from "./lib/store";
+import { useCallLog, useSettings, useStored } from "./lib/store";
+import { DISCORD_MENTION_KEY, discordMentions } from "../supabase/functions/gallery/delivery";
 
 type Tab = "Workspace" | "AI & Models" | "Integrasi" | "Akses";
 const Toggle = ({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) => <button className={`settings-toggle ${checked ? "on" : ""}`} onClick={() => onChange(!checked)} aria-pressed={checked}><i /></button>;
@@ -207,6 +208,7 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
       </Group>
       <Group icon={<Bell size={17} />} title="Discord" sub="Notifikasi project ke channel tim" status={<Ok on={!!k.discord_webhook} />}>
         <KeyField id="discord" label="URL WEBHOOK DISCORD" server="discord_webhook" placeholder="https://discord.com/api/webhooks/…" local="" setLocal={() => {}} hint="Discord → Pengaturan Server → Integrasi → Webhook → Webhook Baru → pilih channel (mis. #project-updates) → Salin URL Webhook. Pesan masuk saat klien mengirim pilihan foto, menambah kuota, minta revisi, atau menyetujui foto/video." />
+        <DiscordMention />
         {k.discord_webhook && <DiscordTest />}
       </Group>
     </>}
@@ -242,6 +244,17 @@ function AccessTab() {
       {[{ t: "Role-based access control", d: "Restrict projects, assets, and settings by team role." }, { t: "Session management", d: "Review active sessions and revoke access." }, { t: "Activity audit log", d: "Track approvals, edits, exports, and integration changes." }, { t: "Two-factor authentication", d: "Require an additional verification step for team members." }].map(item => <div className="settings-option-row" key={item.t}><div><b>{item.t}</b><small>{item.d}</small></div><span className="muted-chip">Planned</span></div>)}
     </Group>
   </>;
+}
+
+/** Who gets @-mentioned when a project moves to Draft or Done (Discord user IDs, stored with the workspace). */
+function DiscordMention() {
+  const [saved, setSaved] = useStored(DISCORD_MENTION_KEY, "");
+  const [draft, setDraft] = useState(saved);
+  const ids = discordMentions(draft);
+  return <div className="settings-field"><label htmlFor="dmention">MENTION SAAT DRAFT / FINAL (ID USER DISCORD)</label>
+    <div className="x-row"><input id="dmention" value={draft} onChange={e => setDraft(e.target.value)} placeholder="mis. 123456789012345678" inputMode="numeric" autoComplete="off" /><button className="primary-button" disabled={draft === saved || (!!draft.trim() && !ids.length)} onClick={() => { setSaved(ids.join(", ")); setDraft(ids.join(", ")); notify(ids.length ? `${ids.length} orang akan di-mention.` : "Mention dimatikan."); }}><Check size={15} /> Simpan</button></div>
+    {!!draft.trim() && !ids.length && <p className="x-empty">ID Discord berupa 17–20 digit angka.</p>}
+    <small>Orang ini di-mention saat editor memindahkan project ke Draft (Client Review) atau Selesai, lengkap dengan link klien untuk dibagikan. Cara ambil ID: Discord → Pengaturan Pengguna → Lanjutan → nyalakan Mode Developer, lalu klik kanan / tekan lama nama orangnya → Salin ID Pengguna. Beberapa orang: pisahkan dengan koma.</small></div>;
 }
 
 /** Sends a test message to the saved Discord webhook (through the server; the URL never reaches the browser). */

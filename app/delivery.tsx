@@ -380,7 +380,11 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
   };
   const changePhase = async (p: string) => {
     if (p === "Preview" && g.previewSubmittedAt && !await confirmDialog("Buka kembali pemilihan? Klien bisa mengubah pilihan lalu mengirim ulang. Pilihan dan catatan yang ada tetap tersimpan.")) return;
-    onSave(setPhase(g, p)).then(ok => ok && notify(`Tahap diubah ke ${PHASE_SHORT[p as Phase] ?? p}.`));
+    const ok = await onSave(setPhase(g, p));
+    if (!ok) return;
+    notify(`Tahap diubah ke ${PHASE_SHORT[p as Phase] ?? p}.`);
+    // Draft and Done: ping the admin on Discord with the client link (skipped quietly when no webhook is set).
+    if (p !== g.phase && (p === "Client Review" || p === "Done")) callServer("discord.phase", { rowId: row.id }).catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
   };
   const resolve = (id: string, status: "Open" | "Resolved") => onSave({ ...g, revisions: g.revisions.map(r => (r.id === id ? { ...r, status } : r)) });
 

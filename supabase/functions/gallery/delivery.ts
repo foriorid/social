@@ -275,7 +275,30 @@ type Embed = { title: string; url?: string; description: string; color: number; 
 const rp = (n: number) => `Rp${Math.round(n).toLocaleString("id-ID")}`;
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 /** The Discord message for a client action, or null for actions the team need not hear about (picks, notes). */
-export function discordMessage(before: Gallery, after: Gallery, a: ClientAction, links: { hub: string; client: string }, now = new Date()): { embeds: Embed[] } | null {
+type Buttons = { type: 1; components: { type: 2; style: 5; label: string; url: string }[] }[];
+export type DiscordPayload = { content?: string; flags?: number; embeds?: Embed[]; components?: Buttons; allowed_mentions?: { parse: string[]; users: string[] } };
+/** Link buttons under a message (webhooks send them with ?with_components=true). */
+export const discordButtons = (links: { hub: string; client: string }): Buttons => [{ type: 1, components: [{ type: 2, style: 5, label: "Buka project", url: links.hub }, { type: 2, style: 5, label: "Halaman klien", url: links.client }] }];
+/** Discord user IDs from Settings › Integrasi (IDs or <@id>, separated by anything), at most 5. */
+export const discordMentions = (raw: unknown) => [...new Set(String(raw ?? "").match(/\d{15,21}/g) ?? [])].slice(0, 5);
+export const DISCORD_MENTION_KEY = "discordMention";
+const dateId = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T00:00:00Z`).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "");
+/** Team message when the editor moves a project to Draft (Client Review) or Done: pings the admin, with the client link on its own line to copy. */
+export function discordPhaseMessage(g: Gallery, links: { hub: string; client: string }, mentions: string[]): DiscordPayload | null {
+  const draft = g.phase === "Client Review";
+  if (!draft && g.phase !== "Done") return null;
+  const n = draft ? g.draftPhotos.length : g.finalPhotos.length, until = dateId(draft ? g.feedbackByDate : g.downloadExpiry);
+  const who = [g.client?.company, g.client?.contact].filter(Boolean).join(" · ");
+  const ping = mentions.map(id => `<@${id}>`).join(" ");
+  const lines = [
+    `${ping ? `${ping} ` : ""}${draft ? "📤 Foto **draft** siap dikirim ke klien untuk review." : "🎉 Foto **final** siap dikirim ke klien."}`,
+    [`**${cut(g.title, 120)}**`, who && cut(who, 120), n ? `${n} foto ${draft ? "draft" : "final"}` : "", until ? `${draft ? "review sampai" : "unduhan sampai"} ${until}` : ""].filter(Boolean).join(" · "),
+    "", "Link untuk klien:", links.client
+  ];
+  // flags 4 = no link preview, so the message stays short and the link is easy to copy.
+  return { content: lines.join("\n"), flags: 4, components: discordButtons(links), allowed_mentions: { parse: [], users: mentions } };
+}
+export function discordMessage(before: Gallery, after: Gallery, a: ClientAction, links: { hub: string; client: string }, now = new Date()): DiscordPayload | null {
   let head = "", color = 0x8756e8; const lines: string[] = [];
   const picked = after.previewPhotos.filter(p => p.selected).length, limit = Number(after.selectionLimit) || 0;
   switch (a.action) {
@@ -313,9 +336,8 @@ export function discordMessage(before: Gallery, after: Gallery, a: ClientAction,
     default: return null;
   }
   void before;
-  lines.push("", `[Buka di Workspace](${links.hub}) · [Halaman klien](${links.client})`);
   const who = [after.client?.company, after.client?.contact].filter(Boolean).join(" · ");
-  return { embeds: [{ title: cut(`${after.title} — ${head}`, 250), url: links.hub, description: cut(lines.join("\n"), 3900), color, ...(who ? { fields: [{ name: "Klien", value: cut(who, 200), inline: true }] } : {}), footer: { text: "FORIOR Workspace · Projects" }, timestamp: now.toISOString() }] };
+  return { embeds: [{ title: cut(`${after.title} — ${head}`, 250), url: links.hub, description: cut(lines.join("\n"), 3900), color, ...(who ? { fields: [{ name: "Klien", value: cut(who, 200), inline: true }] } : {}), footer: { text: "FORIOR Workspace · Projects" }, timestamp: now.toISOString() }], components: discordButtons(links) };
 }
 
 /** Turns a gallery document from the Workspace app (MongoDB) into this app's shape; missing fields get defaults. */

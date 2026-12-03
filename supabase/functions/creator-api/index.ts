@@ -6,6 +6,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
+import { DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, type Gallery } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -85,8 +86,24 @@ Deno.serve(async req => {
         if (RANK[role] < RANK.admin) return fail("forbidden", "Hanya Owner/Admin yang bisa mengirim pesan tes.", 403);
         const url = await secret(ws, "discord_webhook");
         if (!url) return fail("no_key", "Webhook Discord belum disimpan.");
-        const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Workspace", embeds: [{ title: "✅ FORIOR Workspace terhubung", description: "Notifikasi aksi klien di galeri project (pilihan foto, add-on, revisi, persetujuan foto & video) akan masuk ke channel ini.", color: 0x8756e8, footer: { text: "FORIOR Workspace · Projects" }, timestamp: new Date().toISOString() }] }) });
+        const r = await fetch(`${url}?with_components=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Workspace", components: [{ type: 1, components: [{ type: 2, style: 5, label: "Buka FORIOR Workspace", url: hubBase }] }], embeds: [{ title: "✅ FORIOR Workspace terhubung", description: "Notifikasi aksi klien di galeri project (pilihan foto, add-on, revisi, persetujuan foto & video) akan masuk ke channel ini.", color: 0x8756e8, footer: { text: "FORIOR Workspace · Projects" }, timestamp: new Date().toISOString() }] }) });
         if (!r.ok) return fail("upstream", r.status === 404 ? "Webhook tidak ditemukan — mungkin sudah dihapus di Discord. Buat webhook baru." : `Discord menolak (${r.status}).`, 502);
+        return json({ ok: true });
+      }
+      case "discord.phase": {
+        // The editor moved a project to Draft (Client Review) or Done: tell the admin(s) on Discord with the client link.
+        const rowId = String(body.rowId ?? "");
+        if (!UUID.test(rowId)) return fail("input", "Project tidak dikenal.");
+        const [row] = await sql`select data from public.galleries where id = ${rowId}::uuid and workspace_id = ${ws}::uuid`;
+        if (!row) return fail("input", "Project tidak ditemukan.");
+        const url = await secret(ws, "discord_webhook");
+        if (!url) return json({ ok: false, skipped: "no_webhook" });
+        const [m] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_MENTION_KEY} limit 1`;
+        const g = row.data as Gallery;
+        const msg = discordPhaseMessage(g, { hub: `${hubBase}/#/photo-delivery/${rowId}`, client: `${hubBase}/gallery/${g.slug}/` }, discordMentions(m?.value));
+        if (!msg) return json({ ok: false, skipped: "phase" });
+        const r = await fetch(`${url}?with_components=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Workspace", ...msg }) });
+        if (!r.ok) return fail("upstream", `Discord menolak (${r.status}).`, 502);
         return json({ ok: true });
       }
       case "ai": {
