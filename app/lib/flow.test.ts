@@ -137,3 +137,10 @@ test("brand kit lines reach the prompt only when filled", async () => {
   assert.match(p, /Hindari: Jangan clickbait; Jangan harga coret/);
   assert.doesNotMatch(stepPrompt("brief", c, item), /Brand Kit/);
 });
+
+test("the production agent writes its own field and reads the team's shoot notes", () => {
+  const notes = { ...item, production: "Wardrobe putih, pinjam payung villa" };
+  const c = { id: "c", account: "FORIOR", name: "Villa", period: "Jan 2027", goal: "Bookings", cover: "", items: [notes] };
+  assert.deepEqual(applyStep("production", notes, " Shot 1: wide "), { productionPlan: "Shot 1: wide", status: "Produksi" });
+  assert.match(stepPrompt("production", c, notes), /payung villa/);
+});

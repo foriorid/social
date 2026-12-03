@@ -193,7 +193,7 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
           <div className="cx-field"><AutoText aria-label="Catatan produksi" rows={5} value={item.production ?? ""} onChange={e => set({ production: e.target.value })} placeholder={"Catatan untuk syuting: wardrobe talent, perlengkapan dari villa, jam terbaik, shot wajib…"} /></div>
           {item.schedule && <p className="cx-hint"><Clock size={14} /> Usulan jadwal: {item.schedule}</p>}
         </section>
-        {ideas.length > 0 && <section className="panel cx-card"><div className="cx-card-head"><h3><Sparkles size={18} /> Inbox ide</h3></div>{ideas.slice(0, 4).map(idea => <div className="cx-idea" key={idea}><span>{idea}</span><button className="outline-button" onClick={() => { set({ title: idea, untitled: false, board: [], production: "", schedule: "", status: "Draft" }); setIdeas(old => old.filter(x => x !== idea)); }}>Pakai</button></div>)}</section>}
+        {ideas.length > 0 && <section className="panel cx-card"><div className="cx-card-head"><h3><Sparkles size={18} /> Inbox ide</h3></div>{ideas.slice(0, 4).map(idea => <div className="cx-idea" key={idea}><span>{idea}</span><button className="outline-button" onClick={() => { set({ title: idea, untitled: false, board: [], productionPlan: "", schedule: "", status: "Draft" }); setIdeas(old => old.filter(x => x !== idea)); }}>Pakai</button></div>)}</section>}
       </aside>
     </div>}
 

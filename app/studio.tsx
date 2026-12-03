@@ -194,8 +194,8 @@ export function StudioPage({ target, onOpenPlan, embedded }: { target: { campaig
           <button className="outline-button" onClick={() => copy(`${item.caption}\n\n${item.hashtags ?? ""}`.trim(), "Caption")}><Copy size={14} /> Salin caption + hashtag</button>
         </>}
         {activeTab === "Paket Produksi" && <>
-          {item.production ? <pre className="x-output">{item.production}</pre> : <p className="x-empty">Belum ada. Minta Video Editor menyusun shot list, urutan edit, dan saran audio (menu AI Assist).</p>}
-          {item.production && <button className="outline-button" onClick={() => copy(item.production!, "Paket produksi")}><Copy size={14} /> Salin paket</button>}
+          {item.productionPlan ? <pre className="x-output">{item.productionPlan}</pre> : <p className="x-empty">Belum ada. Minta Video Editor menyusun shot list, urutan edit, dan saran audio (menu AI Assist).</p>}
+          {item.productionPlan && <button className="outline-button" onClick={() => copy(item.productionPlan!, "Paket produksi")}><Copy size={14} /> Salin paket</button>}
           <label className="f-label">RENDER DENGAN CLAUDE CODE</label>
           <ol className="f-steps"><li>Unduh <code>guidebook.md</code> ke folder proyek.</li><li>Taruh klip di <code>footage/</code>, foto di <code>photos/</code>, audio di <code>audio/</code> (01-, 02-, … sesuai scene).</li><li>Di Claude Code ketik: <i>“Ikuti guidebook.md dan buat videonya dengan Remotion.”</i></li><li>Hasil MP4 di <code>out/</code>, lalu Ajukan approval.</li></ol>
           <div className="x-row"><button className="primary-button" onClick={() => saveFile(new Blob([guidebook()], { type: "text/markdown" }), guidebookName(item))}><Download size={14} /> Unduh guidebook.md</button><button className="outline-button" onClick={() => copy(guidebook(), "Guidebook")}><Copy size={14} /> Salin isi</button></div>
@@ -204,7 +204,7 @@ export function StudioPage({ target, onOpenPlan, embedded }: { target: { campaig
           <p className="f-help">Semua aksi AI hanya berjalan saat Anda klik, memakai mode hemat.</p>
           <button className="outline-button" disabled={ai.busy === "slide"} onClick={rewrite}><Sparkles size={15} /> Pertajam teks {scene.label} <small>±Rp 2</small></button>
           <button className="outline-button" disabled={working} onClick={() => enqueue(campaign.id, item.day, false, "brief")}><FileText size={15} /> Tulis ulang brief + storyboard <small>±Rp 9</small></button>
-          {video && <button className="outline-button" disabled={working} onClick={() => { set({ production: "" }); enqueue(campaign.id, item.day, false, "production"); setTab("Paket Produksi"); }}><Film size={15} /> {item.production ? "Susun ulang" : "Minta"} paket produksi <small>±Rp 6</small></button>}
+          {video && <button className="outline-button" disabled={working} onClick={() => { set({ productionPlan: "" }); enqueue(campaign.id, item.day, false, "production"); setTab("Paket Produksi"); }}><Film size={15} /> {item.productionPlan ? "Susun ulang" : "Minta"} paket produksi <small>±Rp 6</small></button>}
           <button className="outline-button" disabled={working} onClick={() => { set({ schedule: "" }); enqueue(campaign.id, item.day, false, "publish"); }}><Copy size={15} /> Rapikan caption + hashtag <small>±Rp 3</small></button>
           {working && <p className="x-empty">Agen sedang bekerja pada konten ini…</p>}<AiError message={ai.error} />
         </div>}

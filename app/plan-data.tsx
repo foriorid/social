@@ -7,7 +7,7 @@ import { readStored, useStored, writeStored } from "./lib/store";
 export type Scene = { label: string; visual: string; text: string; audio: string; image?: string; sec?: number; note?: string; sub?: string; tags?: string[]; assetId?: string };
 /** A file that stays in Google Drive; only its link is stored. */
 export type AssetRef = { id: string; name: string; url: string; thumb: string; kind: string };
-export type CampaignContent = {day:number;date:string;title:string;format:"Reels"|"Carousel"|"Feed";status:string;caption:string;cta:string;publishDate:string;scenes:string[];untitled?:boolean;hashtags?:string;production?:string;schedule?:string;board?:Scene[];assets?:AssetRef[];publishOn?:string;concept?:string;duration?:string;style?:string;objective?:string;refs?:import("./lib/brief").RefLink[];thumb?:string};
+export type CampaignContent = {day:number;date:string;title:string;format:"Reels"|"Carousel"|"Feed";status:string;caption:string;cta:string;publishDate:string;scenes:string[];untitled?:boolean;hashtags?:string;production?:string;productionPlan?:string;schedule?:string;board?:Scene[];assets?:AssetRef[];publishOn?:string;concept?:string;duration?:string;style?:string;objective?:string;refs?:import("./lib/brief").RefLink[];thumb?:string};
 export type CampaignKind = "personal" | "business" | "property";
 export type CampaignData = {id:string;account:string;name:string;period:string;goal:string;cover:string;items:CampaignContent[];kind?:CampaignKind;brief?:string;target?:number;archived?:boolean;start?:string;end?:string;goals?:string[];stock?:import("./lib/stock").CampaignStock};
 export const DEFAULT_ACCOUNTS=["Alvian","FORIOR","Intragama Villa"];
