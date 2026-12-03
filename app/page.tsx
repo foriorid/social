@@ -49,11 +49,12 @@ function navGroupsFor(kind: "personal" | "business" | undefined, role?: string):
   // Make → produce → store first; insight and automation after. Research and Analytics share one "Insight" page.
   const sosmed: NavItem[] = [
     { name: "Content Plan", icon: CalendarDays },
-    { name: "Production Studio", icon: Clapperboard },
     { name: "Feed Creator", icon: Type, fresh: true },
     { name: "Asset Library", icon: ImageIcon },
-    { name: "Research & Insight", icon: Compass, label: "Insight" },
-    { name: "AI Agent Team", icon: Sparkles },
+    // "Segera": only the workspace owner can open these, for testing.
+    { name: "Production Studio", icon: Clapperboard, soon: true },
+    { name: "Research & Insight", icon: Compass, label: "Insight", soon: true },
+    { name: "AI Agent Team", icon: Sparkles, soon: true },
     { name: "Auto DM", icon: Send, soon: true }
   ];
   if (kind === "business") return [
@@ -302,6 +303,8 @@ function AppShell() {
   const setActiveNav = (nav: string) => navigate(nav);
   const openGallery = (id: string) => navigate("Photo Delivery", id);
   const currentItem = navItems.find(i => i.name === (activeNav === "Analytics" ? "Research & Insight" : activeNav));
+  const isOwner = ws?.role === "owner";
+  const lockedPage = !isOwner && !!currentItem?.soon; // a link or old URL to a "Segera" page shows a notice instead
   // One group open at a time; all closed by default. Opening Project closes Sosmed and vice versa.
   const [navOpen, setNavOpen] = useStored<string>("navOpenGroup", "");
   const toggleGroup = (label: string) => setNavOpen(o => (o === label ? "" : label));
@@ -399,7 +402,7 @@ function AppShell() {
           {navGroupsFor(ws?.kind, ws?.role).map((group) => {
             const open = navOpen === group.label;
             const renderItem = (item: NavItem) => { const Icon = item.icon; return (
-              <button key={item.name} className={`nav-item${item.child ? " child" : ""} ${activeNav === item.name || (item.name === "Research & Insight" && activeNav === "Analytics") ? "active" : ""}`} onClick={() => { setActiveNav(item.name); setMobileNav(false); }}>
+              <button key={item.name} disabled={item.soon && !isOwner} title={item.soon && !isOwner ? "Segera hadir" : undefined} className={`nav-item${item.child ? " child" : ""} ${activeNav === item.name || (item.name === "Research & Insight" && activeNav === "Analytics") ? "active" : ""}`} onClick={() => { setActiveNav(item.name); setMobileNav(false); }}>
                 <Icon size={item.child ? 16 : 18} strokeWidth={1.8} /><span>{item.label ?? item.name}</span>{item.soon && <em className="nav-soon">Segera</em>}{item.fresh && <em className="nav-soon nav-new">Baru</em>}
               </button>
             ); };
@@ -486,7 +489,7 @@ function AppShell() {
           </div>
         )}
 
-        {activeNav === "Research & Insight" || activeNav === "Analytics" ? <><InsightTabs active={activeNav} go={setActiveNav} />{activeNav === "Analytics" ? <AnalyticsPage onAddToPlan={(idea)=>{addIdea(idea);notify("Ide masuk ke inbox ide di Content Plan.");setActiveNav("Content Plan");}} /> : <ResearchPage />}</> : activeNav === "Auto DM" ? <AutoDmPage /> : activeNav === "Feed Creator" ? <FeedCreatorPage /> : activeNav === "Content Plan" ? <ContentPlanPage target={planTarget} onTargetDone={()=>setPlanTarget(null)} onOpenStudio={(campaignId,day)=>{setStudioTarget({campaignId,day});setActiveNav("Production Studio");}} onShare={(data)=>{const token=btoa(unescape(encodeURIComponent(JSON.stringify(data))));const link=window.location.origin+window.location.pathname+"#share="+token;navigator.clipboard?.writeText(link);window.open(link,"_blank","noopener,noreferrer");}} /> : activeNav === "AI Agent Team" ? <AgentsPage /> : activeNav === "Asset Library" ? <AssetLibraryPage /> : activeNav === "Inbox & Leads" ? <InboxLeadsPage /> : activeNav === "Automation" ? <div className="module-page automation-simple"><section className="panel automation-simple-card"><span className="automation-simple-icon"><Zap size={24}/></span><div><h2>Automation</h2><p>Atur pengingat dan workflow sederhana. Trigger otomatis akan diaktifkan setelah backend tersedia.</p></div><button className="primary-button" onClick={()=>setQuickAction("Create automation")}><Plus size={14}/> New automation</button></section><div className="automation-simple-grid"><article><Clock3 size={18}/><b>Content reminder</b><p>Pengingat jadwal konten yang akan tayang.</p><span>Coming soon</span></article><article><MessageCircle size={18}/><b>Approval reminder</b><p>Pengingat untuk brief yang menunggu review.</p><span>Coming soon</span></article></div></div> : activeNav === "Penawaran" ? <QuotePage /> : activeNav === "Settings" ? <SettingsPage /> : activeNav === "Photo Delivery" ? <DeliveryPage /> : activeNav === "Photo Planner" ? <PhotoPlannerPage openGallery={openGallery} /> : activeNav === "Calendar" ? <CalendarPage go={setActiveNav} openGallery={openGallery} /> : activeNav === "Dashboard" && isBiz ? <BusinessDashboard go={setActiveNav} openGallery={openGallery} /> : activeNav === "Production Studio" ? <StudioPage target={studioTarget} onOpenPlan={(ref)=>{setPlanTarget(ref ?? null);setActiveNav("Content Plan");}} /> : <div className="dashboard-content">
+        {lockedPage ? <div className="module-page"><section className="panel automation-simple-card"><span className="automation-simple-icon"><Clock3 size={24}/></span><div><h2>{currentItem?.label ?? currentItem?.name} segera hadir</h2><p>Fitur ini masih dalam pengujian dan belum bisa diakses.</p></div></section></div> : activeNav === "Research & Insight" || activeNav === "Analytics" ? <><InsightTabs active={activeNav} go={setActiveNav} />{activeNav === "Analytics" ? <AnalyticsPage onAddToPlan={(idea)=>{addIdea(idea);notify("Ide masuk ke inbox ide di Content Plan.");setActiveNav("Content Plan");}} /> : <ResearchPage />}</> : activeNav === "Auto DM" ? <AutoDmPage /> : activeNav === "Feed Creator" ? <FeedCreatorPage /> : activeNav === "Content Plan" ? <ContentPlanPage target={planTarget} onTargetDone={()=>setPlanTarget(null)} onOpenStudio={(campaignId,day)=>{setStudioTarget({campaignId,day});setActiveNav("Production Studio");}} onShare={(data)=>{const token=btoa(unescape(encodeURIComponent(JSON.stringify(data))));const link=window.location.origin+window.location.pathname+"#share="+token;navigator.clipboard?.writeText(link);window.open(link,"_blank","noopener,noreferrer");}} /> : activeNav === "AI Agent Team" ? <AgentsPage /> : activeNav === "Asset Library" ? <AssetLibraryPage /> : activeNav === "Inbox & Leads" ? <InboxLeadsPage /> : activeNav === "Automation" ? <div className="module-page automation-simple"><section className="panel automation-simple-card"><span className="automation-simple-icon"><Zap size={24}/></span><div><h2>Automation</h2><p>Atur pengingat dan workflow sederhana. Trigger otomatis akan diaktifkan setelah backend tersedia.</p></div><button className="primary-button" onClick={()=>setQuickAction("Create automation")}><Plus size={14}/> New automation</button></section><div className="automation-simple-grid"><article><Clock3 size={18}/><b>Content reminder</b><p>Pengingat jadwal konten yang akan tayang.</p><span>Coming soon</span></article><article><MessageCircle size={18}/><b>Approval reminder</b><p>Pengingat untuk brief yang menunggu review.</p><span>Coming soon</span></article></div></div> : activeNav === "Penawaran" ? <QuotePage /> : activeNav === "Settings" ? <SettingsPage /> : activeNav === "Photo Delivery" ? <DeliveryPage /> : activeNav === "Photo Planner" ? <PhotoPlannerPage openGallery={openGallery} /> : activeNav === "Calendar" ? <CalendarPage go={setActiveNav} openGallery={openGallery} /> : activeNav === "Dashboard" && isBiz ? <BusinessDashboard go={setActiveNav} openGallery={openGallery} /> : activeNav === "Production Studio" ? <StudioPage target={studioTarget} onOpenPlan={(ref)=>{setPlanTarget(ref ?? null);setActiveNav("Content Plan");}} /> : <div className="dashboard-content">
           <section className="metrics-row">
             {metrics.map((metric) => {
               const Icon = metric.icon;
@@ -586,7 +589,7 @@ function AppShell() {
           // Business: two items each side of "+" so it sits exactly in the middle; Penawaran and Planner are in the "+" sheet and Menu.
           const items: [string, string, typeof Home][] = isBiz
             ? [["Dashboard", "Beranda", Home], ["Photo Delivery", "Projects", ImageIcon], ["Calendar", "Jadwal", CalendarDays]]
-            : [["Dashboard", "Beranda", Home], ["Content Plan", "Plan", CalendarDays], ["Production Studio", "Studio", Clapperboard], ["AI Agent Team", "Agen", Sparkles]];
+            : [["Dashboard", "Beranda", Home], ["Content Plan", "Plan", CalendarDays], ...(isOwner ? [["Production Studio", "Studio", Clapperboard], ["AI Agent Team", "Agen", Sparkles]] as [string, string, typeof Home][] : [["Feed Creator", "Feed", Type], ["Asset Library", "Aset", ImageIcon]] as [string, string, typeof Home][])];
           const btn = ([nav, label, Icon]: [string, string, typeof Home]) => <button key={nav} className={activeNav === nav ? "active" : ""} onClick={() => setActiveNav(nav)}><Icon size={19} /><span>{label}</span>{nav === "AI Agent Team" && pendingApprovals > 0 && <i>{pendingApprovals}</i>}</button>;
           return <>{items.slice(0, 2).map(btn)}{isBiz && <button className="f-plus" aria-label="Buat baru" aria-expanded={createSheet} onClick={() => setCreateSheet(true)}><Plus size={22} /></button>}{items.slice(2).map(btn)}</>;
         })()}

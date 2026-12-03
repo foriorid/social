@@ -3728,6 +3728,7 @@ body:has(.qb-pick) .qb-bottom, body:has(.qb-pick) .qb-fab { display:none; } .qb-
 .cx-ref-ic { flex:none; display:grid; place-items:center; width:30px; height:30px; border-radius:8px; color:#fff; font-size:11px; font-weight:700; }
 .cx-ref-ic.ig { background:linear-gradient(45deg,#f9a33b,#e1306c,#833ab4); } .cx-ref-ic.tt { background:#111; }
 
+.nav-item:disabled { opacity:.5; cursor:not-allowed; }
 /* ---------- Dark mode (Settings › Profil › Tampilan). Generated from scratchpad dark-src.css; scoped to html[data-theme=dark]. ---------- */
 html[data-theme="dark"] { --ink:#ece8f6; --muted:#a49cb8; --line:#2c2640; --lavender:#241f35; color-scheme:dark; }
 html[data-theme="dark"] body, html[data-theme="dark"] .app-shell, html[data-theme="dark"] .main-area { background:#0f0c17 !important; color:#ece8f6; }
