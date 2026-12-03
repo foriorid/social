@@ -29,6 +29,12 @@ export function normalizeAddons(raw: unknown): AddonPackage[] {
   }
   return out.length ? out.sort((a, b) => a.photos - b.photos).slice(0, 12) : ADDON_PACKAGES;
 }
+/** Price per photo for each package, the saving against the dearest per-photo package (whole %), and which is cheapest per photo. */
+export function addonValue(packages: AddonPackage[]): { perPhoto: number; savePct: number; best: boolean }[] {
+  const per = packages.map(p => p.price / p.photos), top = Math.max(...per), low = Math.min(...per);
+  const lowCount = per.filter(x => x === low).length;
+  return per.map(x => ({ perPhoto: Math.round(x), savePct: top > 0 ? Math.floor((1 - x / top) * 100) : 0, best: packages.length > 1 && lowCount === 1 && x === low && x < top }));
+}
 
 export type Photo = { id: string; name: string; section: string | null; thumbnailUrl: string; url: string; selected?: boolean; rawSelected?: boolean; note?: string };
 export type Revision = { id: string; text: string; photoNotes: { name: string; note: string }[]; status: "Open" | "Resolved"; createdAt: string };
