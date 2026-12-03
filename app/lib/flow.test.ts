@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyPlan, applyStep, driveFolderId, stepPrompt, extractJson, nextStep, parsePlan, toBoard, toSrt } from "./flow.ts";
 
-const item = { day: 1, date: "Dec 01", title: "T", format: "Reels" as const, pillar: "P", status: "Planned", goal: "G", hook: "h", caption: "c", visualDirection: "v", cta: "x", publishDate: "", scenes: [] };
+const item = { day: 1, date: "Dec 01", title: "T", format: "Reels" as const, status: "Planned", caption: "c", cta: "x", publishDate: "", scenes: [] };
 
 test("extractJson tolerates fences and prose", () => {
   assert.deepEqual(extractJson('Berikut:\n```json\n{"a":1}\n```'), { a: 1 });
@@ -22,13 +22,15 @@ test("nextStep needs one brief call, then the human", () => {
 });
 
 test("applyStep(brief) fills the storyboard and advances status", () => {
-  const patch = applyStep("brief", item, '{"hook":"H","message":"M","hashtags":"#a #b","schedule":"Rab 19.00","board":[{"visual":"wide shot","text":"Halo"},{"visual":"","text":""}]}');
+  const patch = applyStep("brief", { ...item, cta: "" }, '{"cta":"DM kami","hashtags":"#a #b","schedule":"Rab 19.00","board":[{"visual":"wide shot","text":"Halo"},{"visual":"","text":""}]}');
   assert.equal(patch.status, "Brief Siap");
-  assert.equal(patch.hook, "H");
+  assert.equal(patch.cta, "DM kami");
+  assert.equal(applyStep("brief", item, '{"cta":"lain","board":[{"visual":"v"}]}').cta, "x");
+  assert.ok(!("hook" in patch) && !("visualDirection" in patch));
   assert.equal(patch.hashtags, "#a #b");
   assert.equal(patch.schedule, "Rab 19.00");
   assert.deepEqual(patch.board, [{ label: "Scene 1", visual: "wide shot", text: "Halo", audio: "" }]);
-  assert.throws(() => applyStep("brief", item, '{"hook":"H","board":[]}'));
+  assert.throws(() => applyStep("brief", item, '{"board":[]}'));
 });
 
 test("applyStep(publish) requires a caption", () => {
@@ -60,12 +62,12 @@ test("toSrt keeps silent scenes in the timeline", () => {
 
 test("applyPlan titles only slots without a storyboard and clears template text", () => {
   const worked = { ...item, day: 1, title: "Sudah digarap", board: [{ label: "0-3 dtk", visual: "v", text: "", audio: "" }] };
-  const blank = { ...item, day: 2, title: "Konten 2 — menunggu judul", untitled: true, hook: "lama" };
-  const out = applyPlan([worked, blank], [{ title: "Tur kamar utama Villa Syllo", format: "Reels", pillar: "Kamar" }]);
+  const blank = { ...item, day: 2, title: "Konten 2 — menunggu judul", untitled: true, caption: "lama" };
+  const out = applyPlan([worked, blank], [{ title: "Tur kamar utama Villa Syllo", format: "Reels" }]);
   assert.equal(out[0].title, "Sudah digarap");
   assert.equal(out[1].title, "Tur kamar utama Villa Syllo");
   assert.equal(out[1].untitled, false);
-  assert.equal(out[1].hook, "");
+  assert.equal(out[1].caption, "");
 });
 
 test("property campaigns forbid photography tips in the planning prompt", () => {
