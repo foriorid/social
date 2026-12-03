@@ -5,14 +5,15 @@
 import { confirmDialog } from "./lib/confirm";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpDown, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FolderOpen, Heart, History, Images, LayoutGrid, Link2, List, Mail, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Search, Tag, Trash2, User, X } from "lucide-react";
+import { ArrowUpDown, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FolderOpen, Heart, History, Images, LayoutGrid, Link2, List, Mail, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Search, Tag, Trash2, User, X, Film } from "lucide-react";
 import { listDriveFolder } from "./assets";
 import { driveFolderId } from "./lib/flow";
 import { useDetail } from "./lib/hashnav";
 import { activeWorkspace, callServer, readCloud, supabase, switchWorkspace } from "./lib/cloud";
 import { BackButton, notify, useCloud } from "./modules";
 import { useStored } from "./lib/store";
-import { ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, withFolder, type FolderType, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
+import { AdminVideos } from "./video-delivery";
+import { videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, withFolder, type FolderType, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; slug: string; data: Gallery; updated_at: string };
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -145,7 +146,7 @@ function DeliveryInner() {
         return <button key={r.id} className="dl-card" onClick={() => setOpenId(r.id)}>
           <span className="dl-cover"><Images size={26} />{cover && <img src={cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.style.display = "none"; }} />}<em className={`dl-phase ${PHASE_CLASS[g.phase]}`}>{PHASE_SHORT[g.phase]}</em></span>
           <span className="dl-card-body"><b>{g.title}</b><small>{[g.client?.company, g.client?.contact].filter(Boolean).join(" · ") || "Tanpa klien"}</small>
-            <span className="dl-card-meta"><span><Images size={13} /> {g.previewPhotos.length} foto</span><span><Heart size={13} /> {picked}{g.selectionLimit ? ` / ${g.selectionLimit}` : ""} dipilih</span>{g.revisions.some(x => x.status === "Open") && <span className="dl-warn"><MessageSquare size={13} /> revisi</span>}</span></span>
+            <span className="dl-card-meta"><span><Images size={13} /> {g.previewPhotos.length} foto</span><span><Heart size={13} /> {picked}{g.selectionLimit ? ` / ${g.selectionLimit}` : ""} dipilih</span>{g.revisions.some(x => x.status === "Open") && <span className="dl-warn"><MessageSquare size={13} /> revisi</span>}</span>{(() => { const vs = videoSummary(g); return vs && <span className={`vd-cardchip ${vs.tone}`}><Film size={12} /> {vs.text}</span>; })()}</span>
         </button>; })}</div>
       {state === "ready" && rows.length > 0 && !shown.length && <p className="x-empty">Tidak ada galeri yang cocok.</p>}
     </section>
@@ -344,7 +345,8 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
   const g = row.data;
   const canDelete = activeWorkspace()?.role !== "editor"; // database also refuses deletes from editors
   const link = galleryLink(g.slug);
-  const [tab, setTab] = useState<"galeri" | "revisi" | "catatan" | "aktivitas">("galeri");
+  const [tab, setTab] = useState<"galeri" | "video" | "revisi" | "catatan" | "aktivitas">(() => (!g.previewFolderUrl && !g.previewPhotos.length && (g.videos?.length ?? 0) > 0 ? "video" : "galeri"));
+  const videoTodo = (g.videos ?? []).filter(v => v.status === "revision" || v.status === "approved").length;
   const [set, setSet] = useState<FolderType>(() => stageSet(g));
   const [filter, setFilter] = useState(() => stageFilter(g));
   const [sort, setSort] = useState<"az" | "za">("az");
@@ -474,10 +476,11 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
     <div className="dl-layout">
       <section className="panel dl-main">
         <div className="dl-tabs" role="tablist">
-          {([["galeri", "Galeri Foto", <Images key="i" size={16} />, 0], ["revisi", "Permintaan Revisi", <MessageSquare key="m" size={16} />, openRev], ["catatan", "Catatan", <FileText key="f" size={16} />, 0], ["aktivitas", "Aktivitas", <History key="h" size={16} />, 0]] as const).map(([k, label, icon, count]) =>
-            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{icon} {label}{k === "revisi" && <em className={count ? "hot" : ""}>{count}</em>}</button>)}
+          {([["galeri", "Galeri Foto", <Images key="i" size={16} />, 0], ["video", "Video", <Film key="v" size={16} />, videoTodo], ["revisi", "Permintaan Revisi", <MessageSquare key="m" size={16} />, openRev], ["catatan", "Catatan", <FileText key="f" size={16} />, 0], ["aktivitas", "Aktivitas", <History key="h" size={16} />, 0]] as const).map(([k, label, icon, count]) =>
+            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{icon} {label}{(k === "revisi" || (k === "video" && count > 0)) && <em className={count ? "hot" : ""}>{count}</em>}</button>)}
         </div>
 
+        {tab === "video" && <AdminVideos g={g} onSave={onSave} />}
         {tab === "galeri" && <>
           <div className="dl-gtool">
             <div className="dl-gcount">{set === "preview" ? <><b>{picked.length} foto dipilih</b> / {all.length} total{raw.length > 0 && <span className="dl-raw-count"> · {raw.length} RAW</span>}</> : <><b>{all.length} foto {SET_LABEL[set].toLowerCase()}</b>{all.some(p => p.note) && <> · {all.filter(p => p.note).length} dengan catatan</>}</>}</div>

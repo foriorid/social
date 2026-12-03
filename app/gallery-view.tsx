@@ -6,7 +6,8 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronLeft, ChevronRight, Clock, Download, Globe, Heart, Images, Loader2, MessageSquare, Phone, Plus, Send, Sparkles, X } from "lucide-react";
 import { supabase } from "./lib/cloud";
 import { PhaseTracker, PHASE_CLASS, fmtDate } from "./delivery";
-import { ADDON_PACKAGES, addonValue, normalizeAddons, PHASE_SHORT, groupBySection, type ClientAction, type Gallery, type Photo } from "../supabase/functions/gallery/delivery";
+import { ClientVideos } from "./video-delivery";
+import { ADDON_PACKAGES, addonValue, isVideoOnly, normalizeAddons, videoSummary, PHASE_SHORT, groupBySection, type ClientAction, type Gallery, type Photo } from "../supabase/functions/gallery/delivery";
 
 const FORIOR = { website: "www.forior.id", phone: "081542048268", tagline: "Interior Photo Services" };
 const rupiah = (n: number) => "Rp " + n.toLocaleString("id-ID");
@@ -62,6 +63,9 @@ type Lb = { photos: Photo[]; index: number; mode?: "edit" | "raw" } | null;
 
 export function PublicGallery({ g, act, notify }: { g: Gallery; act: (a: ClientAction) => Promise<boolean>; notify: (m: string) => void }) {
   const [lb, setLb] = useState<Lb>(null);
+  // Videos have their own tab; a project with only videos shows just the video steps.
+  const videoOnly = isVideoOnly(g), videoWaiting = (g.videos ?? []).filter(v => v.status === "review").length;
+  const [view, setView] = useState<"foto" | "video">(() => (videoOnly ? "video" : "foto"));
   const [modal, setModal] = useState<"" | "submit" | "submit-raw" | "approve" | "revision" | "addon" | "limit">("");
   const [revText, setRevText] = useState("");
   const [addon, setAddon] = useState<{ photos?: number; price?: number; custom?: boolean } | null>(null);
@@ -86,9 +90,11 @@ export function PublicGallery({ g, act, notify }: { g: Gallery; act: (a: ClientA
   const grid = (photos: Photo[], render: (p: Photo) => React.ReactNode, cols = "") => <div className="gv-sections">{groupBySection(photos).map(group => <section key={group.section ?? "all"}>{group.section && <h3 className="gv-section-title">{group.section}<small>{group.items.length} foto</small></h3>}<div className={`gv-grid ${cols}`}>{group.items.map(render)}</div></section>)}</div>;
 
   return <main className="gv-page">
-    <header className="gv-header"><div className="gv-brand"><span className="gv-logo" /><div><b>FORIOR</b><small>{FORIOR.tagline}</small></div></div><em className={`dl-phase ${PHASE_CLASS[phase]}`}>{PHASE_SHORT[phase]}</em></header>
+    <header className="gv-header"><div className="gv-brand"><span className="gv-logo" /><div><b>FORIOR</b><small>{FORIOR.tagline}</small></div></div>{videoOnly ? <em className="dl-phase">{videoSummary(g)?.text.replace("Video · ", "") ?? "Video"}</em> : <em className={`dl-phase ${PHASE_CLASS[phase]}`}>{PHASE_SHORT[phase]}</em>}</header>
     <div className="gv-wrap">
       <section className="gv-hero"><small>PROJECT</small><h1>{g.title}</h1><p>{[g.client?.company, g.client?.contact].filter(Boolean).join(" · ")}</p></section>
+      {(g.videos?.length ?? 0) > 0 && !videoOnly && <div className="vd-tabs" role="tablist" aria-label="Isi project">{(["foto", "video"] as const).map(t => <button key={t} role="tab" aria-selected={view === t} className={view === t ? "on" : ""} onClick={() => setView(t)}>{t === "foto" ? "Foto" : "Video"}{t === "video" && videoWaiting > 0 && <em>{videoWaiting}</em>}</button>)}</div>}
+      {view === "video" ? <ClientVideos g={g} act={act} notify={notify} /> : <>
       <section className="gv-card"><PhaseTracker phase={phase} /></section>
 
       {phase === "Preview" && step === "edit" && <>
@@ -130,10 +136,11 @@ export function PublicGallery({ g, act, notify }: { g: Gallery; act: (a: ClientA
         {finals.length > 0 && grid(finals, p => <button key={p.id} className="gv-final" onClick={() => setLb({ photos: finals, index: finals.indexOf(p) })}><SafeImg src={p.thumbnailUrl} alt={p.name} /></button>, "gv-grid-4")}
       </>}
 
+      </>}
       <footer className="gv-foot"><span><Globe size={14} /> {FORIOR.website}</span><span><Phone size={14} /> {FORIOR.phone}</span></footer>
     </div>
 
-    {phase === "Preview" && !submitted && atLimit && <button className="gv-float" onClick={() => { setAddon(null); setModal("addon"); }}><Plus size={18} /> Tambah kuota foto — pilih lebih banyak</button>}
+    {view === "foto" && phase === "Preview" && !submitted && atLimit && <button className="gv-float" onClick={() => { setAddon(null); setModal("addon"); }}><Plus size={18} /> Tambah kuota foto — pilih lebih banyak</button>}
 
     {lb && <Lightbox lb={lb} g={g} setLb={setLb} act={act} atLimit={lb.mode === "raw" ? rawAtLimit : atLimit} locked={lb.mode === "raw" ? rawSubmitted : submitted} onAddon={() => { setLb(null); setAddon(null); setModal("addon"); }} />}
 
