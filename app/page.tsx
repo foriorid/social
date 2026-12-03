@@ -101,7 +101,7 @@ function BrandMark() {
   return (
     <div className="brand-lockup">
       <div className="brand-symbol"><span /><span /></div>
-      <div><strong>FORIOR</strong><small>Creator OS</small></div>
+      <div><strong>FORIOR</strong><small>Workspace</small></div>
     </div>
   );
 }
@@ -422,7 +422,7 @@ function AppShell() {
           <button className={`nav-item ${activeNav==="Settings"?"active":""}`} onClick={() => { setActiveNav("Settings"); setMobileNav(false); }}><Settings size={18} /><span>Settings</span></button>
           <div className="sidebar-version">
             <div className="brand-symbol small"><span /><span /></div>
-            <span><b>FORIOR Creator OS</b><small>Dashboard Preview · V5</small></span>
+            <span><b>FORIOR Workspace</b><small>Dashboard Preview · V5</small></span>
           </div>
         </div>
       </aside>
@@ -575,7 +575,7 @@ function AppShell() {
           </section>
 
           <footer className="dashboard-footer">
-            <span>FORIOR Creator OS <i>·</i> Dashboard Preview</span>
+            <span>FORIOR Workspace <i>·</i> Dashboard Preview</span>
             <span>Reach, engagement, dan followers masih ilustrasi <i>·</i> pipeline, approval, dan leads adalah data Anda</span>
           </footer>
         </div>}

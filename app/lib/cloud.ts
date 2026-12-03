@@ -177,7 +177,7 @@ export async function setDisplayName(name: string) {
 
 export async function signInWithEmail(email: string) {
   const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: here(), shouldCreateUser: false } });
-  if (error) throw new Error(/signups not allowed|not found|otp_disabled/i.test(error.message) ? "Email ini belum diundang ke FORIOR Hub. Minta undangan ke admin." : error.message);
+  if (error) throw new Error(/signups not allowed|not found|otp_disabled/i.test(error.message) ? "Email ini belum diundang ke FORIOR Workspace. Minta undangan ke admin." : error.message);
 }
 
 export async function signInWithPassword(email: string, password: string) {

@@ -19,7 +19,7 @@ const ROLE_HELP: Record<Role, string> = {
 const appUrl = () => window.location.origin + window.location.pathname;
 
 function InviteLink({ email, link, onClose }: { email: string; link: string; onClose: () => void }) {
-  const text = `Halo, Anda diundang ke FORIOR Hub. Buka link ini untuk membuat kata sandi dan masuk: ${link}`;
+  const text = `Halo, Anda diundang ke FORIOR Workspace. Buka link ini untuk membuat kata sandi dan masuk: ${link}`;
   const copy = () => navigator.clipboard?.writeText(link).then(() => notify("Link undangan disalin."), () => notify("Browser menolak akses clipboard. Salin manual."));
   return <div className="tm-link" role="status">
     <div className="tm-link-head"><b>Link undangan untuk {email}</b><button className="dl-icon" onClick={onClose} aria-label="Tutup"><X size={16} /></button></div>

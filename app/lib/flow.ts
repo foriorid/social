@@ -201,7 +201,7 @@ export function videoGuidebook(c: CampaignData, item: CampaignContent, brand: { 
   const name = slug(item.title);
   return `# Guidebook video — ${item.title}
 
-> Dibuat dari FORIOR Creator OS. Simpan file ini di folder proyek bersama footage dan foto, lalu minta Claude Code: "Ikuti guidebook ini dan buat videonya dengan Remotion."
+> Dibuat dari FORIOR Workspace. Simpan file ini di folder proyek bersama footage dan foto, lalu minta Claude Code: "Ikuti guidebook ini dan buat videonya dengan Remotion."
 
 ## Proyek
 - Akun: ${c.account} (${brand.name}, ${brand.handle})

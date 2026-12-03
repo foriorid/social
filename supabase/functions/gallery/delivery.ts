@@ -313,9 +313,9 @@ export function discordMessage(before: Gallery, after: Gallery, a: ClientAction,
     default: return null;
   }
   void before;
-  lines.push("", `[Buka di Hub](${links.hub}) · [Halaman klien](${links.client})`);
+  lines.push("", `[Buka di Workspace](${links.hub}) · [Halaman klien](${links.client})`);
   const who = [after.client?.company, after.client?.contact].filter(Boolean).join(" · ");
-  return { embeds: [{ title: cut(`${after.title} — ${head}`, 250), url: links.hub, description: cut(lines.join("\n"), 3900), color, ...(who ? { fields: [{ name: "Klien", value: cut(who, 200), inline: true }] } : {}), footer: { text: "FORIOR Hub · Projects" }, timestamp: now.toISOString() }] };
+  return { embeds: [{ title: cut(`${after.title} — ${head}`, 250), url: links.hub, description: cut(lines.join("\n"), 3900), color, ...(who ? { fields: [{ name: "Klien", value: cut(who, 200), inline: true }] } : {}), footer: { text: "FORIOR Workspace · Projects" }, timestamp: now.toISOString() }] };
 }
 
 /** Turns a gallery document from the Workspace app (MongoDB) into this app's shape; missing fields get defaults. */

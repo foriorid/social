@@ -136,7 +136,7 @@ function DeliveryInner() {
         <div className="f-chips">{(["", ...PHASES] as const).map(p => <button key={p || "all"} className={phase === p ? "active" : ""} onClick={() => setPhaseFilter(p)}>{p ? PHASE_SHORT[p] : "Semua"}</button>)}</div>
         <button className="outline-button" onClick={load} aria-label="Muat ulang"><RefreshCw size={15} /></button>
         {canPrice && <button className="outline-button" onClick={() => setPricing(true)}><Tag size={15} /> Harga add-on</button>}
-        <button className="outline-button" onClick={() => setImporting(true)}><Download size={15} /> Impor dari Workspace</button>
+        <button className="outline-button" onClick={() => setImporting(true)}><Download size={15} /> Impor dari Workspace lama</button>
         <button className="primary-button" onClick={() => setCreating(true)}><Plus size={15} /> Galeri baru</button>
       </div>
       {state === "loading" && <p className="x-empty">Memuat galeri…</p>}
@@ -195,22 +195,22 @@ function ImportModal({ rows, onClose, onDone }: { rows: Row[]; onClose: () => vo
         if (error) throw new Error(`${doc.title}: ${error.message}`);
         if (old) updated++; else added++;
       }
-      notify(`${added} galeri disalin${updated ? `, ${updated} diperbarui` : ""} dari Workspace.`);
+      notify(`${added} galeri disalin${updated ? `, ${updated} diperbarui` : ""} dari Workspace lama.`);
       onDone(); onClose();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); onDone(); } finally { setBusy(false); }
   };
-  return <div className="modal-backdrop" onClick={() => !busy && onClose()}><div className="quick-modal cp-modal" role="dialog" aria-label="Impor dari Workspace" onClick={e => e.stopPropagation()}>
+  return <div className="modal-backdrop" onClick={() => !busy && onClose()}><div className="quick-modal cp-modal" role="dialog" aria-label="Impor dari Workspace lama" onClick={e => e.stopPropagation()}>
     <button className="modal-close" onClick={onClose} aria-label="Tutup"><X size={18} /></button>
-    <div className="cp-modal-head"><span className="modal-icon"><Download size={21} /></span><div><h2>Impor dari Workspace</h2><p>Salin galeri project dari workspace.forior.id ke sini. Galeri di Workspace tidak diubah atau dihapus.</p></div></div>
+    <div className="cp-modal-head"><span className="modal-icon"><Download size={21} /></span><div><h2>Impor dari Workspace lama</h2><p>Salin galeri project dari workspace.forior.id ke sini. Galeri di Workspace lama tidak diubah atau dihapus.</p></div></div>
     {!list ? <>
       <div className="cp-form">
-        <div className="settings-field full"><label htmlFor="ws-email">Email Workspace</label><input id="ws-email" type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} /></div>
-        <div className="settings-field full"><label htmlFor="ws-pass">Kata sandi Workspace</label><input id="ws-pass" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && email && password) fetchList(); }} /><small className="dl-hint">Hanya dipakai sekali untuk membaca daftar galeri. Tidak disimpan.</small></div>
+        <div className="settings-field full"><label htmlFor="ws-email">Email Workspace lama</label><input id="ws-email" type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} /></div>
+        <div className="settings-field full"><label htmlFor="ws-pass">Kata sandi Workspace lama</label><input id="ws-pass" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && email && password) fetchList(); }} /><small className="dl-hint">Hanya dipakai sekali untuk membaca daftar galeri. Tidak disimpan.</small></div>
       </div>
       {error && <p className="x-error">{error}</p>}
       <div className="cp-modal-actions"><button className="outline-button" onClick={onClose}>Batal</button><button className="primary-button" disabled={busy || !email || !password} onClick={fetchList}>{busy ? "Membaca…" : "Lihat galeri Workspace"}</button></div>
     </> : <>
-      <p className="dl-hint">{list.length} galeri di Workspace, terbaru di atas. 5 terbaru yang belum ada di sini sudah dicentang. Galeri yang sudah ada akan digabung: catatan dan pilihan klien yang baru di Workspace ikut masuk, yang sudah ada di Hub tetap.{list.some(g => existing.has(String(g.id))) && <> <button type="button" className="link-button" onClick={() => setChosen(old => new Set([...old, ...list.filter(g => existing.has(String(g.id))).map(g => String(g.id))]))}>Centang semua yang sudah ada</button></>}</p>
+      <p className="dl-hint">{list.length} galeri di Workspace lama, terbaru di atas. 5 terbaru yang belum ada di sini sudah dicentang. Galeri yang sudah ada akan digabung: catatan dan pilihan klien yang baru di Workspace lama ikut masuk, yang sudah ada di sini tetap.{list.some(g => existing.has(String(g.id))) && <> <button type="button" className="link-button" onClick={() => setChosen(old => new Set([...old, ...list.filter(g => existing.has(String(g.id))).map(g => String(g.id))]))}>Centang semua yang sudah ada</button></>}</p>
       <div className="dl-import-list">{list.map(g => { const id = String(g.id), have = existing.has(id), photos = Array.isArray(g.previewPhotos) ? g.previewPhotos.length : 0;
         return <label key={id} className={`dl-import-row ${chosen.has(id) ? "on" : ""}`}><input type="checkbox" checked={chosen.has(id)} onChange={() => toggle(id)} />
           <span><b>{g.title || "Tanpa judul"}</b><small>{[g.client?.company, g.client?.contact].filter(Boolean).join(" · ") || "Tanpa klien"} · {photos} foto · {fmtDate(g.createdAt)}</small></span>
@@ -410,13 +410,13 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
   const filters: [string, string][] = set === "preview" ? [["all", "Semua status"], ["edit", "Dipilih Edit"], ["raw", "Dipilih RAW"], ["none", "Belum dipilih"], ["note", "Ada catatan"]] : [["all", "Semua foto"], ["note", "Ada catatan klien"]];
   const clientNotes = [...g.previewPhotos.filter(p => p.note).map(p => ({ p, set: "Preview" })), ...g.draftPhotos.filter(p => p.note).map(p => ({ p, set: "Draft" })), ...g.revisionPhotos.filter(p => p.note).map(p => ({ p, set: "Revisi" }))];
   const activity = [
-    { at: g.createdAt, text: g.importedFrom ? "Galeri dibuat (disalin dari Workspace)" : "Galeri dibuat", icon: <Plus size={14} /> },
+    { at: g.createdAt, text: g.importedFrom ? "Galeri dibuat (disalin dari Workspace lama)" : "Galeri dibuat", icon: <Plus size={14} /> },
     { at: g.previewSubmittedAt, text: `Klien mengirim pilihan Edit (${picked.length} foto)`, icon: <Heart size={14} /> },
     { at: g.rawSubmittedAt, text: `Klien mengirim pilihan RAW (${raw.length} foto)`, icon: <Heart size={14} /> },
     ...(g.quotaAddons ?? []).map(a => ({ at: a.at, text: a.custom ? "Klien memilih paket bebas pilih" : `Klien menambah kuota +${a.photos} foto`, icon: <Plus size={14} /> })),
     ...g.revisions.map(r => ({ at: r.createdAt, text: `Klien minta revisi${r.photoNotes.length ? ` (${r.photoNotes.length} catatan foto)` : ""}`, icon: <MessageSquare size={14} /> })),
     { at: g.draftApprovedAt, text: "Klien menyetujui hasil edit", icon: <Check size={14} /> },
-    { at: g.importedAt, text: "Data diperbarui dari Workspace", icon: <RefreshCw size={14} /> }
+    { at: g.importedAt, text: "Data diperbarui dari Workspace lama", icon: <RefreshCw size={14} /> }
   ].filter((x): x is { at: string; text: string; icon: React.ReactElement } => !!x.at).sort((a, b) => b.at.localeCompare(a.at));
 
   // Previews are exported as JPG but the edit is done on the RAW, so names are copied without the extension.
