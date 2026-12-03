@@ -116,7 +116,7 @@ export function StudioPage({ target, onOpenPlan, embedded }: { target: { campaig
     finally { setExporting(false); }
     notify(missing ? `${missing} slide diekspor tanpa foto karena foto tidak bisa dimuat untuk ekspor. Unduh fotonya dari Drive lalu tempel manual.` : all ? "Semua slide diekspor sebagai PNG." : "Slide diekspor sebagai PNG.");
   };
-  const rewrite = () => ai.run("slide", async () => { const t = await askAI({ tier: "light", role: "Content Writer", label: "Pertajam teks slide", maxTokens: 200, prompt: `Konten: ${item.title}. Hook: ${item.hook}\nTulis ulang teks untuk ${scene.label} agar lebih tajam, maksimal 12 kata. Teks sekarang: "${scene.text}". Konteks visual: ${scene.visual}. Balas hanya teksnya.` }); edit({ text: parseLines(t)[0] || scene.text }); });
+  const rewrite = () => ai.run("slide", async () => { const t = await askAI({ tier: "light", role: "Content Writer", label: "Pertajam teks slide", maxTokens: 200, prompt: `Konten: ${item.title}.${item.objective ? ` Tujuan: ${item.objective}.` : ""}\nTulis ulang teks untuk ${scene.label} agar lebih tajam, maksimal 12 kata. Teks sekarang: "${scene.text}". Konteks visual: ${scene.visual}. Balas hanya teksnya.` }); edit({ text: parseLines(t)[0] || scene.text }); });
   const tabs = video ? ["Isi", "Naskah", "Paket Produksi", "AI Assist"] : ["Isi", "Desain", "Naskah", "AI Assist"];
   const activeTab = tabs.includes(tab) ? tab : "Isi";
   const tabIcon: Record<string, React.ReactNode> = { Isi: <Sparkles size={15} />, Naskah: <FileText size={15} />, "Paket Produksi": <Film size={15} />, Desain: <Layers3 size={15} />, "AI Assist": <Sparkles size={15} /> };

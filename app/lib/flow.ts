@@ -66,17 +66,17 @@ export function kitLines(kit?: BrandKit): string {
   return lines.length ? `\nBrand Kit:\n${lines.join("\n")}` : "";
 }
 const campaignHeader = (c: CampaignData, kit?: BrandKit) => `Akun: ${c.account}\nJenis campaign: ${KIND_LABEL[c.kind ?? "personal"]}\nCampaign: ${c.name} (${c.period})\nTujuan campaign: ${c.goal}${c.brief?.trim() ? `\nBrief campaign: ${c.brief.trim()}` : ""}${kitLines(kit)}`;
-const context = (c: CampaignData, item: CampaignContent, kit?: BrandKit) => `${campaignHeader(c, kit)}\nKonten #${item.day}: ${item.title}\nFormat: ${item.format}\nPilar: ${item.pillar}${item.objective ? `\nTujuan konten: ${item.objective}` : ""}${item.concept?.trim() ? `\nKonsep dari pemilik: ${item.concept.trim()}` : ""}${item.duration ? `\nDurasi total: ${item.duration}` : ""}${item.style ? `\nGaya: ${item.style}` : ""}`;
+const context = (c: CampaignData, item: CampaignContent, kit?: BrandKit) => `${campaignHeader(c, kit)}\nKonten #${item.day}: ${item.title}\nFormat: ${item.format}${item.objective ? `\nTujuan konten: ${item.objective}` : ""}${item.cta?.trim() ? `\nCTA: ${item.cta.trim()}` : ""}${item.concept?.trim() ? `\nKonsep dari pemilik: ${item.concept.trim()}` : ""}${item.duration ? `\nDurasi total: ${item.duration}` : ""}${item.style ? `\nGaya: ${item.style}` : ""}`;
 
 export function stepPrompt(kind: StepKind, c: CampaignData, item: CampaignContent, kit?: BrandKit): string {
   if (kind === "plan") {
     const open = c.items.filter(x => !x.board?.length).length;
-    return `${campaignHeader(c, kit)}\n\n${KIND_GUIDE[c.kind ?? "personal"]}\nSusun ${open} judul konten yang semuanya relevan dengan campaign ini. Variasikan sudut pandang dan pilar, kira-kira 40% Reels, 35% Carousel, 25% Feed. Judul spesifik dan menarik, maksimal 9 kata, pilar 1-2 kata. Balas HANYA JSON array ringkas tanpa spasi berlebih: [{"title":"...","format":"Reels|Carousel|Feed","pillar":"..."}]`;
+    return `${campaignHeader(c, kit)}\n\n${KIND_GUIDE[c.kind ?? "personal"]}\nSusun ${open} judul konten yang semuanya relevan dengan campaign ini. Variasikan sudut pandang, kira-kira 40% Reels, 35% Carousel, 25% Feed. Judul spesifik dan menarik, maksimal 9 kata. Balas HANYA JSON array ringkas tanpa spasi berlebih: [{"title":"...","format":"Reels|Carousel|Feed"}]`;
   }
-  if (kind === "brief") return `${context(c, item, kit)}\n\nTulis brief, storyboard, caption, dan jadwal dalam satu jawaban. Singkat dan padat. ${isVideo(item.format) ? "Storyboard video 4-6 scene: label = nama scene (mis. \"Establishing\"), sec = durasi detik (total sesuai durasi), visual = shot & gerakan kamera (maks. 15 kata), text = teks layar (maks. 8 kata), audio = VO atau musik (maks. 12 kata), note = catatan produksi (maks. 10 kata)." : "Storyboard 5-7 slide: label = nama slide (mis. \"Cover\"), visual = foto/komposisi (maks. 12 kata), text = teks slide (maks. 12 kata), note = catatan desain (maks. 10 kata), audio kosong."}\nBalas HANYA JSON tanpa spasi berlebih: {"hook":"maks. 15 kata","message":"maks. 15 kata","goal":"maks. 10 kata","visualDirection":"maks. 25 kata","assetNeeds":"maks. 20 kata","caption":"maks. 70 kata termasuk CTA","cta":"maks. 10 kata","hashtags":"8 hashtag","schedule":"hari & jam WIB + alasan maks. 12 kata","board":[{"label":"","sec":0,"visual":"","text":"","audio":"","note":"","tags":["area/objek","jenis shot"]}]}\nTags tiap scene: 1-3 kata kunci visual untuk mencari foto/video stok (mis. "pool", "kitchen", "bedroom", "exterior", "aerial", "sunset", "detail", "people").`;
+  if (kind === "brief") return `${context(c, item, kit)}\n\nTulis storyboard, caption, dan jadwal dalam satu jawaban. Singkat dan padat. ${isVideo(item.format) ? "Storyboard video 4-6 scene: label = nama scene (mis. \"Establishing\"), sec = durasi detik (total sesuai durasi), visual = shot & gerakan kamera (maks. 15 kata), text = teks layar (maks. 8 kata), audio = VO atau musik (maks. 12 kata), note = catatan produksi (maks. 10 kata)." : "Storyboard 5-7 slide: label = nama slide (mis. \"Cover\"), visual = foto/komposisi (maks. 12 kata), text = teks slide (maks. 12 kata), note = catatan desain (maks. 10 kata), audio kosong."}\nBalas HANYA JSON tanpa spasi berlebih: {"caption":"maks. 70 kata, diakhiri CTA","cta":"maks. 10 kata","hashtags":"8 hashtag","schedule":"hari & jam WIB + alasan maks. 12 kata","board":[{"label":"","sec":0,"visual":"","text":"","audio":"","note":"","tags":["area/objek","jenis shot"]}]}\nTags tiap scene: 1-3 kata kunci visual untuk mencari foto/video stok (mis. "pool", "kitchen", "bedroom", "exterior", "aerial", "sunset", "detail", "people").`;
   const board = (item.board ?? []).map(s => `${s.label}: ${s.visual} | ${s.text}`).join("\n");
-  if (kind === "production") return `${context(c, item, kit)}\nHook: ${item.hook}\nStoryboard:\n${board}\n\n${isVideo(item.format) ? "Buat paket produksi video: shot list bernomor (lensa/angle, gerakan, durasi), urutan edit, transisi, saran audio, dan teks subtitle per scene." : "Buat paket produksi desain: untuk tiap slide tulis layout, hierarki teks, dan catatan pemilihan foto; lalu catatan konsistensi brand."} Maksimal 220 kata, poin-poin singkat, tanpa JSON.`;
-  return `${context(c, item, kit)}\nHook: ${item.hook}\nDraf caption: ${item.caption}\nCTA: ${item.cta}\n\nRapikan untuk tayang. Balas HANYA JSON: {"caption":"caption final siap tempel, termasuk CTA","hashtags":"8-12 hashtag dipisah spasi","schedule":"usulan hari dan jam tayang (WIB) beserta alasan singkat"}`;
+  if (kind === "production") return `${context(c, item, kit)}\nStoryboard:\n${board}\n\n${isVideo(item.format) ? "Buat paket produksi video: shot list bernomor (lensa/angle, gerakan, durasi), urutan edit, transisi, saran audio, dan teks subtitle per scene." : "Buat paket produksi desain: untuk tiap slide tulis layout, hierarki teks, dan catatan pemilihan foto; lalu catatan konsistensi brand."} Maksimal 220 kata, poin-poin singkat, tanpa JSON.`;
+  return `${context(c, item, kit)}\nDraf caption: ${item.caption}\n\nRapikan untuk tayang. Balas HANYA JSON: {"caption":"caption final siap tempel, termasuk CTA","hashtags":"8-12 hashtag dipisah spasi","schedule":"usulan hari dan jam tayang (WIB) beserta alasan singkat"}`;
 }
 
 /** Turn a step's model answer into the fields it fills on the content item. */
@@ -89,13 +89,14 @@ export function applyStep(kind: Exclude<StepKind, "plan">, item: CampaignContent
   }
   const board = toBoard(o.board, item.format);
   if (!board.length) throw new Error("Jawaban model tidak berisi storyboard. Coba lagi.");
-  return { hook: str(o.hook) || item.hook, message: str(o.message), goal: str(o.goal) || item.goal, visualDirection: str(o.visualDirection) || item.visualDirection, assetNeeds: str(o.assetNeeds), caption: str(o.caption) || item.caption, cta: str(o.cta) || item.cta, board, scenes: board.map(s => `${s.label}: ${s.visual}`), hashtags: str(o.hashtags) || item.hashtags, schedule: str(o.schedule) || item.schedule, status: "Brief Siap" };
+  // The CTA is the owner's (set from the goal); the model fills it only when empty.
+  return { caption: str(o.caption) || item.caption, cta: item.cta?.trim() || str(o.cta), board, scenes: board.map(s => `${s.label}: ${s.visual}`), hashtags: str(o.hashtags) || item.hashtags, schedule: str(o.schedule) || item.schedule, status: "Brief Siap" };
 }
 
-export function parsePlan(answer: string, count: number): { title: string; format: CampaignContent["format"]; pillar: string }[] {
+export function parsePlan(answer: string, count: number): { title: string; format: CampaignContent["format"] }[] {
   const rows = extractJson(answer);
   if (!Array.isArray(rows)) throw new Error("Jawaban model bukan daftar judul. Coba lagi.");
-  const list = rows.map(r => { const o = (r ?? {}) as Record<string, unknown>; const f = str(o.format); return { title: str(o.title), format: (/carousel/i.test(f) ? "Carousel" : /feed/i.test(f) ? "Feed" : "Reels") as CampaignContent["format"], pillar: str(o.pillar) || "Brand story" }; }).filter(r => r.title).slice(0, count);
+  const list = rows.map(r => { const o = (r ?? {}) as Record<string, unknown>; const f = str(o.format); return { title: str(o.title), format: (/carousel/i.test(f) ? "Carousel" : /feed/i.test(f) ? "Feed" : "Reels") as CampaignContent["format"] }; }).filter(r => r.title).slice(0, count);
   if (list.length < Math.min(3, count)) throw new Error("Daftar judul dari model terlalu sedikit. Coba lagi.");
   return list;
 }
@@ -139,12 +140,12 @@ export function monthGrid(year: number, month: number): (string | null)[] {
 }
 
 /** Puts new titles on the items that have no storyboard yet; items already worked on keep their content. */
-export function applyPlan(items: CampaignContent[], rows: { title: string; format: CampaignContent["format"]; pillar: string }[]): CampaignContent[] {
+export function applyPlan(items: CampaignContent[], rows: { title: string; format: CampaignContent["format"] }[]): CampaignContent[] {
   let n = 0;
   return items.map(x => {
     if (x.board?.length || n >= rows.length) return x;
     const r = rows[n++];
-    return { ...x, ...r, untitled: false, status: "Draft", hook: "", caption: "", visualDirection: "", cta: "", message: "", assetNeeds: "", hashtags: "", production: "", schedule: "", scenes: [] };
+    return { ...x, ...r, untitled: false, status: "Draft", caption: "", cta: "", hashtags: "", production: "", schedule: "", scenes: [] };
   });
 }
 
@@ -206,13 +207,10 @@ export function videoGuidebook(c: CampaignData, item: CampaignContent, brand: { 
 ## Proyek
 - Akun: ${c.account} (${brand.name}, ${brand.handle})
 - Campaign: ${c.name} · ${c.period} · tujuan: ${c.goal}
-- Konten #${item.day}: **${item.title}** · format ${item.format} · pilar ${item.pillar || "-"}
+- Konten #${item.day}: **${item.title}** · format ${item.format}
 ${c.brief?.trim() ? `- Brief campaign: ${c.brief.trim()}\n` : ""}
 ## Brief
-- Hook: ${item.hook || "-"}
-- Pesan utama: ${item.message || "-"}
-- Tujuan konten: ${item.goal || "-"}
-- Arah visual: ${item.visualDirection || "-"}
+- Tujuan konten: ${item.objective || "-"}
 - CTA: ${item.cta || "-"}
 
 ## Storyboard

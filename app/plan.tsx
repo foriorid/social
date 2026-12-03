@@ -128,7 +128,7 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
   const copy = (text: string, what: string) => navigator.clipboard?.writeText(text).then(() => notify(`${what} disalin.`), () => notify("Browser menolak menyalin. Salin manual."));
   const print = () => { const w = window.open("", "_blank"); if (!w) return notify("Izinkan pop-up untuk mencetak PDF."); w.document.open(); w.document.write(storyboardHtml(campaign, item)); w.document.close(); w.onload = () => w.print(); };
   const submit = () => {
-    addApproval({ ref: { campaignId: campaign.id, day: item.day }, title: `${item.format} — ${item.title}`, by: "Content Plan", type: `${campaign.account} · diajukan untuk review`, body: `Hook: ${item.hook}\n\nStoryboard:\n${shotlist()}\n\nCaption:\n${item.caption}\n\n${item.hashtags ?? ""}` });
+    addApproval({ ref: { campaignId: campaign.id, day: item.day }, title: `${item.format} — ${item.title}`, by: "Content Plan", type: `${campaign.account} · diajukan untuk review`, body: `Storyboard:\n${shotlist()}\n\nCaption:\n${item.caption}\n\n${item.hashtags ?? ""}` });
     set({ status: "Review" }); notify("Konten diajukan ke Approval.");
   };
 
@@ -174,7 +174,7 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
       <section className="panel cx-card">
         <div className="cx-card-head"><h3><FileText size={18} /> Brief</h3><select aria-label="Format" value={item.format} onChange={e => set({ format: e.target.value as CampaignContent["format"] })}>{FORMATS.map(f => <option key={f}>{f}</option>)}</select></div>
         <div className="cx-field"><label htmlFor="cx-title">Judul / topik konten</label><input id="cx-title" className="cx-title-input" value={item.title} onChange={e => set({ title: e.target.value, untitled: false })} placeholder="Contoh: Tur kamar utama dengan view alam" /></div>
-        <div className="cx-field"><label>Tujuan</label><div className="cx-chipsel" role="group" aria-label="Tujuan konten">{goals.map(g => { const on = item.objective === g; return <button type="button" key={g} className={on ? "active" : ""} aria-pressed={on} onClick={() => set(on ? { objective: undefined } : { objective: g, goal: g, cta: ctaFor(g) || item.cta })}>{on && <Check size={13} />}{g}</button>; })}</div></div>
+        <div className="cx-field"><label>Tujuan</label><div className="cx-chipsel" role="group" aria-label="Tujuan konten">{goals.map(g => { const on = item.objective === g; return <button type="button" key={g} className={on ? "active" : ""} aria-pressed={on} onClick={() => set(on ? { objective: undefined } : { objective: g, cta: ctaFor(g) || item.cta })}>{on && <Check size={13} />}{g}</button>; })}</div></div>
         <div className="cx-field"><label htmlFor="cx-cta">Ajakan (CTA)</label><div className="cx-cta"><small>{item.objective ? `Otomatis dari tujuan “${item.objective}” — boleh diubah` : "Pilih tujuan untuk mengisi otomatis"}</small><input id="cx-cta" value={item.cta} onChange={e => set({ cta: e.target.value })} placeholder="Cek ketersediaan & booking via link di bio." /></div></div>
         <div className="cx-field"><div className="cx-label-row"><label>Caption + hashtag</label><button className="outline-button cx-ai" onClick={generate} disabled={!!active}><Sparkles size={14} /> {active ? "Agen sedang menulis…" : item.caption ? "Tulis ulang dengan AI" : "Tulis dengan AI"}</button></div>
           <CaptionField caption={item.caption} hashtags={item.hashtags} onChange={v => set(v)} /></div>
@@ -190,7 +190,7 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
         </section>
         <section className="panel cx-card cx-notes">
           <div className="cx-card-head"><h3><Clapperboard size={18} /> Catatan Produksi</h3></div>
-          <div className="cx-field"><AutoText aria-label="Catatan produksi" rows={5} value={[item.assetNeeds, item.production].filter(Boolean).join("\n\n")} onChange={e => set({ production: e.target.value, assetNeeds: "" })} placeholder={"Catatan untuk syuting: wardrobe talent, perlengkapan dari villa, jam terbaik, shot wajib…"} /></div>
+          <div className="cx-field"><AutoText aria-label="Catatan produksi" rows={5} value={item.production ?? ""} onChange={e => set({ production: e.target.value })} placeholder={"Catatan untuk syuting: wardrobe talent, perlengkapan dari villa, jam terbaik, shot wajib…"} /></div>
           {item.schedule && <p className="cx-hint"><Clock size={14} /> Usulan jadwal: {item.schedule}</p>}
         </section>
         {ideas.length > 0 && <section className="panel cx-card"><div className="cx-card-head"><h3><Sparkles size={18} /> Inbox ide</h3></div>{ideas.slice(0, 4).map(idea => <div className="cx-idea" key={idea}><span>{idea}</span><button className="outline-button" onClick={() => { set({ title: idea, untitled: false, board: [], production: "", schedule: "", status: "Draft" }); setIdeas(old => old.filter(x => x !== idea)); }}>Pakai</button></div>)}</section>}
@@ -315,14 +315,14 @@ export function ContentPlanPage({ onOpenStudio, onShare, target, onTargetDone }:
     const c = plan.campaigns.find(x => x.id === draft.batch);
     if (!c || !draft.title.trim()) return notify("Isi judul konten.");
     const day = Math.max(0, ...c.items.map(x => x.day)) + 1;
-    patchCampaign(c.id, old => ({ ...old, items: [...old.items, { day, date: draft.date ? longDate(draft.date) : "Belum dijadwalkan", publishOn: draft.date || undefined, publishDate: draft.date ? longDate(draft.date) : "", title: draft.title.trim(), format: draft.format, pillar: "", status: "Draft", goal: old.goal, hook: "", caption: "", visualDirection: "", cta: "", scenes: [] }] }));
+    patchCampaign(c.id, old => ({ ...old, items: [...old.items, { day, date: draft.date ? longDate(draft.date) : "Belum dijadwalkan", publishOn: draft.date || undefined, publishDate: draft.date ? longDate(draft.date) : "", title: draft.title.trim(), format: draft.format, status: "Draft", caption: "", cta: "", scenes: [] }] }));
     setModal(""); setOpen({ campaignId: c.id, day });
   };
   const suggestTitles = (c: CampaignData, n = 5) => {
     setPop("");
     if (!ready) return notify("Isi API key di Settings → AI & Models dulu.");
     const start = Math.max(0, ...c.items.map(x => x.day));
-    patchCampaign(c.id, x => ({ ...x, items: [...x.items, ...Array.from({ length: n }, (_, i) => ({ day: start + i + 1, date: "Belum dijadwalkan", publishDate: "", title: `Konten ${start + i + 1} — menunggu judul`, untitled: true, format: "Reels" as const, pillar: "", status: "Draft", goal: x.goal, hook: "", caption: "", visualDirection: "", cta: "", scenes: [] }))] }));
+    patchCampaign(c.id, x => ({ ...x, items: [...x.items, ...Array.from({ length: n }, (_, i) => ({ day: start + i + 1, date: "Belum dijadwalkan", publishDate: "", title: `Konten ${start + i + 1} — menunggu judul`, untitled: true, format: "Reels" as const, status: "Draft", caption: "", cta: "", scenes: [] }))] }));
     enqueue(c.id, 0, false, "plan"); notify(`Strategist mengusulkan ${n} judul (±Rp 5). Edit atau hapus yang tidak cocok.`);
   };
   const printBatch = (d: CampaignData) => { const w = window.open("", "_blank"); if (!w) return notify("Izinkan pop-up untuk mencetak PDF."); w.document.open(); w.document.write(campaignHtml(d)); w.document.close(); w.onload = () => w.print(); };
