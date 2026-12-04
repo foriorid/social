@@ -13,7 +13,7 @@ import { activeWorkspace, callServer, readCloud, supabase, switchWorkspace } fro
 import { BackButton, notify, useCloud } from "./modules";
 import { useStored } from "./lib/store";
 import { AdminVideos } from "./video-delivery";
-import { CITIES, cityCode, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, withFolder, type FolderType, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
+import { CITIES, cityCode, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, withFolder, type FolderType, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; slug: string; data: Gallery; updated_at: string };
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -411,10 +411,9 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
 
   const copy = () => copyText(link, "Link klien disalin.");
   const sendWA = () => {
-    const num = String(g.client?.whatsapp || "").replace(/[^0-9]/g, "").replace(/^0/, "62");
-    if (!num) return notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
-    const action = g.phase === "Client Review" || g.phase === "Revision" ? "me-review hasil editan" : g.phase === "Done" ? "mengunduh foto final Anda" : "memilih foto favorit Anda";
-    window.open(`https://wa.me/${num}?text=${encodeURIComponent(`Halo ${g.client?.contact || ""}, galeri foto FORIOR "${g.title}" sudah siap. Silakan buka tautan ini untuk ${action}: ${link}`)}`, "_blank", "noopener");
+    const wa = waLink(g, link, g.phase === "Done" ? "final" : g.phase === "Client Review" || g.phase === "Revision" ? "draft" : "preview");
+    if (!wa) return notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
+    window.open(wa, "_blank", "noopener");
   };
   const tellDiscord = (stage: string) => callServer("discord.phase", { rowId: row.id, stage }).catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
   const load = (type: FolderType) => async (url: string) => {
