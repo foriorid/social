@@ -13,7 +13,7 @@ import { activeWorkspace, callServer, readCloud, supabase, switchWorkspace } fro
 import { BackButton, notify, useCloud } from "./modules";
 import { useStored } from "./lib/store";
 import { AdminVideos } from "./video-delivery";
-import { CITIES, cityCode, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, withFolder, type FolderType, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
+import { CITIES, cityCode, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; slug: string; data: Gallery; updated_at: string };
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -410,10 +410,20 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
   useEffect(() => setLimit(BATCH), [set, filter, sort]);
 
   const copy = () => copyText(link, "Link klien disalin.");
-  const sendWA = () => {
-    const wa = waLink(g, link, g.phase === "Done" ? "final" : g.phase === "Client Review" || g.phase === "Revision" ? "draft" : "preview");
-    if (!wa) return notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
-    window.open(wa, "_blank", "noopener");
+  const [cloud] = useCloud(), [sending, setSending] = useState(false);
+  const waStage: WaStage = g.phase === "Done" ? "final" : g.phase === "Client Review" || g.phase === "Revision" ? "draft" : "preview";
+  // With Fonnte set up and the stage's photos loaded, one click sends from the server; otherwise WhatsApp opens with the message ready.
+  const sendWA = async () => {
+    if (!waNumber(g)) return notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
+    if (!cloud.keys.fonnte || !photosOf(g, waStage).length) { window.open(waLink(g, link, waStage)!, "_blank", "noopener"); return; }
+    const sent = g.waSent?.[waStage];
+    if (sent && !await confirmDialog(`WhatsApp ${waStage} sudah terkirim ke klien ${new Date(sent).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}. Kirim lagi?`)) return;
+    setSending(true);
+    try {
+      const { at } = await callServer<{ at: string }>("wa.send", { rowId: row.id, stage: waStage });
+      await onSave({ ...g, waSent: { ...g.waSent, [waStage]: at } });
+      notify("WhatsApp terkirim ke klien.");
+    } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setSending(false); }
   };
   const tellDiscord = (stage: string) => callServer("discord.phase", { rowId: row.id, stage }).catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
   const load = (type: FolderType) => async (url: string) => {
@@ -512,7 +522,7 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
       </div>
       <button className="outline-button" onClick={copy}><Link2 size={15} /> Salin link</button>
       <a className="outline-button" href={link} target="_blank" rel="noreferrer"><ExternalLink size={15} /> Buka</a>
-      <button className="outline-button dl-wa" onClick={sendWA}><MessageCircle size={15} /> Kirim WA</button>
+      <button className="outline-button dl-wa" onClick={sendWA} disabled={sending}><MessageCircle size={15} /> {sending ? "Mengirim…" : g.waSent?.[waStage] && cloud.keys.fonnte ? "WA terkirim ✓" : "Kirim WA"}</button>
     </div>
   </div>;
 

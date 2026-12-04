@@ -231,3 +231,22 @@ test("discord: sends to the thread through the bot, falls back to the webhook", 
   assert.equal(await d.sendDiscord({ content: "x" }, { webhook: null }, f(true)), null);
   assert.deepEqual(calls, ["https://discord.com/api/v10/channels/999/messages", "https://discord.com/api/v10/channels/999/messages", `${hook}?with_components=true`]);
 });
+
+test("whatsapp gateway: Fonnte send and the Discord button that triggers it", async () => {
+  const d = await import("../../supabase/functions/gallery/delivery.ts");
+  const g = { ...d.newGallery({ id: "g", slug: "villa", title: "Villa" }), client: { contact: "Ratna", whatsapp: "+62 812-3456-7890" } };
+  assert.equal(d.waNumber(g), "6281234567890");
+  assert.equal(d.waNumber({ ...g, client: {} }), "");
+  let sent: { url: string; init: RequestInit } | null = null;
+  const ok = (async (url: string, init: RequestInit) => { sent = { url, init }; return new Response(JSON.stringify({ status: true })); }) as unknown as typeof fetch;
+  assert.equal(await d.fonnteSend("tok", "6281", "Halo", ok), null);
+  assert.equal(sent!.url, "https://api.fonnte.com/send");
+  assert.deepEqual((sent!.init.headers as Record<string, string>).Authorization, "tok");
+  assert.equal(new URLSearchParams(String(sent!.init.body)).get("target"), "6281");
+  const bad = (async () => new Response(JSON.stringify({ status: false, reason: "invalid token" }))) as unknown as typeof fetch;
+  assert.equal(await d.fonnteSend("x", "6281", "Halo", bad), "invalid token");
+  const links = { hub: "h", client: "https://app.forior.id/gallery/villa/" };
+  const send = d.discordPhaseMessage(g, "final", links, [], "", "11111111-1111-4111-8111-111111111111")!.components![0].components[2];
+  assert.deepEqual(send, { type: 2, style: 1, label: "Kirim WA ke klien", custom_id: "wa:11111111-1111-4111-8111-111111111111:final" });
+  assert.equal((d.discordPhaseMessage(g, "final", links, [])!.components![0].components[2] as { style: number }).style, 5, "without the gateway it opens wa.me");
+});

@@ -1,0 +1,65 @@
+// Discord interactions endpoint for the FORIOR bot. Public (verify_jwt off): Discord calls it, and every request must carry
+// a valid Ed25519 signature made with a workspace's Discord app public key (Settings › Integrasi › Discord).
+// Handles the "Kirim WA ke klien" button on project notices: sends the client's WhatsApp message through Fonnte.
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import postgres from "npm:postgres@3.4.9";
+import { fonnteSend, waNumber, waText, type Gallery, type WaStage } from "./delivery.ts";
+
+const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+/** Interaction reply visible in the thread (type 4); `quiet` shows it only to whoever pressed the button. */
+const reply = (content: string, quiet = false) => json({ type: 4, data: { content, flags: quiet ? 64 : 4, allowed_mentions: { parse: [] } } });
+const hex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], b => parseInt(b, 16));
+
+async function secret(ws: string, name: string): Promise<string | null> {
+  const [row] = await sql`
+    select private.get_secret(m.user_id, ${name}) as v from public.workspace_members m
+    where m.workspace_id = ${ws}::uuid and m.role = 'owner' and private.get_secret(m.user_id, ${name}) is not null
+    order by m.created_at limit 1`;
+  return row?.v ?? null;
+}
+/** The saved public key that signed this request, or null. */
+async function signer(sig: string, ts: string, body: string): Promise<string | null> {
+  if (!/^[0-9a-f]{128}$/i.test(sig) || !ts) return null;
+  const rows = await sql`select distinct private.get_secret(m.user_id, 'discord_public_key') as v from public.workspace_members m where m.role = 'owner' and private.get_secret(m.user_id, 'discord_public_key') is not null`;
+  for (const { v } of rows) {
+    try {
+      const key = await crypto.subtle.importKey("raw", hex(v), { name: "Ed25519" }, false, ["verify"]);
+      if (await crypto.subtle.verify("Ed25519", key, hex(sig), new TextEncoder().encode(ts + body))) return v;
+    } catch { /* malformed key: try the next */ }
+  }
+  return null;
+}
+
+Deno.serve(async req => {
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  const body = await req.text();
+  const key = await signer(req.headers.get("x-signature-ed25519") ?? "", req.headers.get("x-signature-timestamp") ?? "", body);
+  if (!key) return new Response("invalid request signature", { status: 401 });
+  const i = JSON.parse(body);
+  if (i.type === 1) return json({ type: 1 }); // Discord's endpoint check
+  if (i.type !== 3) return reply("Aksi tidak dikenal.", true);
+  try {
+    const m = /^wa:([0-9a-f-]{36}):(preview|draft|final)$/.exec(String(i.data?.custom_id ?? ""));
+    if (!m) return reply("Tombol tidak dikenal.", true);
+    const [, rowId, stage] = m as unknown as [string, string, WaStage];
+    const [row] = await sql`select workspace_id, data from public.galleries where id = ${rowId}::uuid`;
+    if (!row) return reply("Project tidak ditemukan — mungkin sudah dihapus.", true);
+    const ws = String(row.workspace_id), g = row.data as Gallery;
+    if (await secret(ws, "discord_public_key") !== key) return reply("Bot ini tidak terhubung ke workspace project tersebut.", true);
+    const token = await secret(ws, "fonnte");
+    if (!token) return reply("Token Fonnte belum disimpan. Buka Settings › Integrasi › WhatsApp.", true);
+    if (!waNumber(g)) return reply("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail di project.", true);
+    // shortcut: Fonnte is called inside Discord's 3-second reply window; switch to a deferred reply (type 5) if it times out.
+    const err = await fonnteSend(token, waNumber(g), waText(g, `https://app.forior.id/gallery/${g.slug}/`, stage));
+    if (err) return reply(`WhatsApp tidak terkirim (Fonnte: ${err}).`, true);
+    const at = new Date().toISOString();
+    await sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object(${stage}::text, ${at}::text)), updated_at = now() where id = ${rowId}::uuid`;
+    const u = i.member?.user ?? i.user ?? {}, by = String(u.global_name || u.username || "tim");
+    const again = g.waSent?.[stage] ? " (kirim ulang)" : "";
+    return reply(`📲 WhatsApp **${stage}** terkirim ke klien oleh **${by}**${again}.`);
+  } catch (e) {
+    console.error(e);
+    return reply("Terjadi kesalahan di server. Coba lagi.", true);
+  }
+});
