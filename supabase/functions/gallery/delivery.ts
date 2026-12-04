@@ -364,6 +364,18 @@ export async function sendDiscord(payload: DiscordPayload, to: { thread?: string
   } catch (e) { console.error("discord", e); }
   return null;
 }
+/** wa.me link with the message for the client at this stage (preview: pick, draft: review, final: download); null without a number. */
+export function waLink(g: Gallery, clientLink: string, stage: "preview" | "draft" | "final"): string | null {
+  const num = String(g.client?.whatsapp || "").replace(/[^0-9]/g, "").replace(/^0/, "62");
+  if (num.length < 8) return null;
+  const hi = `Halo${g.client?.contact ? ` ${g.client.contact}` : ""},`, by = (d: string, w: string) => (dateId(d) ? ` ${w} ${dateId(d)}` : "");
+  const text = {
+    preview: `${hi} foto preview "${g.title}" dari FORIOR sudah siap. Silakan pilih foto favorit Anda${by(g.selectByDate, "sebelum")} lewat tautan ini: ${clientLink}`,
+    draft: `${hi} hasil edit foto "${g.title}" dari FORIOR sudah siap. Silakan review dan beri masukan${by(g.feedbackByDate, "sebelum")} lewat tautan ini: ${clientLink}`,
+    final: `${hi} foto final "${g.title}" dari FORIOR sudah siap diunduh${by(g.downloadExpiry, "sampai")} lewat tautan ini: ${clientLink}`
+  }[stage];
+  return `https://wa.me/${num}?text=${encodeURIComponent(text)}`;
+}
 export type DiscordStage = "editing" | "preview" | "draft" | "final";
 /** Team message for the editor's steps: started editing (FYI, no ping), draft ready for review, final ready to download (both ping the admin, client link on its own line to copy). */
 export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hub: string; client: string }, mentions: string[], editor = ""): DiscordPayload {
@@ -385,7 +397,10 @@ export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hu
     "", "Link untuk klien:", links.client
   ];
   // flags 4 = no link preview, so the message stays short and the link is easy to copy.
-  return { content: lines.join("\n"), flags: 4, components: discordButtons(links), allowed_mentions: { parse: [], users: mentions } };
+  // One more button opens WhatsApp with the client's message ready, so the admin sends it in two taps.
+  const buttons = discordButtons(links), wa = waLink(g, links.client, stage);
+  if (wa && wa.length <= 512) buttons[0].components.push({ type: 2, style: 5, label: "Kirim WA ke klien", url: wa });
+  return { content: lines.join("\n"), flags: 4, components: buttons, allowed_mentions: { parse: [], users: mentions } };
 }
 /** The Discord message for a client action, or null for actions the team need not hear about (picks, notes). */
 export function discordMessage(before: Gallery, after: Gallery, a: ClientAction, links: { hub: string; client: string }, now = new Date()): DiscordPayload | null {
