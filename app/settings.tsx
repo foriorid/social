@@ -4,7 +4,7 @@
 // with collapsible cards so a phone screen shows a short list instead of one long page.
 import { confirmDialog } from "./lib/confirm";
 import { useEffect, useState } from "react";
-import { Bell, Bot, UserRound, BriefcaseBusiness, Calculator, Check, ChevronDown, Cloud as CloudIcon, Database, Info, Instagram, KeyRound, Layers, Music2, ShieldCheck, Sparkles, Trash2, Users, WandSparkles, Youtube, CalendarDays, Gauge, History } from "lucide-react";
+import { Bell, Bot, MessageCircle, UserRound, BriefcaseBusiness, Calculator, Check, ChevronDown, Cloud as CloudIcon, Database, Info, Instagram, KeyRound, Layers, Music2, ShieldCheck, Sparkles, Trash2, Users, WandSparkles, Youtube, CalendarDays, Gauge, History } from "lucide-react";
 import { AccountPanel, AiButton, AiError, KeyField, MODELS, notify, TRIGGERS, useAI, useCloud, useMonthUsage } from "./modules";
 import { TeamSettings } from "./team";
 import { askAI, CHEAP_MODEL } from "./lib/ai";
@@ -101,7 +101,7 @@ function WorkspaceTab({ go }: { go: (t: Tab) => void }) {
       <h3 className="sx-h">AI &amp; biaya</h3>
       <button className="sx-sum" onClick={() => go("AI & Models")}><span><small>Bulan ini</small><b>{rupiah(usage.idr)}</b><em>{usage.calls} panggilan</em></span><span><small>Batas per bulan</small><b>{settings.budgetIdr ? rupiah(settings.budgetIdr) : "Tanpa batas"}</b><em>{settings.budgetIdr ? `terpakai ${percent}%` : "—"}</em></span></button>
       <h3 className="sx-h">Integrasi</h3>
-      <div className="sx-list">{[["Anthropic (Claude)", "Semua fitur AI", !!keys.anthropic, "AI & Models"], ["Google Drive", "Asset Library", !!keys.google, "Integrasi"], ["Google Calendar", "Jadwal Shoot", !!(keys.google_client_id && keys.google_client_secret), "Integrasi"], ["Meta / Instagram", "Auto DM, Bedah Akun", !!(keys.meta_token && keys.ig_user_id), "Integrasi"]].map(([t, s, on, to]) =>
+      <div className="sx-list">{[["Anthropic (Claude)", "Semua fitur AI", !!keys.anthropic, "AI & Models"], ["Google Drive", "Asset Library", !!keys.google, "Integrasi"], ["Google Calendar", "Jadwal Shoot", !!(keys.google_client_id && keys.google_client_secret), "Integrasi"], ["Meta / Instagram", "Auto DM, Bedah Akun", !!(keys.meta_token && keys.ig_user_id), "Integrasi"], ["WhatsApp (Fonnte)", "Kirim WA ke klien", !!keys.fonnte, "Integrasi"]].map(([t, s, on, to]) =>
         <button key={t as string} className="sx-row" onClick={() => go(to as Tab)}><span className="sx-x"><b>{t as string}</b><small>{s as string}</small></span><Ok on={on as boolean} /></button>)}</div>
     </>}
   </>;
@@ -210,8 +210,12 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
         <KeyField id="discord" label="URL WEBHOOK DISCORD" server="discord_webhook" placeholder="https://discord.com/api/webhooks/…" local="" setLocal={() => {}} hint="Discord → Pengaturan Server → Integrasi → Webhook → Webhook Baru → pilih channel (mis. #project-updates) → Salin URL Webhook. Pesan masuk saat klien mengirim pilihan foto, menambah kuota, minta revisi, atau menyetujui foto/video." />
         <KeyField id="dbot" label="TOKEN BOT DISCORD (THREAD PER PROJECT)" server="discord_bot" placeholder="MTA…" local="" setLocal={() => {}} hint="Sekali saja: discord.com/developers/applications → New Application, beri nama “FORIOR Workspace” → menu Bot → Reset Token → salin. Simpan di sini, lalu undang bot ke server lewat tombol di bawah. Dengan bot, notif tiap project masuk ke thread-nya sendiri; webhook di atas tetap jadi cadangan (#lobby)." />
         {k.discord_bot && <DiscordBot />}
+        <KeyField id="dpub" label="PUBLIC KEY APLIKASI DISCORD (TOMBOL KIRIM WA)" server="discord_public_key" placeholder="64 karakter, mis. 3f9a…" local="" setLocal={() => {}} hint={<>Agar tombol “Kirim WA ke klien” di Discord langsung mengirim. Di discord.com/developers/applications › aplikasi bot › General Information: salin <b>Public Key</b> ke sini dan simpan, lalu isi <b>Interactions Endpoint URL</b> dengan <code>https://ojfezodyjvlzexxqbgak.supabase.co/functions/v1/discord-interact</code> dan tekan Save Changes.</>} />
         <DiscordMention />
         {k.discord_webhook && <DiscordTest />}
+      </Group>
+      <Group icon={<MessageCircle size={17} />} title="WhatsApp (Fonnte)" sub="Kirim pesan ke klien sekali klik" status={<Ok on={!!k.fonnte} />}>
+        <KeyField id="fonnte" label="TOKEN FONNTE" server="fonnte" placeholder="Token device dari fonnte.com" local="" setLocal={() => {}} hint="Daftar di fonnte.com › Device › tambah nomor › scan QR dari WhatsApp di HP › salin Token. Setelah tersimpan, tombol Kirim WA di project dan di notif Discord langsung mengirim pesan ke klien (preview, draft, final) dari nomor itu, tanpa membuka WhatsApp." />
       </Group>
     </>}
     <h3 className="sx-h">Akun sosial</h3>

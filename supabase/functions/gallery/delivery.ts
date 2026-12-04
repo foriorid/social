@@ -70,6 +70,7 @@ export type Gallery = {
   /** Thread code: PH foto, VID video, FULL foto + video, DRO drone. */ kind?: ProjectKind;
   /** Shoot city as typed (its 3-letter code comes from cityCode). */ city?: string;
   /** The project's Discord thread; notifications go there through the bot. */ discord?: DiscordThread;
+  /** When the client was sent each stage's WhatsApp message through the gateway (ISO time). */ waSent?: Partial<Record<WaStage, string>>;
 };
 export const PROJECT_KINDS = ["PH", "VID", "FULL", "DRO"] as const;
 export type ProjectKind = (typeof PROJECT_KINDS)[number];
@@ -326,7 +327,7 @@ export const DISCORD_WEBHOOK = /^https:\/\/(?:canary\.|ptb\.)?(?:discord|discord
 type Embed = { title: string; url?: string; description: string; color: number; fields?: { name: string; value: string; inline?: boolean }[]; footer: { text: string }; timestamp: string };
 const rp = (n: number) => `Rp${Math.round(n).toLocaleString("id-ID")}`;
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
-type Buttons = { type: 1; components: { type: 2; style: 5; label: string; url: string }[] }[];
+type Buttons = { type: 1; components: ({ type: 2; style: 5; label: string; url: string } | { type: 2; style: 1; label: string; custom_id: string })[] }[];
 export type DiscordPayload = { content?: string; flags?: number; embeds?: Embed[]; components?: Buttons; allowed_mentions?: { parse: string[]; users: string[] } };
 /** Link buttons under a message (webhooks send them with ?with_components=true). */
 export const discordButtons = (links: { hub: string; client: string }): Buttons => [{ type: 1, components: [{ type: 2, style: 5, label: "Buka project", url: links.hub }, { type: 2, style: 5, label: "Halaman klien", url: links.client }] }];
@@ -347,6 +348,8 @@ export function discordProjectMessage(g: Gallery, links: { hub: string; client: 
   const content = ping === "everyone" ? "@everyone" : ping.map(id => `<@${id}>`).join(" ");
   return { ...(content ? { content, allowed_mentions: ping === "everyone" ? { parse: ["everyone"], users: [] } : { parse: [], users: ping } } : {}), embeds: [{ title: cut(`📁 Project baru · ${g.title}`, 250), url: links.hub, description: lines.join("\n"), color: 0x8756e8, footer: { text: "FORIOR Workspace · Projects" }, timestamp: new Date().toISOString() }], components: discordButtons(links) };
 }
+/** Channel webhooks only take link buttons, so the bot-only "send" buttons are dropped on the fallback. */
+const linkOnly = (c?: Buttons) => c?.map(row => ({ ...row, components: row.components.filter(b => b.style === 5) })).filter(row => row.components.length);
 /** Sends to the project's thread through the bot when it has one, else to the channel webhook (#lobby). Never throws. */
 export async function sendDiscord(payload: DiscordPayload, to: { thread?: string | null; bot?: string | null; webhook?: string | null }, f: typeof fetch = fetch): Promise<"thread" | "webhook" | null> {
   try {
@@ -357,28 +360,39 @@ export async function sendDiscord(payload: DiscordPayload, to: { thread?: string
       console.error("discord bot", r.status, await r.text().catch(() => ""));
     }
     if (to.webhook && DISCORD_WEBHOOK.test(to.webhook)) {
-      const r = await f(`${to.webhook}?with_components=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Workspace", ...payload }) });
+      const r = await f(`${to.webhook}?with_components=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "FORIOR Workspace", ...payload, components: linkOnly(payload.components) }) });
       if (r.ok) return "webhook";
       console.error("discord webhook", r.status, await r.text().catch(() => ""));
     }
   } catch (e) { console.error("discord", e); }
   return null;
 }
-/** wa.me link with the message for the client at this stage (preview: pick, draft: review, final: download); null without a number. */
-export function waLink(g: Gallery, clientLink: string, stage: "preview" | "draft" | "final"): string | null {
-  const num = String(g.client?.whatsapp || "").replace(/[^0-9]/g, "").replace(/^0/, "62");
-  if (num.length < 8) return null;
+export type WaStage = "preview" | "draft" | "final";
+/** The client's WhatsApp number in international form (0812… → 62812…), or "" when missing. */
+export const waNumber = (g: Gallery) => { const n = String(g.client?.whatsapp || "").replace(/[^0-9]/g, "").replace(/^0/, "62"); return n.length >= 8 ? n : ""; };
+/** The message for the client at this stage (preview: pick, draft: review, final: download), with its deadline. */
+export function waText(g: Gallery, clientLink: string, stage: WaStage): string {
   const hi = `Halo${g.client?.contact ? ` ${g.client.contact}` : ""},`, by = (d: string, w: string) => (dateId(d) ? ` ${w} ${dateId(d)}` : "");
-  const text = {
+  return {
     preview: `${hi} foto preview "${g.title}" dari FORIOR sudah siap. Silakan pilih foto favorit Anda${by(g.selectByDate, "sebelum")} lewat tautan ini: ${clientLink}`,
     draft: `${hi} hasil edit foto "${g.title}" dari FORIOR sudah siap. Silakan review dan beri masukan${by(g.feedbackByDate, "sebelum")} lewat tautan ini: ${clientLink}`,
     final: `${hi} foto final "${g.title}" dari FORIOR sudah siap diunduh${by(g.downloadExpiry, "sampai")} lewat tautan ini: ${clientLink}`
   }[stage];
-  return `https://wa.me/${num}?text=${encodeURIComponent(text)}`;
+}
+/** wa.me link with that message (opens WhatsApp for the admin to send); null without a number. */
+export const waLink = (g: Gallery, clientLink: string, stage: WaStage): string | null => (waNumber(g) ? `https://wa.me/${waNumber(g)}?text=${encodeURIComponent(waText(g, clientLink, stage))}` : null);
+/** Sends a WhatsApp text through Fonnte (the workspace's gateway). Returns null when sent, else Fonnte's reason. */
+export async function fonnteSend(token: string, target: string, message: string, f: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const r = await f("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: token }, body: new URLSearchParams({ target, message, countryCode: "62" }) });
+    const data = await r.json().catch(() => ({}));
+    return r.ok && data?.status === true ? null : String(data?.reason ?? `HTTP ${r.status}`);
+  } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
 export type DiscordStage = "editing" | "preview" | "draft" | "final";
-/** Team message for the editor's steps: started editing (FYI, no ping), draft ready for review, final ready to download (both ping the admin, client link on its own line to copy). */
-export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hub: string; client: string }, mentions: string[], editor = ""): DiscordPayload {
+/** Team message for the editor's steps: started editing (FYI, no ping); preview, draft or final ready (ping the admin, client link on its own line to copy).
+ *  With `sendRowId` (WhatsApp gateway set up, message goes through the bot) the WhatsApp button sends from the server; otherwise it opens wa.me. */
+export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hub: string; client: string }, mentions: string[], editor = "", sendRowId = ""): DiscordPayload {
   const who = [g.client?.company, g.client?.contact].filter(Boolean).join(" · ");
   if (stage === "editing") {
     const n = g.previewPhotos.filter(p => p.selected).length;
@@ -397,9 +411,9 @@ export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hu
     "", "Link untuk klien:", links.client
   ];
   // flags 4 = no link preview, so the message stays short and the link is easy to copy.
-  // One more button opens WhatsApp with the client's message ready, so the admin sends it in two taps.
   const buttons = discordButtons(links), wa = waLink(g, links.client, stage);
-  if (wa && wa.length <= 512) buttons[0].components.push({ type: 2, style: 5, label: "Kirim WA ke klien", url: wa });
+  if (wa && sendRowId) buttons[0].components.push({ type: 2, style: 1, label: "Kirim WA ke klien", custom_id: `wa:${sendRowId}:${stage}` });
+  else if (wa && wa.length <= 512) buttons[0].components.push({ type: 2, style: 5, label: "Kirim WA ke klien", url: wa }); // Discord refuses button URLs over 512 chars
   return { content: lines.join("\n"), flags: 4, components: buttons, allowed_mentions: { parse: [], users: mentions } };
 }
 /** The Discord message for a client action, or null for actions the team need not hear about (picks, notes). */

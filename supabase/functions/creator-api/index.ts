@@ -6,7 +6,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
-import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, monthChannel, parseThreadLink, sendDiscord, threadName, type DiscordStage, type DiscordThread, type Gallery } from "./delivery.ts";
+import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, sendDiscord, threadName, waNumber, waText, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -17,7 +17,7 @@ const auth = createClient(Deno.env.get("SUPABASE_URL")!, JSON.parse(Deno.env.get
 // Admin client for invitations only (creates the invited account and its sign-in link; sends no email).
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}").default ?? "";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-const NAMES = ["anthropic", "google", "meta_token", "ig_user_id", "meta_app_secret", "google_client_id", "google_client_secret", "discord_webhook", "discord_bot"] as const;
+const NAMES = ["anthropic", "google", "meta_token", "ig_user_id", "meta_app_secret", "google_client_id", "google_client_secret", "discord_webhook", "discord_bot", "discord_public_key", "fonnte"] as const;
 /** Discord channel webhook (Settings › Integrasi): only real Discord webhook URLs are accepted. */
 const DISCORD = /^https:\/\/(?:canary\.|ptb\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d{5,}\/[\w-]{20,}$/;
 /** Discord REST call as the workspace's bot; throws with Discord's own message when it refuses. */
@@ -32,6 +32,8 @@ class DiscordError extends Error { status: number; constructor(status: number, m
 const BOT_PERMISSIONS = (1024n + 2048n + 16384n + 65536n + 16n + (1n << 17n) + (1n << 35n) + (1n << 38n)).toString();
 const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 
+/** A member's display name for team messages: profile name, else the part of the email before @. */
+const memberName = (u: { user_metadata?: Record<string, unknown>; email?: string }) => String(u.user_metadata?.display_name || u.email?.split("@")[0] || "");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RANK: Record<string, number> = { editor: 1, admin: 2, owner: 3 };
 
@@ -90,6 +92,8 @@ Deno.serve(async req => {
         if (!NAMES.includes(name as typeof NAMES[number])) return fail("input", "Nama key tidak dikenal.");
         if (value.length > 4000) return fail("input", "Key terlalu panjang.");
         if (name === "discord_bot" && value && !/^[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}$/.test(value)) return fail("input", "Itu bukan token bot Discord. Salin dari Discord Developer Portal › Bot › Reset Token.");
+        if (name === "discord_public_key" && value && !/^[0-9a-f]{64}$/i.test(value)) return fail("input", "Public Key Discord berupa 64 karakter (0-9, a-f). Salin dari Developer Portal › General Information.");
+        if (name === "fonnte" && value && !/^\S{8,200}$/.test(value)) return fail("input", "Itu bukan token Fonnte. Salin dari fonnte.com › Device › Token.");
         if (name === "discord_webhook" && value && !DISCORD.test(value)) return fail("input", "Itu bukan URL webhook Discord. Salin dari Discord: Pengaturan Server › Integrasi › Webhook › Salin URL Webhook.");
         await sql`select private.set_secret(${user}::uuid, ${name}, ${value})`;
         return json({ ok: true });
@@ -114,11 +118,33 @@ Deno.serve(async req => {
         const [m] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_MENTION_KEY} limit 1`;
         const stage = String(body.stage ?? "");
         if (!["editing", "preview", "draft", "final"].includes(stage)) return fail("input", "Tahap tidak dikenal.");
-        const editor = String(who.user.user_metadata?.display_name || who.user.email?.split("@")[0] || "");
-        const msg = discordPhaseMessage(g, stage as DiscordStage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor);
+        const editor = memberName(who.user);
+        // The WhatsApp button sends from the server only through the bot (webhook messages cannot carry interactive buttons).
+        const send = stage !== "editing" && bot && waNumber(g) && await secret(ws, "fonnte") ? rowId : "";
+        const msg = discordPhaseMessage(g, stage as DiscordStage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor, send);
         const sent = await sendDiscord(msg, { thread: g.discord?.id, bot, webhook });
         if (!sent) return fail("upstream", "Discord menolak pesan. Cek bot / webhook di Settings › Integrasi.", 502);
         return json({ ok: true, sent });
+      }
+      case "wa.send": {
+        // One click in the project page: send the client this stage's WhatsApp message through the workspace's Fonnte device.
+        const rowId = String(body.rowId ?? ""), stage = String(body.stage ?? "") as WaStage;
+        if (!UUID.test(rowId) || !["preview", "draft", "final"].includes(stage)) return fail("input", "Project atau tahap tidak dikenal.");
+        const [row] = await sql`select data from public.galleries where id = ${rowId}::uuid and workspace_id = ${ws}::uuid`;
+        if (!row) return fail("input", "Project tidak ditemukan.");
+        const g = row.data as Gallery;
+        const token = await secret(ws, "fonnte");
+        if (!token) return fail("no_key", "Token Fonnte belum disimpan. Buka Settings › Integrasi › WhatsApp.");
+        if (!waNumber(g)) return fail("input", "Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
+        const err = await fonnteSend(token, waNumber(g), waText(g, links(rowId, g).client, stage));
+        if (err) return fail("upstream", `WhatsApp tidak terkirim (Fonnte: ${err}).`, 502);
+        const at = new Date().toISOString();
+        await sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object(${stage}::text, ${at}::text)), updated_at = now() where id = ${rowId}::uuid`;
+        if (g.discord?.id) {
+          const by = memberName(who.user);
+          await sendDiscord({ content: `📲 WhatsApp **${stage}** terkirim ke klien oleh **${by}**.`, flags: 4, allowed_mentions: { parse: [], users: [] } }, { thread: g.discord.id, bot: await secret(ws, "discord_bot") });
+        }
+        return json({ at });
       }
       case "discord.bot": {
         // Settings: who the bot is, which servers it is in, and the link to invite it.
