@@ -373,13 +373,15 @@ export type WaStage = "preview" | "draft" | "final";
 export const waNumber = (g: Gallery) => { const n = String(g.client?.whatsapp || "").replace(/[^0-9]/g, "").replace(/^0/, "62"); return n.length >= 8 ? n : ""; };
 /** The message for the client at this stage (preview: pick, draft: review, final: download), with its deadline. */
 export function waText(g: Gallery, clientLink: string, stage: WaStage): string {
-  const hi = `Halo${g.client?.contact ? ` ${g.client.contact}` : ""},`, by = (d: string, w: string) => (dateId(d) ? ` ${w} ${dateId(d)}` : "");
-  return {
-    preview: `${hi} foto preview "${g.title}" dari FORIOR sudah siap. Silakan pilih foto favorit Anda${by(g.selectByDate, "sebelum")} lewat tautan ini: ${clientLink}`,
-    draft: `${hi} hasil edit foto "${g.title}" dari FORIOR sudah siap. Silakan review dan beri masukan${by(g.feedbackByDate, "sebelum")} lewat tautan ini: ${clientLink}`,
-    final: `${hi} foto final "${g.title}" dari FORIOR sudah siap diunduh${by(g.downloadExpiry, "sampai")} lewat tautan ini: ${clientLink}`
-  }[stage];
+  const by = (d: string, w: string) => (dateId(d) ? ` ${w} *${dateId(d)}*` : ""), t = `*${g.title}*`;
+  return `${waHello(g.client?.contact)}\n\n${{
+    preview: `Foto preview ${t} dari FORIOR sudah siap. Silakan pilih foto favorit Anda${by(g.selectByDate, "sebelum")}`,
+    draft: `Hasil edit foto ${t} dari FORIOR sudah siap. Silakan review dan beri masukan${by(g.feedbackByDate, "sebelum")}`,
+    final: `Foto final ${t} dari FORIOR sudah siap diunduh${by(g.downloadExpiry, "sampai")}`
+  }[stage]}.\n\nBuka lewat tautan ini:\n${clientLink}`;
 }
+/** "Halo Kak Emrand," — keeps a greeting the admin already typed ("Bu Rina", "Pak Andi"). */
+export const waHello = (name?: string) => { const n = (name ?? "").trim(); return !n ? "Halo," : /^(kak|bu|ibu|pak|bapak|mas|mbak)\b/i.test(n) ? `Halo ${n},` : `Halo Kak ${n},`; };
 /** wa.me link with that message (opens WhatsApp for the admin to send); null without a number. */
 export const waLink = (g: Gallery, clientLink: string, stage: WaStage): string | null => (waNumber(g) ? `https://wa.me/${waNumber(g)}?text=${encodeURIComponent(waText(g, clientLink, stage))}` : null);
 /** Sends a WhatsApp text through Fonnte (the workspace's gateway). Returns null when sent, else Fonnte's reason. */

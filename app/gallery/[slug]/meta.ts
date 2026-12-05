@@ -1,5 +1,6 @@
 // Server-side look-up of a client gallery for link previews (WhatsApp, Discord, Telegram…), which never run the page's JavaScript.
 import type { Gallery } from "../../../supabase/functions/gallery/delivery";
+import { rp, shootText, STAGE_LABEL, type ClientInvoice, type PayStage } from "../../../supabase/functions/gallery/invoice";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ojfezodyjvlzexxqbgak.supabase.co";
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "sb_publishable_UVGsfzjQRv9mbBPdOOgAnQ_RhQdbL0R";
@@ -30,3 +31,12 @@ const LINE: Record<string, string> = {
 };
 export const descriptionOf = (g: Omit<Gallery, "notes">) =>
   [g.client?.company && `Galeri foto ${g.client.company} dari FORIOR.`, LINE[g.phase] ?? ""].filter(Boolean).join(" ") || "Galeri foto dari FORIOR.";
+
+/** The invoice the client still has to pay (DP or pelunasan), or null. */
+export const openInvoice = (g: Omit<Gallery, "notes">) => { const inv = (g as { invoice?: ClientInvoice | null }).invoice; return inv?.open ? (inv as ClientInvoice & { open: PayStage }) : null; };
+/** Preview title and line for an unpaid invoice: "Invoice DP FOR/DEC/198 — FORIOR", "Villa X · Rp 750.000 · Shoot Min, 6 Des 2026 · 13:30". */
+export function invoiceMeta(g: Omit<Gallery, "notes">) {
+  const inv = openInvoice(g); if (!inv) return null;
+  const shoot = inv.open === "dp" ? shootText(g.shootDate) : "";
+  return { key: `${inv.number}-${inv.open}`, title: `Invoice ${STAGE_LABEL[inv.open]} ${inv.number} — FORIOR`, description: [inv.location || g.title, rp(inv.due), shoot && `Shoot ${shoot}`].filter(Boolean).join(" · ") };
+}

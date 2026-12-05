@@ -1,9 +1,10 @@
 "use client";
 
 // Project invoices (Owner/Admin): DP before the shoot, pelunasan when the client approves the edits.
-// The document matches FORIOR's Canva invoice and is saved as PDF through the browser's print dialog.
+// The document matches FORIOR's Canva invoice; "Unduh PDF" saves it as an A4 PDF file directly.
 import { useCallback, useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { Check, CheckCircle2, Globe, ImageUp, Instagram, Phone, Copy, Download, ExternalLink, FileText, Lock, Plus, Receipt, Send, Trash2, X } from "lucide-react";
 import { callServer, readCloud, supabase } from "./lib/cloud";
 import { confirmDialog } from "./lib/confirm";
@@ -109,21 +110,46 @@ export function InvoiceDoc({ doc, shoot }: { doc: ClientInvoice; shoot?: string 
   </div>;
 }
 
-/** Shows the invoice full screen; "Unduh PDF" opens the print dialog with only the invoice on the page. */
-export function InvoiceViewer({ doc, shoot, onClose }: { doc: ClientInvoice; shoot?: string; onClose: () => void }) {
-  const print = () => {
-    const title = document.title;
-    document.title = `INV_${doc.billTo || "Klien"}_-_${enDate(doc.date)}_${doc.number}`.replace(/[\\/:*?"<>|,]+/g, "_");
-    document.body.classList.add("inv-printing");
-    const done = () => { document.body.classList.remove("inv-printing"); document.title = title; window.removeEventListener("afterprint", done); };
-    window.addEventListener("afterprint", done);
-    window.print();
-    setTimeout(done, 1500); // some mobile browsers never fire afterprint
+const fileName = (doc: ClientInvoice) => `INV_${doc.billTo || "Klien"}_-_${enDate(doc.date)}_${doc.number}`.replace(/[\\/:*?"<>|,]+/g, "_");
+/** Saves the invoice as an A4 PDF straight away (no print dialog), drawn from the desktop layout on any screen.
+ *  shortcut: the page is one image (text not selectable); move to a server-rendered PDF if clients need to copy text. */
+export async function downloadInvoicePdf(doc: ClientInvoice, shoot?: string) {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas-pro"), import("jspdf")]);
+  const host = document.createElement("div");
+  host.className = "inv-pdf"; host.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    flushSync(() => root.render(<InvoiceDoc doc={doc} shoot={shoot} />));
+    await document.fonts.ready;
+    await Promise.all([...host.querySelectorAll("img")].map(i => (i.complete ? null : new Promise(r => { i.onload = i.onerror = r; }))));
+    const canvas = await html2canvas(host.firstElementChild as HTMLElement, { scale: 2, backgroundColor: "#ffffff" });
+    const h = Math.max(297, (210 * canvas.height) / canvas.width); // a very long invoice gets a taller page instead of a squashed one
+    const pdf = new jsPDF({ unit: "mm", format: [210, h] });
+    pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 210, h);
+    pdf.save(`${fileName(doc)}.pdf`);
+  } finally { root.unmount(); host.remove(); }
+}
+/** "Unduh PDF" with its busy state and error toast. */
+export function usePdf(doc: ClientInvoice, shoot: string | undefined, onError: (m: string) => void) {
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try { await downloadInvoicePdf(doc, shoot); } catch (e) { onError(`PDF gagal dibuat: ${e instanceof Error ? e.message : String(e)}`); }
+    setBusy(false);
   };
+  return [busy, save] as const;
+}
+
+/** Shows the invoice full screen at its A4 desktop layout, scaled down to fit narrow screens. */
+export function InvoiceViewer({ doc, shoot, onClose, onError = notify }: { doc: ClientInvoice; shoot?: string; onClose: () => void; onError?: (m: string) => void }) {
+  const [busy, save] = usePdf(doc, shoot, onError);
+  const [zoom, setZoom] = useState(1);
+  useEffect(() => { const fit = () => setZoom(Math.min(1, (window.innerWidth - 24) / 794)); fit(); window.addEventListener("resize", fit); return () => window.removeEventListener("resize", fit); }, []);
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === "Escape" && onClose(); document.addEventListener("keydown", k); return () => document.removeEventListener("keydown", k); }, [onClose]);
   return createPortal(<div className="inv-viewer" onClick={onClose}>
-    <div className="inv-viewer-bar" onClick={e => e.stopPropagation()}><b>Invoice {doc.number}</b><button className="primary-button" onClick={print}><Download size={15} /> Unduh PDF</button><button className="inv-x" onClick={onClose} aria-label="Tutup"><X size={20} /></button></div>
-    <div className="inv-viewer-page inv-print-root" onClick={e => e.stopPropagation()}><InvoiceDoc doc={doc} shoot={shoot} /></div>
+    <div className="inv-viewer-bar" onClick={e => e.stopPropagation()}><b>Invoice {doc.number}</b><button className="primary-button" disabled={busy} onClick={save}><Download size={15} /> {busy ? "Membuat PDF…" : "Unduh PDF"}</button><button className="inv-x" onClick={onClose} aria-label="Tutup"><X size={20} /></button></div>
+    <div className="inv-viewer-page" style={{ zoom }} onClick={e => e.stopPropagation()}><InvoiceDoc doc={doc} shoot={shoot} /></div>
   </div>, document.body);
 }
 

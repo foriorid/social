@@ -3,11 +3,11 @@
 // Client-facing Photo Delivery page (no login). Same flow as the Workspace gallery:
 // pick Edit (and RAW) photos with notes → wait for editing → review / ask revision → download finals.
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, FileText, Globe, Heart, Images, Loader2, Lock, MessageSquare, Phone, Plus, Send, Sparkles, Upload, X } from "lucide-react";
+import { Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, FileText, Globe, Heart, Images, Loader2, Lock, MapPin, MessageSquare, Phone, Plus, Send, Sparkles, Upload, X } from "lucide-react";
 import { supabase } from "./lib/cloud";
 import { PhaseTracker, PHASE_CLASS, fmtDate } from "./delivery";
 import { ClientVideos } from "./video-delivery";
-import { InvoiceViewer } from "./invoice";
+import { InvoiceViewer, usePdf } from "./invoice";
 import { rp, shootText, STAGE_LABEL, type ClientInvoice } from "../supabase/functions/gallery/invoice";
 import { ADDON_PACKAGES, addonValue, isVideoOnly, normalizeAddons, videoSummary, PHASE_SHORT, groupBySection, type ClientAction, type Gallery, type Photo } from "../supabase/functions/gallery/delivery";
 
@@ -89,6 +89,8 @@ export function PublicGallery({ g, act, pay, notify }: { g: ClientGallery; act: 
   const finals = g.finalPhotos.length ? g.finalPhotos : g.revisionPhotos.length ? g.revisionPhotos : g.draftPhotos;
   const openRev = g.revisions.filter(r => r.status === "Open");
   const locked = !!g.invoice?.lockFinal && !g.invoice.final?.paid; // the server already left the final files out
+  // Before the shoot (DP not yet paid, nothing uploaded) the page is about the booking, not the photos.
+  const dpWait = g.invoice?.open === "dp" && !g.previewPhotos.length && !g.videos?.length;
 
   // Tell the client once when they reach their package limit.
   const wasAtLimit = useRef(atLimit);
@@ -99,10 +101,11 @@ export function PublicGallery({ g, act, pay, notify }: { g: ClientGallery; act: 
   const grid = (photos: Photo[], render: (p: Photo) => React.ReactNode, cols = "") => <div className="gv-sections">{groupBySection(photos).map(group => <section key={group.section ?? "all"}>{group.section && <h3 className="gv-section-title">{group.section}<small>{group.items.length} foto</small></h3>}<div className={`gv-grid ${cols}`}>{group.items.map(render)}</div></section>)}</div>;
 
   return <main className="gv-page">
-    <header className="gv-header"><div className="gv-brand"><span className="gv-logo" /><div><b>FORIOR</b><small>{FORIOR.tagline}</small></div></div>{videoOnly ? <em className="dl-phase">{videoSummary(g)?.text.replace("Video · ", "") ?? "Video"}</em> : <em className={`dl-phase ${PHASE_CLASS[phase]}`}>{PHASE_SHORT[phase]}</em>}</header>
+    <header className="gv-header"><div className="gv-brand"><span className="gv-logo" /><div><b>FORIOR</b><small>{FORIOR.tagline}</small></div></div>{dpWait ? <em className="dl-phase">Booking</em> : videoOnly ? <em className="dl-phase">{videoSummary(g)?.text.replace("Video · ", "") ?? "Video"}</em> : <em className={`dl-phase ${PHASE_CLASS[phase]}`}>{PHASE_SHORT[phase]}</em>}</header>
     <div className="gv-wrap">
       <section className="gv-hero"><small>PROJECT</small><h1>{g.title}</h1><p>{[g.client?.company, g.client?.contact].filter(Boolean).join(" · ")}</p></section>
       {g.invoice && <InvoiceCard inv={g.invoice} shoot={shootText(g.shootDate)} pay={pay} notify={notify} />}
+      {dpWait ? <ShootSummary g={g} /> : <>
       {(g.videos?.length ?? 0) > 0 && !videoOnly && <div className="vd-tabs" role="tablist" aria-label="Isi project">{(["foto", "video"] as const).map(t => <button key={t} role="tab" aria-selected={view === t} className={view === t ? "on" : ""} onClick={() => setView(t)}>{t === "foto" ? "Foto" : "Video"}{t === "video" && videoWaiting > 0 && <em>{videoWaiting}</em>}</button>)}</div>}
       {view === "video" ? <ClientVideos g={g} act={act} notify={notify} /> : <>
       <section className="gv-card"><PhaseTracker phase={phase} /></section>
@@ -149,6 +152,7 @@ export function PublicGallery({ g, act, pay, notify }: { g: ClientGallery; act: 
       </>}
 
       </>}
+      </>}
       <footer className="gv-foot"><span><Globe size={14} /> {FORIOR.website}</span><span><Phone size={14} /> {FORIOR.phone}</span></footer>
     </div>
 
@@ -177,6 +181,18 @@ function Info({ icon, title, children, tone = "" }: { icon: React.ReactNode; tit
 function Deadline({ icon, label, date }: { icon: React.ReactNode; label: string; date?: string }) { return <div className={`gv-deadline ${isPast(date) ? "past" : ""}`}>{icon}<div><small>{label}</small><b>{fmtDate(date)}</b></div></div>; }
 function Done({ title, text }: { title: string; text: string }) { return <section className="gv-card gv-done gv-done-green"><span className="gv-done-icon"><CheckCircle2 size={28} /></span><h2>{title}</h2><p>{text}</p></section>; }
 function Wait({ icon, title, text, tone }: { icon: React.ReactNode; title: string; text: string; tone: string }) { return <section className={`gv-card gv-done ${tone}`}><span className="gv-done-icon">{icon}</span><h2>{title}</h2><p>{text}</p></section>; }
+/** The booking the DP confirms: property, city and shoot time as the admin set them. */
+function ShootSummary({ g }: { g: ClientGallery }) {
+  const shoot = shootText(g.shootDate);
+  return <section className="gv-card"><h3 className="gv-h3">Ringkasan project</h3>
+    <div className="gv-deadlines">
+      <div className="gv-deadline"><Building2 size={16} /><div><small>Properti</small><b>{g.invoice?.location || g.title}</b></div></div>
+      {g.city && <div className="gv-deadline"><MapPin size={16} /><div><small>Lokasi</small><b>{g.city}</b></div></div>}
+      <div className="gv-deadline"><CalendarDays size={16} /><div><small>Jadwal shoot</small><b>{shoot || "Diatur bersama admin"}</b></div></div>
+    </div>
+    <p className="gv-note" style={{ marginTop: 12 }}>Galeri foto akan tampil di halaman ini setelah pemotretan selesai.</p>
+  </section>;
+}
 function Empty({ text }: { text: string }) { return <section className="gv-card gv-empty"><Images size={26} /><p>{text}</p></section>; }
 
 function HistoryBlock({ title, photos, tone, onOpen }: { title: string; photos: Photo[]; tone: string; onOpen: (i: number) => void }) {
@@ -249,6 +265,7 @@ async function receiptData(file: File): Promise<{ mime: string; data: string; na
 /** Invoice on the client's page: what to pay now, where to transfer, and the receipt upload. */
 function InvoiceCard({ inv, shoot, pay, notify }: { inv: ClientInvoice; shoot: string; pay: (body: Record<string, unknown>) => Promise<boolean>; notify: (m: string) => void }) {
   const [viewing, setViewing] = useState(false), [busy, setBusy] = useState(false);
+  const [saving, savePdf] = usePdf(inv, shoot, notify);
   const file = useRef<HTMLInputElement | null>(null);
   const open = inv.open, b = inv.billing;
   const status = open ? (inv.review ? ["gv-inv-warn", "Bukti dicek"] : ["gv-inv-open", "Belum lunas"]) : inv.final?.paid ? ["gv-inv-ok", "Lunas"] : ["gv-inv-ok", "DP lunas"];
@@ -269,10 +286,10 @@ function InvoiceCard({ inv, shoot, pay, notify }: { inv: ClientInvoice; shoot: s
     </>}
     <div className="gv-inv-actions">
       <button className="outline-button" onClick={() => setViewing(true)}><FileText size={15} /> Lihat invoice</button>
-      <button className="outline-button" onClick={() => setViewing(true)}><Download size={15} /> Unduh PDF</button>
+      <button className="outline-button" disabled={saving} onClick={savePdf}><Download size={15} /> {saving ? "Membuat PDF…" : "Unduh PDF"}</button>
       {open && !inv.review && <button className="primary-button" disabled={busy} onClick={() => file.current?.click()}><Upload size={15} /> {busy ? "Mengunggah…" : "Saya sudah transfer · Unggah bukti"}</button>}
       <input ref={file} type="file" hidden accept="image/jpeg,image/png,image/webp,image/heic,application/pdf" onChange={e => upload(e.target.files?.[0])} />
     </div>
-    {viewing && <InvoiceViewer doc={inv} shoot={shoot} onClose={() => setViewing(false)} />}
+    {viewing && <InvoiceViewer doc={inv} shoot={shoot} onClose={() => setViewing(false)} onError={notify} />}
   </section>;
 }
