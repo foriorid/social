@@ -12,13 +12,12 @@ import { monthGrid } from "./lib/flow";
 import { notify, useCloud } from "./modules";
 import { PHASE_CLASS, fmtShoot } from "./delivery";
 import { createProjectFromPlan } from "./business";
+import { clientGuest, gcal, pushShoot, type ShootSync as Sync } from "./lib/shootcal";
 import { dayOf, isEmail, type CalEvent } from "../supabase/functions/gcal/gcal";
 import { PHASE_SHORT, type Gallery } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; data: Gallery };
 type Account = { id: string; email: string; color: string; is_default: boolean; calendar_id: string };
-/** Calendar link per project, kept in workspace state (not in the gallery, which clients can read). */
-type Sync = { accountId: string; email: string; eventId: string; start: string; hours: number; location: string; link: string; guests?: string[] };
 const MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 const DAYS = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const TYPES = ["Villa", "Rumah", "Apartemen", "Hotel", "Kantor", "Restoran / Cafe", "Kost", "Lainnya"];
@@ -27,11 +26,6 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const timeOf = (iso: string) => (/T(\d{2}:\d{2})/.exec(iso)?.[1] ?? "");
 
-async function gcal<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
-  const { data, error } = await supabase.functions.invoke("gcal", { body: { action, workspaceId: readCloud().workspaceId, ...payload } });
-  if (error) { let d: { error?: string } = {}; try { d = await (error as { context?: Response }).context?.json(); } catch { /* not JSON */ } throw new Error(d.error ?? error.message); }
-  return data as T;
-}
 
 const jkt = (iso: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", ...o }).format(new Date(iso));
 /** "Kam, 19 Nov 2026 · 10:00–11:00" or "Sab, 21 Nov 2026 · Sepanjang hari" (Google's all-day end date is exclusive). */
@@ -106,23 +100,12 @@ export function CalendarPage({ openGallery }: { openGallery: (id: string) => voi
     if (!await confirmDialog(`Lepas ${a.email}? Event yang sudah dibuat tetap ada di Google Calendar.`)) return;
     try { await gcal("disconnect", { accountId: a.id }); notify(`${a.email} dilepas.`); loadBase(); } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
   };
-  const pushToCalendar = async (r: Row, accountId: string, extra: Partial<Sync> = {}) => {
-    const prev = sync[r.id], g = r.data;
-    if (!g.shootDate) return notify("Project ini belum punya jadwal shoot.");
-    const hours = extra.hours ?? prev?.hours ?? 2, location = extra.location ?? prev?.location ?? "", guests = extra.guests ?? prev?.guests ?? [];
-    const link = `${window.location.origin}${window.location.pathname}`;
-    const res = await gcal<{ eventId: string; link: string; email: string; accountId: string }>("upsert", {
-      accountId, eventId: prev?.accountId === accountId ? prev.eventId : undefined, start: g.shootDate, hours, location, guests: extra.guests ?? [], // only new invitations; Google keeps existing guests on update
-      summary: `📷 Shoot · ${g.title}`, description: [g.client?.company && `Klien: ${g.client.company}`, g.client?.contact && `PIC: ${g.client.contact}`, g.client?.whatsapp && `WA: ${g.client.whatsapp}`, g.client?.email && `Email: ${g.client.email}`, g.selectionLimit ? `Kuota edit: ${g.selectionLimit} foto` : "", g.plan?.details, `Project: ${link}`].filter(Boolean).join("\n")
-    });
-    setSync(o => ({ ...o, [r.id]: { accountId: res.accountId, email: res.email, eventId: res.eventId, start: g.shootDate!, hours, location, link: res.link, ...(guests.length ? { guests } : {}) } }));
-    return res;
-  };
+  const pushToCalendar = (r: Row, accountId: string, extra: { hours?: number; location?: string; guests?: string[] } = {}) => pushShoot(r, accountId, extra);
   const sendRow = async (r: Row) => {
     const acct = sync[r.id]?.accountId ?? accounts.find(a => a.is_default)?.id ?? accounts[0]?.id;
     if (!acct) return notify("Hubungkan akun Google dulu.");
     setBusy(r.id);
-    try { const res = await pushToCalendar(r, acct); if (res) notify(`Masuk ke Google Calendar ${res.email}.`); loadEvents(); } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
+    try { const res = await pushToCalendar(r, acct, { guests: clientGuest(r.data, sync[r.id]) }); if (res) notify(`Masuk ke Google Calendar ${res.email}.`); loadEvents(); } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
   };
   const openNew = (date = "") => setForm({ client: "", wa: "", clientEmails: [], crew: [], invite: true, name: "", type: TYPES[0], date: date || todayIso(), time: "10:00", hours: 2, location: "", quota: 20, notes: "", account: accounts.find(a => a.is_default)?.id ?? "" });
   const saveNew = async () => {

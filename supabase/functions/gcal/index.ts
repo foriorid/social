@@ -120,8 +120,14 @@ Deno.serve(async req => {
         const ev = eventBody({ summary: String(body.summary ?? ""), description: String(body.description ?? ""), location: String(body.location ?? ""), start: String(body.start ?? ""), hours: Number(body.hours), guests: Array.isArray(body.guests) ? body.guests.map(String) : [] });
         const eventId = typeof body.eventId === "string" && /^[A-Za-z0-9_-]{5,1024}$/.test(body.eventId) ? body.eventId : "";
         const path = `calendars/${encodeURIComponent(a.calendar_id)}/events${eventId ? `/${eventId}` : ""}`;
-        // Guests get Google's invitation email; without guests nobody is notified.
-        const data = await cal(token, path, { method: eventId ? "PATCH" : "POST", body: ev, query: "attendees" in ev ? { sendUpdates: "all" } : undefined });
+        // PATCH replaces the attendee list, so new guests are added to whoever is already invited.
+        if (eventId && "attendees" in ev) {
+          const cur = await cal(token, path);
+          const seen = new Set(ev.attendees!.map(x => x.email));
+          ev.attendees = [...(cur.attendees ?? []).filter((x: { email?: string }) => x.email && !seen.has(x.email.toLowerCase())), ...ev.attendees!];
+        }
+        // Guests get Google's invitation or update email (a moved shoot included); with no guests nobody is notified.
+        const data = await cal(token, path, { method: eventId ? "PATCH" : "POST", body: ev, query: { sendUpdates: "all" } });
         return json({ eventId: data.id, link: data.htmlLink, accountId: a.id, email: a.email });
       }
       case "delete": {

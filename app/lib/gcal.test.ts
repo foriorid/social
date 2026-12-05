@@ -55,3 +55,13 @@ test("fromGoogle keeps readable description, Meet link and guest count", async (
   assert.equal(e.meet, "https://meet.google.com/abc");
   assert.equal(e.guests, 2);
 });
+
+test("add-to-calendar: Jakarta time becomes UTC in both links", async () => {
+  const { addToCalendar } = await import("../../supabase/functions/gcal/gcal.ts");
+  const { google, ics } = addToCalendar({ title: "Pemotretan Villa, FORIOR", start: "2026-12-08T13:30:00", location: "Jakarta", details: "a\nb" });
+  assert.match(google, /dates=20261208T063000Z%2F20261208T083000Z/);
+  assert.match(ics, /DTSTART:20261208T063000Z\r\nDTEND:20261208T083000Z/);
+  assert.match(ics, /SUMMARY:Pemotretan Villa\\, FORIOR/);
+  assert.match(ics, /DESCRIPTION:a\\nb/);
+  assert.equal(addToCalendar({ title: "x", start: "2026-12-08T03:00" }).ics.match(/DTSTART:(\S+)/)?.[1], "20261207T200000Z");
+});
