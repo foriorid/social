@@ -4,7 +4,7 @@
 // The document matches FORIOR's Canva invoice and is saved as PDF through the browser's print dialog.
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, CheckCircle2, ImageUp, Copy, Download, ExternalLink, FileText, Lock, Plus, Receipt, Send, Trash2, X } from "lucide-react";
+import { Check, CheckCircle2, Globe, ImageUp, Instagram, Phone, Copy, Download, ExternalLink, FileText, Lock, Plus, Receipt, Send, Trash2, X } from "lucide-react";
 import { callServer, readCloud, supabase } from "./lib/cloud";
 import { confirmDialog } from "./lib/confirm";
 import { notify } from "./modules";
@@ -52,7 +52,7 @@ export function BillingSettingsForm() {
   return <>
     {f("company", "NAMA USAHA (KOP INVOICE)", { placeholder: "FORIOR - Interior Photo Services" })}
     {f("address", "ALAMAT", { area: true })}
-    {f("contact", "KONTAK DI KOP & FOOTER", { placeholder: "www.forior.id | 0815…" })}
+    {f("contact", "KONTAK DI KOP & FOOTER", { placeholder: "www.forior.id | @forior.id | 0815…", hint: "Pisahkan dengan |. Ikon otomatis: @nama = Instagram, angka = telepon, lainnya = website." })}
     <div className="inv-2">{f("bank", "BANK", { placeholder: "BCA" })}{f("account", "NOMOR REKENING")}</div>
     {f("accountName", "ATAS NAMA REKENING")}
     <div className="inv-2">{f("prefix", "AWALAN NOMOR", { placeholder: "FOR", hint: `Contoh: ${invoiceNumber(d.prefix, d.nextNumber, today())}` })}{f("nextNumber", "NOMOR BERIKUTNYA", { num: true })}</div>
@@ -75,6 +75,8 @@ export function BillingSettingsForm() {
 }
 
 /* ---------- the document ---------- */
+/** Footer icon from what the contact looks like: @handle → Instagram, a number → phone, anything else → website. */
+const ContactIcon = ({ text }: { text: string }) => (text.startsWith("@") ? <Instagram size={14} /> : /^[+\d][\d\s-]{6,}$/.test(text) ? <Phone size={14} /> : <Globe size={14} />);
 /** A4 invoice in FORIOR's Canva layout. */
 export function InvoiceDoc({ doc, shoot }: { doc: ClientInvoice; shoot?: string }) {
   const b = doc.billing, paidAll = !!doc.final?.paid || (doc.total > 0 && doc.payments.filter(p => p.status === "paid").reduce((a, p) => a + p.amount, 0) >= doc.total);
@@ -101,7 +103,7 @@ export function InvoiceDoc({ doc, shoot }: { doc: ClientInvoice; shoot?: string 
       {b.account && <div className="pi"><b>💡 Payment Instruction</b><span>Please make payment at bank account:</span><span><strong>{b.account}</strong> ({b.bank})</span><span>a.n {b.accountName}</span></div>}
     </div>
     <div className="inv-doc-sign"><b>{b.company}</b>{b.signature ? <img src={b.signature} alt="Tanda tangan dan stempel" /> : <span className="inv-mark">FORIOR</span>}</div>
-    <div className="inv-doc-foot">{b.contact.split("|").map((x, i) => <span key={i}>{x.trim()}</span>)}</div>
+    <div className="inv-doc-foot">{b.contact.split("|").map(x => x.trim()).filter(Boolean).map((x, i) => <span key={i}><ContactIcon text={x} />{x}</span>)}</div>
   </div>;
 }
 
