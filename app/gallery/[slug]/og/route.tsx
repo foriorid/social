@@ -3,7 +3,7 @@
 // more reliably than Drive's redirecting thumbnail links).
 import { ImageResponse } from "next/og";
 import { rp, shootText, STAGE_LABEL } from "../../../../supabase/functions/gallery/invoice";
-import { coverIdOf, galleryFor, openInvoice } from "../meta";
+import { coverIdOf, galleryFor, openInvoice, viewOf } from "../meta";
 
 export const dynamic = "force-dynamic";
 
@@ -11,10 +11,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
   const { slug } = await ctx.params;
   // Served, not redirected: Fonnte (WhatsApp attachments) wants the image itself at this URL.
   const fallback = async () => { const stock = new URL(`${process.env.VERCEL ? "" : "/social"}/stock/japanese-restaurant.jpg`, req.url); try { const r = await fetch(stock); if (r.ok && r.body) return new Response(r.body, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=3600" } }); } catch { /* below */ } return Response.redirect(stock, 302); };
-  const g = await galleryFor(slug);
-  const inv = g && openInvoice(g);
+  const g = await galleryFor(slug), view = viewOf(new URL(req.url).searchParams.get("v"));
+  const inv = g && !view && openInvoice(g);
   if (g && inv) return invoiceCard(g.title, g.shootDate, inv);
-  const id = g && coverIdOf(g);
+  const id = g && coverIdOf(g, view);
   if (!id || !/^[A-Za-z0-9_-]{10,}$/.test(id)) return fallback();
   try {
     const r = await fetch(`https://drive.google.com/thumbnail?id=${id}&sz=w1200`, { redirect: "follow", signal: AbortSignal.timeout(5000) });

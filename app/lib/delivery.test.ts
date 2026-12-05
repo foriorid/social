@@ -179,7 +179,7 @@ test("discord: editing is FYI, draft and final ping the admin with the client li
   const m = d.discordPhaseMessage(g, "draft", links, ["123456789012345678"]);
   assert.match(m.content!, /^<@123456789012345678> 📤 Foto \*\*draft\*\*/);
   assert.match(m.content!, /review sampai 17 Des 2026/);
-  assert.ok(m.content!.endsWith("\nhttps://app.forior.id/gallery/villa/"));
+  assert.ok(m.content!.endsWith("\nhttps://app.forior.id/gallery/villa/?v=draft"));
   assert.deepEqual(m.allowed_mentions, { parse: [], users: ["123456789012345678"] });
   assert.match(d.discordPhaseMessage(g, "final", links, [])!.content!, /^📦 File \*\*final\*\* sudah siap diunduh/);
   const pv = d.discordPhaseMessage(g, "preview", links, ["123456789012345678"]);
@@ -190,7 +190,7 @@ test("discord: editing is FYI, draft and final ping the admin with the client li
   const btn = d.discordPhaseMessage(wg, "draft", links, [])!.components![0].components[2];
   assert.equal(btn.label, "Kirim WA ke klien");
   assert.match(btn.url, /^https:\/\/wa\.me\/6281234567890\?text=Halo%20Kak%20Ratna%2C%0A%0AHasil%20edit/);
-  assert.match(decodeURIComponent(d.waLink(wg, "L", "final")!), /Foto final-nya sudah siap diunduh 🎉 Link-nya aktif sampai \d+ \w+ \d{4}, jangan lupa disimpan ya:\nL\n\nKalau ada pertanyaan/);
+  assert.match(decodeURIComponent(d.waLink(wg, "L", "final")!), /Foto final-nya sudah siap diunduh 🎉 Link-nya aktif sampai \d+ \w+ \d{4}, jangan lupa disimpan ya:\nL\?v=final\n\nKalau ada pertanyaan/);
 });
 
 test("discord: Edit + RAW picks are one message; new project thread pings members", async () => {
