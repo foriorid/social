@@ -9,7 +9,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, ctx: { params: Promise<{ slug: string }> }) {
   const { slug } = await ctx.params;
-  const fallback = () => Response.redirect(new URL("/stock/japanese-restaurant.jpg", req.url), 302);
+  // Served, not redirected: Fonnte (WhatsApp attachments) wants the image itself at this URL.
+  const fallback = async () => { const stock = new URL(`${process.env.VERCEL ? "" : "/social"}/stock/japanese-restaurant.jpg`, req.url); try { const r = await fetch(stock); if (r.ok && r.body) return new Response(r.body, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=3600" } }); } catch { /* below */ } return Response.redirect(stock, 302); };
   const g = await galleryFor(slug);
   const inv = g && openInvoice(g);
   if (g && inv) return invoiceCard(g.title, g.shootDate, inv);

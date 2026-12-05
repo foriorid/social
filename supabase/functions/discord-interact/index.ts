@@ -4,7 +4,7 @@
 // "Konfirmasi lunas" / "Tolak" buttons on transfer receipts (only Discord users listed in Settings › Integrasi › Invoice & Pembayaran may press them).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.9";
-import { fonnteSend, waNumber, waText, type Gallery, type WaStage } from "./delivery.ts";
+import { fonnteSend, waImage, waNumber, waText, type Gallery, type WaStage } from "./delivery.ts";
 import { announce, teamInvoiceOp } from "./invoice-server.ts";
 import { billingOf, InvoiceError } from "./invoice.ts";
 
@@ -84,14 +84,19 @@ Deno.serve(async req => {
     const token = await secret(ws, "fonnte");
     if (!token) return reply("Token Fonnte belum disimpan. Buka Settings › Integrasi › WhatsApp.", true);
     if (!waNumber(g)) return reply("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail di project.", true);
-    // shortcut: Fonnte is called inside Discord's 3-second reply window; switch to a deferred reply (type 5) if it times out.
-    const err = await fonnteSend(token, waNumber(g), waText(g, `https://app.forior.id/gallery/${g.slug}/`, stage));
-    if (err) return reply(`WhatsApp tidak terkirim (Fonnte: ${err}).`, true);
-    const at = new Date().toISOString();
-    await sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object(${stage}::text, ${at}::text)), updated_at = now() where id = ${rowId}::uuid`;
+    // Fonnte (with the picture) takes longer than Discord's 3-second window: acknowledge now ("thinking…"), finish later.
     const u = i.member?.user ?? i.user ?? {}, by = String(u.global_name || u.username || "tim");
-    const again = g.waSent?.[stage] ? " (kirim ulang)" : "";
-    return reply(`📲 WhatsApp **${stage}** terkirim ke klien oleh **${by}**${again}.`);
+    const edit = (content: string) => fetch(`https://discord.com/api/v10/webhooks/${i.application_id}/${i.token}/messages/@original`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, allowed_mentions: { parse: [] } }) }).then(r => { if (!r.ok) console.error("discord edit", r.status); });
+    later((async () => {
+      try {
+        const err = await fonnteSend(token, waNumber(g), waText(g, `${APP}/gallery/${g.slug}/`, stage), fetch, waImage(APP, g));
+        if (err) return await edit(`⚠️ WhatsApp tidak terkirim (Fonnte: ${err}).`);
+        const at = new Date().toISOString();
+        await sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object(${stage}::text, ${at}::text)), updated_at = now() where id = ${rowId}::uuid`;
+        await edit(`📲 WhatsApp **${stage}** terkirim ke klien oleh **${by}**${g.waSent?.[stage] ? " (kirim ulang)" : ""}.`);
+      } catch (e) { console.error(e); await edit("Terjadi kesalahan di server. Coba lagi.").catch(() => {}); }
+    })());
+    return json({ type: 5 });
   } catch (e) {
     if (e instanceof InvoiceError) return reply(e.message, true);
     console.error(e);
