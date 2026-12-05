@@ -89,8 +89,9 @@ export function PublicGallery({ g, act, pay, notify }: { g: ClientGallery; act: 
   const finals = g.finalPhotos.length ? g.finalPhotos : g.revisionPhotos.length ? g.revisionPhotos : g.draftPhotos;
   const openRev = g.revisions.filter(r => r.status === "Open");
   const locked = !!g.invoice?.lockFinal && !g.invoice.final?.paid; // the server already left the final files out
-  // Before the shoot (DP not yet paid, nothing uploaded) the page is about the booking, not the photos.
-  const dpWait = g.invoice?.open === "dp" && !g.previewPhotos.length && !g.videos?.length;
+  // Until shoot day (or while the DP is open and nothing is uploaded) the page is about the booking, not the photos.
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Jakarta" }); // YYYY-MM-DD, shoot dates are Jakarta local
+  const dpWait = (!!g.shootDate && g.shootDate.slice(0, 10) > today) || (g.invoice?.open === "dp" && !g.previewPhotos.length && !g.videos?.length);
 
   // Tell the client once when they reach their package limit.
   const wasAtLimit = useRef(atLimit);
@@ -190,7 +191,7 @@ function ShootSummary({ g }: { g: ClientGallery }) {
       {g.city && <div className="gv-deadline"><MapPin size={16} /><div><small>Lokasi</small><b>{g.city}</b></div></div>}
       <div className="gv-deadline"><CalendarDays size={16} /><div><small>Jadwal shoot</small><b>{shoot || "Diatur bersama admin"}</b></div></div>
     </div>
-    <p className="gv-note" style={{ marginTop: 12 }}>Galeri foto akan tampil di halaman ini setelah pemotretan selesai.</p>
+    <p className="gv-note" style={{ marginTop: 12 }}>Galeri foto akan tampil di halaman ini mulai hari pemotretan.</p>
   </section>;
 }
 function Empty({ text }: { text: string }) { return <section className="gv-card gv-empty"><Images size={26} /><p>{text}</p></section>; }
