@@ -71,6 +71,7 @@ export type Gallery = {
   /** Shoot city as typed (its 3-letter code comes from cityCode). */ city?: string;
   /** The project's Discord thread; notifications go there through the bot. */ discord?: DiscordThread;
   /** When the client was sent each stage's WhatsApp message through the gateway (ISO time). */ waSent?: Partial<Record<WaStage, string>>;
+  /** Set when the DP is paid and the shoot date is known (Jadwal Shoot shows it as confirmed). */ shootConfirmedAt?: string;
 };
 export const PROJECT_KINDS = ["PH", "VID", "FULL", "DRO"] as const;
 export type ProjectKind = (typeof PROJECT_KINDS)[number];
@@ -327,7 +328,7 @@ export const DISCORD_WEBHOOK = /^https:\/\/(?:canary\.|ptb\.)?(?:discord|discord
 type Embed = { title: string; url?: string; description: string; color: number; fields?: { name: string; value: string; inline?: boolean }[]; footer: { text: string }; timestamp: string };
 const rp = (n: number) => `Rp${Math.round(n).toLocaleString("id-ID")}`;
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
-type Buttons = { type: 1; components: ({ type: 2; style: 5; label: string; url: string } | { type: 2; style: 1; label: string; custom_id: string })[] }[];
+type Buttons = { type: 1; components: ({ type: 2; style: 5; label: string; url: string } | { type: 2; style: 1 | 2 | 3 | 4; label: string; custom_id: string })[] }[];
 export type DiscordPayload = { content?: string; flags?: number; embeds?: Embed[]; components?: Buttons; allowed_mentions?: { parse: string[]; users: string[] } };
 /** Link buttons under a message (webhooks send them with ?with_components=true). */
 export const discordButtons = (links: { hub: string; client: string }): Buttons => [{ type: 1, components: [{ type: 2, style: 5, label: "Buka project", url: links.hub }, { type: 2, style: 5, label: "Halaman klien", url: links.client }] }];

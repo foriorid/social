@@ -6,6 +6,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
+import { announce, teamInvoiceOp, type TeamOp } from "./invoice-server.ts";
+import { InvoiceError, type InvoiceState, type PayStage } from "./invoice.ts";
 import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, sendDiscord, threadName, waNumber, waText, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -34,6 +36,8 @@ const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 
 /** A member's display name for team messages: profile name, else the part of the email before @. */
 const memberName = (u: { user_metadata?: Record<string, unknown>; email?: string }) => String(u.user_metadata?.display_name || u.email?.split("@")[0] || "");
+/** Runs after the response when the runtime allows it (notifications). */
+const later = (job: Promise<unknown>) => { const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime; if (rt) rt.waitUntil(job); else return job; };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RANK: Record<string, number> = { editor: 1, admin: 2, owner: 3 };
 
@@ -145,6 +149,32 @@ Deno.serve(async req => {
           await sendDiscord({ content: `📲 WhatsApp **${stage}** terkirim ke klien oleh **${by}**.`, flags: 4, allowed_mentions: { parse: [], users: [] } }, { thread: g.discord.id, bot: await secret(ws, "discord_bot") });
         }
         return json({ at });
+      }
+      case "invoice.issue":
+      case "invoice.decide":
+      case "invoice.mark": {
+        // Payments are Owner/Admin only: issue a stage, confirm or reject a transfer receipt, or record a payment received another way.
+        if (RANK[role] < RANK.admin) return fail("forbidden", "Hanya Owner/Admin yang bisa mengelola pembayaran.", 403);
+        const rowId = String(body.rowId ?? ""), stage = String(body.stage ?? "") as PayStage;
+        if (!UUID.test(rowId)) return fail("input", "Project tidak dikenal.");
+        const op: TeamOp = body.action === "invoice.issue" ? { op: "issue", stage } : body.action === "invoice.mark" ? { op: "mark", stage } : { op: "decide", paymentId: String(body.paymentId ?? ""), ok: body.ok === true, reason: String(body.reason ?? "") };
+        if (op.op !== "decide" && !["dp", "final"].includes(stage)) return fail("input", "Tahap tidak dikenal.");
+        const deps = { sql, secret, app: hubBase };
+        const r = await teamInvoiceOp(deps, ws, rowId, op, memberName(who.user));
+        await later(announce(deps, ws, rowId, r.g, r.number, r.event));
+        return json({ state: r.state, gallery: r.g });
+      }
+      case "invoice.proof": {
+        // A short-lived link to a client's transfer receipt (private storage).
+        if (RANK[role] < RANK.admin) return fail("forbidden", "Hanya Owner/Admin yang bisa melihat bukti transfer.", 403);
+        const rowId = String(body.rowId ?? "");
+        if (!UUID.test(rowId)) return fail("input", "Project tidak dikenal.");
+        const [row] = await sql`select state from public.invoices where gallery_id = ${rowId}::uuid and workspace_id = ${ws}::uuid`;
+        const path = ((row?.state as InvoiceState | undefined)?.payments ?? []).find(p => p.id === body.paymentId)?.proof;
+        if (!path) return fail("input", "Bukti transfer tidak ditemukan.");
+        const { data, error } = await admin.storage.from("payment-proofs").createSignedUrl(path, 600);
+        if (error) return fail("upstream", `Gagal membuka bukti: ${error.message}`, 502);
+        return json({ url: data.signedUrl });
       }
       case "discord.bot": {
         // Settings: who the bot is, which servers it is in, and the link to invite it.
@@ -322,6 +352,7 @@ Deno.serve(async req => {
         return fail("input", "Aksi tidak dikenal.");
     }
   } catch (e) {
+    if (e instanceof InvoiceError) return fail(e.code === "server" ? "server" : "input", e.message, e.code === "server" ? 500 : 400);
     if (e instanceof DiscordError) return fail("upstream", e.status === 401 ? "Token bot Discord ditolak. Simpan ulang token di Settings." : e.status === 403 ? `Bot tidak punya izin (${e.message}). Undang ulang bot lewat link di Settings › Integrasi.` : `Discord: ${e.message}`, 502);
     console.error(e);
     return fail("server", "Terjadi kesalahan di server. Coba lagi.", 500);

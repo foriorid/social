@@ -1,0 +1,178 @@
+// Project invoices: a DP stage (before the shoot) and a final stage (issued when the client approves the edits,
+// add-ons included). Shared by the app, the client's gallery page and the Edge Functions.
+import type { DiscordPayload, Gallery } from "./delivery.ts";
+
+export type InvoiceItem = { id: string; title: string; desc?: string; qty: number; price: number };
+/** What the admin edits. */
+export type InvoiceData = {
+  number: string; /** YYYY-MM-DD */ date: string; billTo: string; billAddress?: string;
+  /** Property name shown above the items, e.g. "Apartment Kemang Village". */ location?: string;
+  items: InvoiceItem[]; /** DP percent of the total at the time the DP invoice is issued (0 = no DP). */ dpPct: number;
+  /** Hide the final files from the client until the invoice is paid in full. */ lockFinal: boolean;
+};
+export type PayStage = "dp" | "final";
+export type PayStatus = "review" | "paid" | "rejected";
+export type Payment = {
+  id: string; stage: PayStage; amount: number; method: "manual" | "midtrans" | "admin"; status: PayStatus; at: string;
+  /** Storage path of the transfer receipt (never sent to the client). */ proof?: string; proofName?: string;
+  decidedAt?: string; by?: string; reason?: string;
+};
+/** Changed only by the Edge Functions. */
+export type InvoiceState = { dp?: { amount: number; issuedAt: string }; final?: { issuedAt: string }; payments: Payment[] };
+export type BillingSettings = { company: string; address: string; contact: string; bank: string; account: string; accountName: string; prefix: string; nextNumber: number; dpPct: number; terms: string; /** Discord user IDs allowed to confirm payments from Discord. */ approvers: string };
+export const BILLING_DEFAULT: BillingSettings = { company: "", address: "", contact: "", bank: "", account: "", accountName: "", prefix: "INV", nextNumber: 1, dpPct: 50, terms: "", approvers: "" };
+export const billingOf = (raw: unknown): BillingSettings => ({ ...BILLING_DEFAULT, ...(raw && typeof raw === "object" ? raw as Partial<BillingSettings> : {}) });
+export const STAGE_LABEL: Record<PayStage, string> = { dp: "DP", final: "pelunasan" };
+
+export class InvoiceError extends Error { code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
+
+const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+/** "FOR/DEC/197" */
+export const invoiceNumber = (prefix: string, n: number, date: string) => `${prefix || "INV"}/${MON[(Number(date.slice(5, 7)) || 1) - 1]}/${n}`;
+export const rp = (n: number) => "Rp " + Math.round(n).toLocaleString("id-ID");
+
+/** A new invoice for a project: the planner's package as the first line, the client as "bill to". */
+export function newInvoice(g: Gallery, b: BillingSettings, today: string, makeId: () => string): InvoiceData {
+  const plan = (g as Gallery & { plan?: { packageName?: string; packagePrice?: number } }).plan;
+  return {
+    number: invoiceNumber(b.prefix, b.nextNumber, today), date: today,
+    billTo: g.client?.contact || g.client?.company || "", billAddress: g.city ? `${g.city}, Indonesia` : "", location: g.title,
+    items: [{ id: makeId(), title: plan?.packageName || "Interior Photo Package", desc: "", qty: 1, price: Number(plan?.packagePrice) || 0 }],
+    dpPct: b.dpPct, lockFinal: true
+  };
+}
+
+/** Invoice lines: the admin's items, then each priced add-on the client took in the gallery. */
+export function invoiceLines(inv: InvoiceData, g: Pick<Gallery, "quotaAddons">): (InvoiceItem & { auto?: boolean })[] {
+  const addons = (g.quotaAddons ?? []).filter(a => !a.custom && a.price).map(a => ({ id: a.id, title: "Additional Edited Photos", desc: `+${a.photos} edited photos (client add-on)`, qty: 1, price: Number(a.price), auto: true }));
+  return [...inv.items, ...addons];
+}
+/** Add-ons the client took as "bebas pilih": the admin still has to price them as an item. */
+export const customAddons = (g: Pick<Gallery, "quotaAddons">) => (g.quotaAddons ?? []).filter(a => a.custom).length;
+export const invoiceTotal = (inv: InvoiceData, g: Pick<Gallery, "quotaAddons">) => invoiceLines(inv, g).reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0);
+export const paidOf = (s: InvoiceState, stage?: PayStage) => s.payments.filter(p => p.status === "paid" && (!stage || p.stage === stage)).reduce((a, p) => a + p.amount, 0);
+/** DP amount: fixed once issued, else the preview from the DP percent. */
+export const dpAmount = (inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">) => s.dp?.amount ?? Math.round(invoiceTotal(inv, g) * (Number(inv.dpPct) || 0) / 100);
+/** What the client still owes for a stage (the final stage owes everything not yet paid). */
+export function dueOf(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage): number {
+  return Math.max(0, stage === "dp" ? (s.dp ? s.dp.amount - paidOf(s, "dp") : 0) : invoiceTotal(inv, g) - paidOf(s));
+}
+export const isPaid = (inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage) => (stage === "dp" ? !!s.dp : !!s.final) && dueOf(inv, s, g, stage) === 0;
+export const inReview = (s: InvoiceState, stage: PayStage) => s.payments.find(p => p.stage === stage && p.status === "review");
+/** The stage the client should pay now, if any. */
+export function openStage(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">): PayStage | null {
+  if (s.final && !isPaid(inv, s, g, "final")) return "final";
+  if (s.dp && !isPaid(inv, s, g, "dp")) return "dp";
+  return null;
+}
+/** The final files stay hidden once an invoice stage is issued (with the lock on) until the final stage is paid. */
+export const finalLocked = (inv: InvoiceData | null | undefined, s: InvoiceState | null | undefined, g: Pick<Gallery, "quotaAddons">) =>
+  !!inv?.lockFinal && !!s && !!(s.dp || s.final) && !(s.final && isPaid(inv, s, g, "final"));
+
+export function issueStage(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage, now: Date): InvoiceState {
+  if (!invoiceLines(inv, g).length || invoiceTotal(inv, g) <= 0) throw new InvoiceError("input", "Isi item invoice dan harganya dulu.");
+  if (stage === "dp") {
+    if (s.dp) throw new InvoiceError("input", "Invoice DP sudah terbit.");
+    const amount = dpAmount(inv, s, g);
+    if (amount <= 0) throw new InvoiceError("input", "DP 0%: langsung terbitkan invoice pelunasan.");
+    return { ...s, dp: { amount, issuedAt: now.toISOString() } };
+  }
+  if (s.final) throw new InvoiceError("input", "Invoice pelunasan sudah terbit.");
+  return { ...s, final: { issuedAt: now.toISOString() } };
+}
+/** The client uploaded a receipt for the stage they are paying now. */
+export function addProof(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage, proof: { id: string; path: string; name: string }, now: Date): { state: InvoiceState; payment: Payment } {
+  if (openStage(inv, s, g) !== stage) throw new InvoiceError("input", "Tagihan ini tidak sedang menunggu pembayaran.");
+  if (inReview(s, stage)) throw new InvoiceError("input", "Bukti transfer sebelumnya masih dicek admin.");
+  const payment: Payment = { id: proof.id, stage, amount: dueOf(inv, s, g, stage), method: "manual", status: "review", at: now.toISOString(), proof: proof.path, proofName: proof.name.slice(0, 120) };
+  return { state: { ...s, payments: [...s.payments, payment] }, payment };
+}
+/** Owner/Admin confirms or rejects a receipt. */
+export function decidePayment(s: InvoiceState, paymentId: string, ok: boolean, by: string, reason: string, now: Date): { state: InvoiceState; payment: Payment } {
+  const p = s.payments.find(x => x.id === paymentId);
+  if (!p) throw new InvoiceError("not_found", "Pembayaran tidak ditemukan.");
+  if (p.status !== "review") throw new InvoiceError("input", p.status === "paid" ? "Pembayaran ini sudah dikonfirmasi." : "Bukti ini sudah ditolak.");
+  const payment: Payment = { ...p, status: ok ? "paid" : "rejected", decidedAt: now.toISOString(), by: by.slice(0, 80), ...(ok ? {} : { reason: reason.trim().slice(0, 300) }) };
+  return { state: { ...s, payments: s.payments.map(x => (x.id === paymentId ? payment : x)) }, payment };
+}
+/** Admin records a payment received some other way (cash, transfer seen in the bank without a receipt). */
+export function markPaid(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage, by: string, id: string, now: Date): { state: InvoiceState; payment: Payment } {
+  const amount = dueOf(inv, s, g, stage);
+  if (!(stage === "dp" ? s.dp : s.final) || amount <= 0) throw new InvoiceError("input", "Tidak ada tagihan yang belum dibayar di tahap ini.");
+  const review = inReview(s, stage);
+  if (review) return decidePayment(s, review.id, true, by, "", now);
+  const payment: Payment = { id, stage, amount, method: "admin", status: "paid", at: now.toISOString(), decidedAt: now.toISOString(), by: by.slice(0, 80) };
+  return { state: { ...s, payments: [...s.payments, payment] }, payment };
+}
+
+/** What the client's page gets: no receipt paths, only issued stages. */
+export type ClientInvoice = Omit<InvoiceData, "items"> & {
+  lines: { title: string; desc?: string; qty: number; price: number }[]; total: number;
+  dp: { amount: number; issuedAt: string; paid: boolean } | null; final: { issuedAt: string; due: number; paid: boolean } | null;
+  open: PayStage | null; due: number; review: boolean; rejected: string | null;
+  payments: { stage: PayStage; amount: number; status: PayStatus; at: string; decidedAt?: string; method: Payment["method"] }[];
+  billing: Pick<BillingSettings, "company" | "address" | "contact" | "bank" | "account" | "accountName" | "terms">;
+};
+export function clientInvoice(inv: InvoiceData | null | undefined, s: InvoiceState | null | undefined, g: Gallery, b: BillingSettings): ClientInvoice | null {
+  return inv && s && (s.dp || s.final) ? invoiceDoc(inv, s, g, b) : null;
+}
+/** The invoice as a document (also used for the admin's preview before anything is issued). */
+export function invoiceDoc(inv: InvoiceData, s: InvoiceState, g: Gallery, b: BillingSettings): ClientInvoice {
+  const open = openStage(inv, s, g), last = [...s.payments].reverse().find(p => p.stage === open);
+  const { items: _items, ...head } = inv;
+  return {
+    ...head, lines: invoiceLines(inv, g).map(({ title, desc, qty, price }) => ({ title, desc, qty, price })), total: invoiceTotal(inv, g),
+    dp: s.dp ? { ...s.dp, paid: isPaid(inv, s, g, "dp") } : null,
+    final: s.final ? { ...s.final, due: dueOf(inv, s, g, "final"), paid: isPaid(inv, s, g, "final") } : null,
+    open, due: open ? dueOf(inv, s, g, open) : 0, review: !!(open && inReview(s, open)),
+    rejected: last?.status === "rejected" ? last.reason || "Bukti belum dapat diverifikasi." : null,
+    payments: s.payments.map(({ stage, amount, status, at, decidedAt, method }) => ({ stage, amount, status, at, decidedAt, method })),
+    billing: { company: b.company, address: b.address, contact: b.contact, bank: b.bank, account: b.account, accountName: b.accountName, terms: b.terms }
+  };
+}
+/** Gallery as the client may see it: no final files while the invoice locks them. */
+export const lockFinals = (g: Gallery, locked: boolean): Gallery => (locked ? { ...g, finalPhotos: [], finalFolderUrl: "" } : g);
+
+/* ---------- notifications ---------- */
+export type InvoiceEvent =
+  | { kind: "issued"; stage: PayStage; amount: number; by?: string }
+  | { kind: "proof"; stage: PayStage; amount: number; rowId: string; paymentId: string; proofUrl?: string; bank?: string }
+  | { kind: "paid"; stage: PayStage; amount: number; by: string; shoot?: string | null }
+  | { kind: "rejected"; stage: PayStage; by: string; reason?: string };
+const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+/** "Kam, 9 Des 2026 · 12:00" from the project's local "YYYY-MM-DDTHH:mm". */
+export function shootText(d?: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/.exec(d ?? ""); if (!m) return "";
+  const t = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return `${t.toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}${m[4] ? ` · ${m[4]}` : ""}`;
+}
+/** Team message for an invoice event; the receipt message carries Confirm / Reject buttons (bot only). */
+export function invoiceDiscord(g: Gallery, number: string, e: InvoiceEvent, links: { hub: string; client: string }): DiscordPayload {
+  const title = `**${cut(g.title, 120)}** · ${number}`, st = STAGE_LABEL[e.stage];
+  const open = [{ type: 2 as const, style: 5 as const, label: "Buka project", url: links.hub }];
+  const quiet = { flags: 4, allowed_mentions: { parse: [], users: [] } };
+  if (e.kind === "issued") return { ...quiet, content: `🧾 Invoice **${st}** terbit · **${rp(e.amount)}**${e.by ? ` · oleh ${cut(e.by, 60)}` : " · klien menyetujui hasil edit"}\n${title}`, components: [{ type: 1, components: open }] };
+  if (e.kind === "proof") return { ...quiet, content: `📎 Bukti transfer **${st}** masuk · **${rp(e.amount)}**\n${title}\nCek mutasi${e.bank ? ` ${e.bank}` : ""}, lalu konfirmasi.`, components: [{ type: 1, components: [
+    ...(e.proofUrl && e.proofUrl.length <= 512 ? [{ type: 2 as const, style: 5 as const, label: "Lihat bukti", url: e.proofUrl }] : []),
+    { type: 2, style: 3, label: "Konfirmasi lunas", custom_id: `pay:ok:${e.rowId}:${e.paymentId}` },
+    { type: 2, style: 4, label: "Tolak", custom_id: `pay:no:${e.rowId}:${e.paymentId}` }, ...open] }] };
+  if (e.kind === "paid") {
+    const shoot = e.stage !== "dp" ? "" : e.shoot ? `\n📅 Jadwal shoot terkonfirmasi: **${e.shoot}**` : "\n⚠️ Jadwal shoot belum diatur — hubungi klien untuk menjadwalkan.";
+    return { ...quiet, content: `✅ **${st[0].toUpperCase()}${st.slice(1)} lunas** · ${rp(e.amount)} · dikonfirmasi ${cut(e.by, 60)}\n${title}${shoot}${e.stage === "final" ? "\n📦 File final sekarang terbuka untuk klien." : ""}`, components: [{ type: 1, components: open }] };
+  }
+  return { ...quiet, content: `❌ Bukti transfer **${st}** ditolak oleh ${cut(e.by, 60)}${e.reason ? `: ${cut(e.reason, 300)}` : ""}\n${title}`, components: [{ type: 1, components: open }] };
+}
+/** WhatsApp message to the client for an invoice event (sent through Fonnte when it is set up). */
+export function invoiceWa(g: Gallery, number: string, e: InvoiceEvent, clientLink: string): string {
+  const hi = `Halo${g.client?.contact ? ` ${g.client.contact}` : ""},`, t = `"${g.title}"`;
+  switch (e.kind) {
+    case "issued": return e.stage === "dp"
+      ? `${hi} berikut invoice DP ${number} untuk ${t} sebesar ${rp(e.amount)}. Silakan lihat invoice dan lakukan pembayaran lewat tautan ini: ${clientLink}`
+      : `${hi} terima kasih sudah menyetujui hasil edit ${t}. Invoice pelunasan ${number} sebesar ${rp(e.amount)} sudah tersedia. File final akan terbuka otomatis setelah pembayaran kami terima: ${clientLink}`;
+    case "proof": return `${hi} bukti transfer ${STAGE_LABEL[e.stage]} untuk ${t} sudah kami terima dan sedang kami cek. Kami kabari segera setelah terkonfirmasi.`;
+    case "paid": return e.stage === "dp"
+      ? `${hi} pembayaran DP ${t} sebesar ${rp(e.amount)} sudah kami terima. Terima kasih! ${e.shoot ? `Jadwal shoot Anda terkonfirmasi: ${e.shoot}.` : "Selanjutnya, silakan atur jadwal shoot dengan admin kami."}`
+      : `${hi} pelunasan ${t} sebesar ${rp(e.amount)} sudah kami terima. Terima kasih! File final sudah bisa diunduh di: ${clientLink}`;
+    case "rejected": return `${hi} mohon maaf, bukti transfer ${STAGE_LABEL[e.stage]} untuk ${t} belum dapat kami verifikasi${e.reason ? ` (${e.reason})` : ""}. Silakan unggah ulang bukti yang sesuai lewat tautan ini: ${clientLink}`;
+  }
+}

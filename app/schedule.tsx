@@ -151,7 +151,7 @@ export function CalendarPage({ openGallery }: { openGallery: (id: string) => voi
   const visible = events.filter(e => !hidden.includes(e.accountId) && !ourEvents.has(e.id));
   const byDay = new Map<string, { kind: "shoot" | "event"; key: string; label: string; time: string; color: string; onClick: () => void }[]>();
   const put = (d: string, x: { kind: "shoot" | "event"; key: string; label: string; time: string; color: string; onClick: () => void }) => byDay.set(d, [...(byDay.get(d) ?? []), x]);
-  for (const r of shoots) put(r.data.shootDate!.slice(0, 10), { kind: "shoot", key: r.id, label: r.data.title, time: timeOf(r.data.shootDate!), color: "#7c4de2", onClick: () => openGallery(r.id) });
+  for (const r of shoots) put(r.data.shootDate!.slice(0, 10), { kind: "shoot", key: r.id, label: `${r.data.shootConfirmedAt ? "✓ " : ""}${r.data.title}`, time: timeOf(r.data.shootDate!), color: "#7c4de2", onClick: () => openGallery(r.id) });
   for (const e of visible) put(dayOf(e.start), { kind: "event", key: e.accountId + e.id, label: e.summary, time: e.allDay ? "" : timeOf(new Date(e.start).toLocaleString("sv-SE", { timeZone: "Asia/Jakarta" }).replace(" ", "T")), color: e.color, onClick: () => setPicked(e) });
   for (const list of byDay.values()) list.sort((a, b) => a.time.localeCompare(b.time));
   const today = todayIso();
@@ -174,7 +174,7 @@ export function CalendarPage({ openGallery }: { openGallery: (id: string) => voi
           <h3>Jadwal mendatang <span className="muted-chip">{upcomingCount}</span></h3>
           {!rows ? <p className="x-empty">Memuat…</p> : !upcomingList.length ? <p className="x-empty">Belum ada jadwal mendatang.</p> : upcomingList.map(({ row: r, ev }) => { if (ev) return <div key={ev.accountId + ev.id} className="sc-row"><button className="sc-row-main" onClick={() => setPicked(ev)}><b>{whenOf(ev)}</b><span><i className="sc-dot" style={{ background: ev.color }} />{ev.summary}</span>{ev.location ? <small><MapPin size={11} /> {ev.location}</small> : <small>{ev.email}</small>}</button><div className="sc-row-side"><em className="sc-gcal">Google</em></div></div>; if (!r) return null; const s = sync[r.id]; const stale = s?.eventId && s.start !== r.data.shootDate; return <div key={r.id} className="sc-row">
             <button className="sc-row-main" onClick={() => openGallery(r.id)}><b>{fmtShoot(r.data.shootDate)}</b><span>{r.data.title}</span><small>{r.data.client?.contact ?? r.data.client?.company ?? ""}{s?.location ? <> · <MapPin size={11} /> {s.location}</> : null}</small></button>
-            <div className="sc-row-side"><em className={`dl-phase ${PHASE_CLASS[r.data.phase]}`}>{PHASE_SHORT[r.data.phase]}</em>
+            <div className="sc-row-side">{r.data.shootConfirmedAt && <em className="sc-confirmed" title="DP lunas"><Check size={12} /> Terkonfirmasi</em>}<em className={`dl-phase ${PHASE_CLASS[r.data.phase]}`}>{PHASE_SHORT[r.data.phase]}</em>
               {accounts.length > 0 && (s?.eventId && !stale ? <a className="sc-synced" href={s.link} target="_blank" rel="noreferrer" title={s.email}><Check size={12} /> Calendar</a> : <button className="cx-link" disabled={busy === r.id} onClick={() => sendRow(r)}>{busy === r.id ? <Loader2 size={12} className="lg-spin" /> : stale ? <RefreshCw size={12} /> : <Plus size={12} />} {stale ? "Perbarui" : "Ke Calendar"}</button>)}</div>
           </div>; })}
     </section>

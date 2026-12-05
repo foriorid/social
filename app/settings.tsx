@@ -4,7 +4,7 @@
 // with collapsible cards so a phone screen shows a short list instead of one long page.
 import { confirmDialog } from "./lib/confirm";
 import { useEffect, useState } from "react";
-import { Bell, Bot, MessageCircle, UserRound, BriefcaseBusiness, Calculator, Check, ChevronDown, Cloud as CloudIcon, Database, Info, Instagram, KeyRound, Layers, Music2, ShieldCheck, Sparkles, Trash2, Users, WandSparkles, Youtube, CalendarDays, Gauge, History } from "lucide-react";
+import { Bell, Bot, MessageCircle, UserRound, BriefcaseBusiness, Calculator, Check, ChevronDown, Cloud as CloudIcon, Database, Info, Instagram, KeyRound, Layers, Music2, ShieldCheck, Sparkles, Trash2, Users, WandSparkles, Youtube, CalendarDays, Gauge, History, Receipt } from "lucide-react";
 import { AccountPanel, AiButton, AiError, KeyField, MODELS, notify, TRIGGERS, useAI, useCloud, useMonthUsage } from "./modules";
 import { TeamSettings } from "./team";
 import { askAI, CHEAP_MODEL } from "./lib/ai";
@@ -12,6 +12,7 @@ import { activeWorkspace, callServer, setDisplayName } from "./lib/cloud";
 import { useTheme, type ThemeChoice } from "./lib/theme";
 import { costIdr, rupiah } from "./lib/logic";
 import { useCallLog, useSettings, useStored } from "./lib/store";
+import { BillingSettingsForm } from "./invoice";
 import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions } from "../supabase/functions/gallery/delivery";
 
 type Tab = "Workspace" | "AI & Models" | "Integrasi" | "Akses";
@@ -216,6 +217,9 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
       </Group>
       <Group icon={<MessageCircle size={17} />} title="WhatsApp (Fonnte)" sub="Kirim pesan ke klien sekali klik" status={<Ok on={!!k.fonnte} />}>
         <KeyField id="fonnte" label="TOKEN FONNTE" server="fonnte" placeholder="Token device dari fonnte.com" local="" setLocal={() => {}} hint="Daftar di fonnte.com › Device › tambah nomor › scan QR dari WhatsApp di HP › salin Token. Setelah tersimpan, tombol Kirim WA di project dan di notif Discord langsung mengirim pesan ke klien (preview, draft, final) dari nomor itu, tanpa membuka WhatsApp." />
+      </Group>
+      <Group icon={<Receipt size={17} />} title="Invoice & Pembayaran" sub="Kop invoice, rekening, nomor invoice, konfirmasi dari Discord">
+        <BillingSettingsForm />
       </Group>
     </>}
     <h3 className="sx-h">Akun sosial</h3>
