@@ -388,13 +388,15 @@ export type WaStage = "preview" | "draft" | "final";
 /** The client's WhatsApp number in international form (0812… → 62812…), or "" when missing. */
 export const waNumber = (g: Gallery) => { const n = String(g.client?.whatsapp || "").replace(/[^0-9]/g, "").replace(/^0/, "62"); return n.length >= 8 ? n : ""; };
 /** The message for the client at this stage (preview: pick, draft: review, final: download), with its deadline. Chatty on purpose: an admin sends it by hand. */
+/** The client link for a photo stage: `?v=draft` makes its link preview that stage's photo instead of an open invoice's card. */
+export const stageLink = (clientLink: string, stage: WaStage) => `${clientLink}${clientLink.includes("?") ? "&" : "?"}v=${stage}`;
 export function waText(g: Gallery, clientLink: string, stage: WaStage): string {
   const by = (d: string, w: string) => (dateId(d) ? ` ${w} ${dateId(d)}` : "");
   return `${waHello(g.client?.contact)}\n\n${{
     preview: `Foto preview-nya sudah bisa dilihat ya 😊 Silakan pilih foto-foto favoritnya${by(g.selectByDate, "sebelum")} di sini:`,
     draft: `Hasil editnya sudah jadi nih 🙌 Boleh dicek dulu ya. Kalau ada yang mau direvisi, tinggal kasih catatan${by(g.feedbackByDate, "sebelum")} di sini:`,
     final: `Foto final-nya sudah siap diunduh 🎉 Link-nya aktif${by(g.downloadExpiry, "sampai") || " untuk sementara"}, jangan lupa disimpan ya:`
-  }[stage]}\n${clientLink}\n\nKalau ada pertanyaan, kabari aja ya.`;
+  }[stage]}\n${stageLink(clientLink, stage)}\n\nKalau ada pertanyaan, kabari aja ya.`;
 }
 /** "Halo Kak Emrand," — keeps a greeting the admin already typed ("Bu Rina", "Pak Andi"). */
 export const waHello = (name?: string) => { const n = (name ?? "").trim(); return !n ? "Halo," : /^(kak|bu|ibu|pak|bapak|mas|mbak)\b/i.test(n) ? `Halo ${n},` : `Halo Kak ${n},`; };
@@ -427,7 +429,7 @@ export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hu
   const lines = [
     `${ping ? `${ping} ` : ""}${t.head}`,
     [`**${cut(g.title, 120)}**`, who && cut(who, 120), t.n ? `${t.n} foto ${stage}` : "", until ? `${t.by} ${until}` : ""].filter(Boolean).join(" · "),
-    "", "Link untuk klien:", links.client
+    "", "Link untuk klien:", stageLink(links.client, stage)
   ];
   // flags 4 = no link preview, so the message stays short and the link is easy to copy.
   const buttons = discordButtons(links), wa = waLink(g, links.client, stage);

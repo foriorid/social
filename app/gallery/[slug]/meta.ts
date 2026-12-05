@@ -19,8 +19,13 @@ export async function galleryFor(slug: string): Promise<Omit<Gallery, "notes"> |
   } catch { return null; }
 }
 
-/** The photo that represents the gallery best at this stage: a final, else a draft, else a preview. */
-export const coverIdOf = (g: Omit<Gallery, "notes">) => (g.finalPhotos?.[0] ?? g.draftPhotos?.[0] ?? g.previewPhotos?.[0])?.id ?? null;
+export const VIEWS = ["preview", "draft", "final"] as const;
+export type View = (typeof VIEWS)[number];
+/** `?v=` of a stage link (see stageLink), else null. */
+export const viewOf = (v: unknown): View | null => (VIEWS as readonly unknown[]).includes(v) ? (v as View) : null;
+/** The photo that represents the gallery: the asked stage's first photo, else a final, else a draft, else a preview. */
+export const coverIdOf = (g: Omit<Gallery, "notes">, view: View | null = null) =>
+  ((view && g[`${view}Photos`]?.[0]) ?? g.finalPhotos?.[0] ?? g.draftPhotos?.[0] ?? g.previewPhotos?.[0])?.id ?? null;
 
 const LINE: Record<string, string> = {
   "Preview": "Silakan pilih foto favorit Anda.",
