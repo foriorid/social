@@ -11,7 +11,8 @@ export async function galleryFor(slug: string): Promise<Omit<Gallery, "notes"> |
   if (!SLUG.test(slug)) return null;
   try {
     const r = await fetch(`${SUPABASE_URL}/functions/v1/gallery`, {
-      method: "POST", headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+      method: "POST", // x-region: run next to the database (Singapore); from Vercel's US servers the default region made previews take 2–3 s, and link previewers (Fonnte) give up.
+      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json", "x-region": "ap-southeast-1" },
       body: JSON.stringify({ slug, action: "get" }), signal: AbortSignal.timeout(7000), cache: "no-store"
     });
     return r.ok ? await r.json() : null;
