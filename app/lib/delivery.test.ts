@@ -189,8 +189,8 @@ test("discord: editing is FYI, draft and final ping the admin with the client li
   const wg = { ...g, client: { contact: "Ratna", whatsapp: "0812-3456 7890" } };
   const btn = d.discordPhaseMessage(wg, "draft", links, [])!.components![0].components[2];
   assert.equal(btn.label, "Kirim WA ke klien");
-  assert.match(btn.url, /^https:\/\/wa\.me\/6281234567890\?text=Halo%20Ratna%2C%20hasil%20edit/);
-  assert.match(decodeURIComponent(d.waLink(wg, "L", "final")!), /foto final "Villa Kirana" dari FORIOR sudah siap diunduh sampai .* lewat tautan ini: L$/);
+  assert.match(btn.url, /^https:\/\/wa\.me\/6281234567890\?text=Halo%20Kak%20Ratna%2C%0A%0AHasil%20edit/);
+  assert.match(decodeURIComponent(d.waLink(wg, "L", "final")!), /Foto final \*Villa Kirana\* dari FORIOR sudah siap diunduh sampai \*.*\*\.\n\nBuka lewat tautan ini:\nL$/);
 });
 
 test("discord: Edit + RAW picks are one message; new project thread pings members", async () => {
