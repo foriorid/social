@@ -69,6 +69,7 @@ export type Gallery = {
   videos?: Video[];
   /** Thread code: PH foto, VID video, FULL foto + video, DRO drone. */ kind?: ProjectKind;
   /** Shoot city as typed (its 3-letter code comes from cityCode). */ city?: string;
+  /** Google Maps link to the property, as pasted (see mapsLink). */ mapsUrl?: string;
   /** The project's Discord thread; notifications go there through the bot. */ discord?: DiscordThread;
   /** When the client was sent each stage's WhatsApp message through the gateway (ISO time). */ waSent?: Partial<Record<WaStage, string>>;
   /** Set when the DP is paid and the shoot date is known (Jadwal Shoot shows it as confirmed). */ shootConfirmedAt?: string;
@@ -350,11 +351,16 @@ export const rescheduleDiscord = (from: string | undefined, g: Gallery, by: stri
 export const rescheduleWa = (g: Gallery, clientLink: string) =>
   `${waHello(g.client?.contact)}\n\nJadwal shoot *${g.title}* sudah kami ubah menjadi *${shootLabel(g.shootDate)}*.\n\nDetail project bisa dilihat lewat tautan ini:\n${clientLink}`;
 /** First message in a new project thread. */
+/** A Google Maps link (share link or google.com/maps), else "" — only these are shown or linked. */
+export const mapsLink = (u?: string) => { const v = String(u ?? "").trim(); return /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.[a-z.]+|(www\.)?google\.[a-z.]+\/maps)(\/|\?|$)/i.test(v) && v.length <= 500 && !/[\s()<>]/.test(v) ? v : ""; };
 export function discordProjectMessage(g: Gallery, links: { hub: string; client: string }, ping: string[] | "everyone" = []): DiscordPayload {
   const when = shootLabel(g.shootDate);
   const who = [g.client?.company, g.client?.contact].filter(Boolean).join(" · ");
   const lines = [[when && `Shoot **${when}**`, g.city, `${KIND_LABEL[g.kind ?? "PH"]} (${g.kind ?? "PH"})`].filter(Boolean).join(" · ")];
   if (who) lines.push(`Klien: ${who}`);
+  const wa = waNumber(g), maps = mapsLink(g.mapsUrl);
+  if (wa) lines.push(`WA PIC: [${g.client!.whatsapp!.replace(/[^\d+ -]/g, "").trim()}](https://wa.me/${wa})`);
+  if (maps) lines.push(`📍 [Lokasi di Google Maps](${maps})`);
   // Mentioning someone in a thread adds them to it, so the whole team gets its notifications.
   const content = ping === "everyone" ? "@everyone" : ping.map(id => `<@${id}>`).join(" ");
   return { ...(content ? { content, allowed_mentions: ping === "everyone" ? { parse: ["everyone"], users: [] } : { parse: [], users: ping } } : {}), embeds: [{ title: cut(`📁 Project baru · ${g.title}`, 250), url: links.hub, description: lines.join("\n"), color: 0x8756e8, footer: { text: "FORIOR Workspace · Projects" }, timestamp: new Date().toISOString() }], components: discordButtons(links) };

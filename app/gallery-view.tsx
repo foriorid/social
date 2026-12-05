@@ -4,13 +4,13 @@
 // pick Edit (and RAW) photos with notes → wait for editing → review / ask revision → download finals.
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { addToCalendar } from "../supabase/functions/gcal/gcal";
-import { Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, FileText, Globe, Heart, Images, Loader2, Lock, MapPin, MessageSquare, Phone, Plus, Send, Sparkles, Upload, X } from "lucide-react";
+import { ExternalLink, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, FileText, Globe, Heart, Images, Loader2, Lock, MapPin, MessageSquare, Phone, Plus, Send, Sparkles, Upload, X } from "lucide-react";
 import { supabase } from "./lib/cloud";
 import { PhaseTracker, PHASE_CLASS, fmtDate } from "./delivery";
 import { ClientVideos } from "./video-delivery";
 import { InvoiceViewer, usePdf } from "./invoice";
 import { rp, shootText, STAGE_LABEL, type ClientInvoice } from "../supabase/functions/gallery/invoice";
-import { ADDON_PACKAGES, addonValue, isVideoOnly, normalizeAddons, videoSummary, PHASE_SHORT, groupBySection, type ClientAction, type Gallery, type Photo } from "../supabase/functions/gallery/delivery";
+import { ADDON_PACKAGES, addonValue, mapsLink, isVideoOnly, normalizeAddons, videoSummary, PHASE_SHORT, groupBySection, type ClientAction, type Gallery, type Photo } from "../supabase/functions/gallery/delivery";
 
 const FORIOR = { website: "www.forior.id", phone: "081542048268", tagline: "Interior Photo Services" };
 const rupiah = (n: number) => "Rp " + n.toLocaleString("id-ID");
@@ -185,13 +185,13 @@ function Done({ title, text }: { title: string; text: string }) { return <sectio
 function Wait({ icon, title, text, tone }: { icon: React.ReactNode; title: string; text: string; tone: string }) { return <section className={`gv-card gv-done ${tone}`}><span className="gv-done-icon">{icon}</span><h2>{title}</h2><p>{text}</p></section>; }
 /** The booking the DP confirms: property, city and shoot time as the admin set them. */
 function ShootSummary({ g }: { g: ClientGallery }) {
-  const shoot = shootText(g.shootDate), place = g.invoice?.location || g.title;
+  const shoot = shootText(g.shootDate), place = g.invoice?.location || g.title, maps = mapsLink(g.mapsUrl);
   // Offered while the shoot is ahead; the copy in the client's calendar doesn't follow a reschedule (the WA does).
-  const cal = g.shootDate && /T\d{2}:\d{2}/.test(g.shootDate) && !isPast(g.shootDate) ? addToCalendar({ title: `Pemotretan ${place} · FORIOR`, start: g.shootDate, location: [place, g.city].filter(Boolean).join(", "), details: typeof window === "undefined" ? "" : `Detail project: ${window.location.href}` }) : null;
+  const cal = g.shootDate && /T\d{2}:\d{2}/.test(g.shootDate) && !isPast(g.shootDate) ? addToCalendar({ title: `Pemotretan ${place} · FORIOR`, start: g.shootDate, location: maps || [place, g.city].filter(Boolean).join(", "), details: typeof window === "undefined" ? "" : `Detail project: ${window.location.href}` }) : null;
   return <section className="gv-card"><h3 className="gv-h3">Ringkasan project</h3>
     <div className="gv-deadlines">
       <div className="gv-deadline"><Building2 size={16} /><div><small>Properti</small><b>{g.invoice?.location || g.title}</b></div></div>
-      {g.city && <div className="gv-deadline"><MapPin size={16} /><div><small>Lokasi</small><b>{g.city}</b></div></div>}
+      {(g.city || maps) && <div className="gv-deadline"><MapPin size={16} /><div><small>Lokasi</small><b>{g.city}</b>{maps && <a className="gv-maps" href={maps} target="_blank" rel="noreferrer">Buka di Google Maps <ExternalLink size={12} /></a>}</div></div>}
       <div className="gv-deadline"><CalendarDays size={16} /><div><small>Jadwal shoot</small><b>{shoot || "Diatur bersama admin"}</b></div></div>
     </div>
     {cal && <div className="gv-inv-actions" style={{ marginTop: 12 }}>
