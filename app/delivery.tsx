@@ -15,7 +15,7 @@ import { useStored } from "./lib/store";
 import { clientGuest, defaultCalendarAccount, pushShoot, shootSyncOf } from "./lib/shootcal";
 import { AdminVideos } from "./video-delivery";
 import { InvoiceTab } from "./invoice";
-import { CITIES, cityCode, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
+import { CITIES, cityCode, mapsLink, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; slug: string; data: Gallery; updated_at: string };
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -225,7 +225,7 @@ function ImportModal({ rows, onClose, onDone }: { rows: Row[]; onClose: () => vo
 }
 
 function NewGalleryModal({ taken, onClose, onCreated }: { taken: string[]; onClose: () => void; onCreated: (row: Row) => void }) {
-  const [form, setForm] = useState({ title: "", company: "", contact: "", whatsapp: "", email: "", selectionLimit: "", rawSelectionLimit: "", previewFolderUrl: "", shootDate: "", kind: "PH" as ProjectKind, city: "" });
+  const [form, setForm] = useState({ title: "", company: "", contact: "", whatsapp: "", email: "", selectionLimit: "", rawSelectionLimit: "", previewFolderUrl: "", shootDate: "", kind: "PH" as ProjectKind, city: "", mapsUrl: "" });
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [cloud] = useCloud(), [thread, setThread] = useState(true);
   const bot = !!cloud.keys.discord_bot, tname = threadName(form);
@@ -240,7 +240,7 @@ function NewGalleryModal({ taken, onClose, onCreated }: { taken: string[]; onClo
       const id = crypto.randomUUID();
       let g = newGallery({ id, slug: uniqueSlug(slugify(form.title), taken), title: form.title.trim(), client: { company: form.company, contact: form.contact, whatsapp: form.whatsapp, email: form.email }, selectionLimit: Number(form.selectionLimit), rawSelectionLimit: Number(form.rawSelectionLimit), previewFolderUrl: form.previewFolderUrl.trim() });
       if (form.shootDate) g = { ...g, shootDate: form.shootDate, plan: { source: "manual" } };
-      g = { ...g, kind: form.kind, ...(form.city.trim() ? { city: form.city.trim() } : {}) };
+      g = { ...g, kind: form.kind, ...(form.city.trim() ? { city: form.city.trim() } : {}), ...(mapsLink(form.mapsUrl) ? { mapsUrl: mapsLink(form.mapsUrl) } : {}) };
       let warning = "";
       if (g.previewFolderUrl) { try { g = withFolder(g, "preview", g.previewFolderUrl, await listSectioned(g.previewFolderUrl)); } catch (e) { warning = e instanceof Error ? e.message : String(e); } }
       const { data, error } = await supabase.from("galleries").insert({ id, slug: g.slug, data: g, workspace_id: readCloud().workspaceId }).select("id, slug, data, updated_at").single();
@@ -268,7 +268,7 @@ function NewGalleryModal({ taken, onClose, onCreated }: { taken: string[]; onClo
       <div className="settings-field full"><label htmlFor="g-shoot">Jadwal shoot (opsional)</label><input id="g-shoot" type="datetime-local" value={form.shootDate} onChange={set("shootDate")} /><small className="dl-hint">Muncul di Jadwal Shoot dan dashboard. Rencana dari Photo Planner mengisi ini otomatis.</small></div>
       {calAcct && form.shootDate && <label className="settings-field full dl-thread-opt"><span><input type="checkbox" checked={toCal} onChange={e => setToCal(e.target.checked)} /> <b>Masukkan ke Google Calendar</b></span>
         <small className="dl-hint">{invitee ? <>Undangan dikirim ke <code>{invitee}</code></> : "Isi email klien agar klien ikut diundang."}</small></label>}
-      <KindCity kind={form.kind} city={form.city} onKind={kind => setForm(f => ({ ...f, kind }))} onCity={city => setForm(f => ({ ...f, city }))} />
+      <KindCity kind={form.kind} city={form.city} maps={form.mapsUrl} onKind={kind => setForm(f => ({ ...f, kind }))} onCity={city => setForm(f => ({ ...f, city }))} onMaps={mapsUrl => setForm(f => ({ ...f, mapsUrl }))} />
       {bot && <label className="settings-field full dl-thread-opt"><span><input type="checkbox" checked={thread} onChange={e => setThread(e.target.checked)} /> <b>Buat thread Discord otomatis</b></span>
         <small className="dl-hint">{tname ? <>Nama thread: <code>{tname}</code></> : "Isi jadwal shoot dulu — thread dibuat di channel bulan shoot."}</small></label>}
       <div className="settings-field"><label htmlFor="g-limit">Kuota foto Edit</label><input id="g-limit" type="number" min="0" value={form.selectionLimit} onChange={set("selectionLimit")} placeholder="mis. 30 (0 = tanpa batas)" /></div>
@@ -316,10 +316,11 @@ function FolderModal({ type, initial, onLoad, onClose }: { type: FolderType; ini
 }
 
 /** Jenis (thread code) and city; the city's 3-letter code shows as you type. */
-function KindCity({ kind, city, onKind, onCity }: { kind: ProjectKind; city: string; onKind: (k: ProjectKind) => void; onCity: (c: string) => void }) {
+function KindCity({ kind, city, maps, onKind, onCity, onMaps }: { kind: ProjectKind; city: string; maps: string; onKind: (k: ProjectKind) => void; onCity: (c: string) => void; onMaps: (m: string) => void }) {
   return <>
     <div className="settings-field"><label>Jenis project</label><div className="f-chips dl-kinds">{PROJECT_KINDS.map(k => <button type="button" key={k} className={kind === k ? "active" : ""} onClick={() => onKind(k)} title={KIND_LABEL[k]}>{k}</button>)}</div><small className="dl-hint">{KIND_LABEL[kind]}</small></div>
     <div className="settings-field"><label htmlFor="g-city">Kota shoot</label><input id="g-city" list="dl-cities" value={city} onChange={e => onCity(e.target.value)} placeholder="mis. Bogor" /><datalist id="dl-cities">{CITIES.map(c => <option key={c} value={c} />)}</datalist><small className="dl-hint">{city.trim() ? <>Kode kota: <b>{cityCode(city)}</b></> : "Kode 3 huruf dibuat otomatis (Bogor → BGR)."}</small></div>
+    <div className="settings-field full"><label htmlFor="g-maps">Lokasi Google Maps</label><input id="g-maps" value={maps} onChange={e => onMaps(e.target.value)} placeholder="https://maps.app.goo.gl/…" /><small className="dl-hint">{maps.trim() && !mapsLink(maps) ? "Bukan link Google Maps — di Maps: pilih lokasi → Bagikan → Salin link." : "Tampil di notif Discord, halaman klien, dan Google Calendar."}</small></div>
   </>;
 }
 
@@ -355,7 +356,7 @@ function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; 
   const f = (k: keyof typeof form, label: string, type = "text") => <div className="settings-field"><label htmlFor={`e-${k}`}>{label}</label><input id={`e-${k}`} type={type} value={form[k]} onChange={e => setForm(x => ({ ...x, [k]: e.target.value }))} /></div>;
   const save = async () => {
     setBusy(true);
-    const next: Gallery = { ...g, title: form.title.trim() || g.title, slug: slugify(form.slug || form.title), client: { company: form.company, contact: form.contact, whatsapp: form.whatsapp, email: form.email }, selectionLimit: Math.max(0, Number(form.selectionLimit) || 0), rawSelectionLimit: Math.max(0, Number(form.rawSelectionLimit) || 0), selectByDate: form.selectByDate, feedbackByDate: form.feedbackByDate, downloadExpiry: form.downloadExpiry, shootDate: form.shootDate || undefined, kind: form.kind as ProjectKind, city: form.city.trim() || undefined };
+    const next: Gallery = { ...g, title: form.title.trim() || g.title, slug: slugify(form.slug || form.title), client: { company: form.company, contact: form.contact, whatsapp: form.whatsapp, email: form.email }, selectionLimit: Math.max(0, Number(form.selectionLimit) || 0), rawSelectionLimit: Math.max(0, Number(form.rawSelectionLimit) || 0), selectByDate: form.selectByDate, feedbackByDate: form.feedbackByDate, downloadExpiry: form.downloadExpiry, shootDate: form.shootDate || undefined, kind: form.kind as ProjectKind, city: form.city.trim() || undefined, mapsUrl: mapsLink(form.mapsUrl) || undefined };
     const name = g.discord && threadName(next);
     if (g.discord && name) next.discord = { ...g.discord, name };
     const ok = await onSave(next);
@@ -372,7 +373,7 @@ function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; 
     }
     // Keep the Google Calendar event in step; Google emails its guests (the client) the change.
     const cal = shootSyncOf(rowId), guests = clientGuest(next, cal);
-    if (cal?.eventId && next.shootDate && (moved || next.title !== g.title || guests.length)) {
+    if (cal?.eventId && next.shootDate && (moved || next.title !== g.title || next.mapsUrl !== g.mapsUrl || guests.length)) {
       try { await pushShoot({ id: rowId, data: next }, cal.accountId, { guests }); msg += guests.length ? " Undangan Google Calendar dikirim ke email klien." : " Google Calendar ikut diperbarui."; }
       catch (e) { msg += ` Google Calendar belum diperbarui: ${e instanceof Error ? e.message : e}`; }
     }
@@ -387,7 +388,7 @@ function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; 
       {f("company", "Klien / perusahaan")}{f("contact", "Nama PIC")}{f("whatsapp", "WhatsApp")}{f("email", "Email")}
       {f("selectionLimit", "Kuota Edit (0 = tanpa batas)", "number")}{f("rawSelectionLimit", "Kuota RAW (0 = nonaktif)", "number")}
       {f("shootDate", "Jadwal shoot", "datetime-local")}{f("selectByDate", "Pilih foto sebelum", "date")}{f("feedbackByDate", "Feedback sebelum", "date")}{f("downloadExpiry", "Unduhan sampai", "date")}
-      <KindCity kind={form.kind as ProjectKind} city={form.city} onKind={kind => setForm(x => ({ ...x, kind }))} onCity={city => setForm(x => ({ ...x, city }))} />
+      <KindCity kind={form.kind as ProjectKind} city={form.city} maps={form.mapsUrl} onKind={kind => setForm(x => ({ ...x, kind }))} onCity={city => setForm(x => ({ ...x, city }))} onMaps={mapsUrl => setForm(x => ({ ...x, mapsUrl }))} />
       {moved && waNumber({ ...g, client: { ...g.client, whatsapp: form.whatsapp } }) && <label className="settings-field full dl-wa-opt"><span><input type="checkbox" checked={tellClient} onChange={e => setTellClient(e.target.checked)} /> Kabari klien via WA tentang jadwal baru</span></label>}
     </div>
     <div className="cp-modal-actions"><button className="outline-button" onClick={onClose} disabled={busy}>Batal</button><button className="primary-button" onClick={save} disabled={busy}><Check size={15} /> {busy ? "Menyimpan…" : "Simpan"}</button></div>
@@ -672,7 +673,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
 }
 
 function toForm(g: Gallery) {
-  return { title: g.title, slug: g.slug, company: g.client?.company ?? "", contact: g.client?.contact ?? "", whatsapp: g.client?.whatsapp ?? "", email: g.client?.email ?? "", selectionLimit: String(g.selectionLimit || ""), rawSelectionLimit: String(g.rawSelectionLimit || ""), selectByDate: g.selectByDate?.slice(0, 10) ?? "", feedbackByDate: g.feedbackByDate?.slice(0, 10) ?? "", downloadExpiry: g.downloadExpiry?.slice(0, 10) ?? "", shootDate: g.shootDate?.slice(0, 16) ?? "", kind: g.kind ?? "PH", city: g.city ?? "" };
+  return { title: g.title, slug: g.slug, company: g.client?.company ?? "", contact: g.client?.contact ?? "", whatsapp: g.client?.whatsapp ?? "", email: g.client?.email ?? "", selectionLimit: String(g.selectionLimit || ""), rawSelectionLimit: String(g.rawSelectionLimit || ""), selectByDate: g.selectByDate?.slice(0, 10) ?? "", feedbackByDate: g.feedbackByDate?.slice(0, 10) ?? "", downloadExpiry: g.downloadExpiry?.slice(0, 10) ?? "", shootDate: g.shootDate?.slice(0, 16) ?? "", kind: g.kind ?? "PH", city: g.city ?? "", mapsUrl: g.mapsUrl ?? "" };
 }
 
 /** Projects › Harga add-on: the extra edited-photo packages clients can add on their gallery page (per workspace). */

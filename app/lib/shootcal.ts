@@ -3,7 +3,7 @@
 // gallery, which clients can read.
 import { readCloud, supabase } from "./cloud";
 import { readStored, writeStored } from "./store";
-import type { Gallery } from "../../supabase/functions/gallery/delivery";
+import { mapsLink, type Gallery } from "../../supabase/functions/gallery/delivery";
 
 export type ShootSync = { accountId: string; email: string; eventId: string; start: string; hours: number; location: string; link: string; guests?: string[] };
 export type ShootRow = { id: string; data: Gallery };
@@ -27,7 +27,7 @@ export async function defaultCalendarAccount(): Promise<string> {
 export async function pushShoot(r: ShootRow, accountId: string, extra: { hours?: number; location?: string; guests?: string[] } = {}) {
   const prev = shootSyncOf(r.id), g = r.data;
   if (!g.shootDate) throw new Error("Project ini belum punya jadwal shoot.");
-  const hours = extra.hours ?? prev?.hours ?? 2, location = extra.location ?? prev?.location ?? "", guests = [...new Set([...(prev?.guests ?? []), ...(extra.guests ?? [])])];
+  const hours = extra.hours ?? prev?.hours ?? 2, location = extra.location ?? (mapsLink(g.mapsUrl) || prev?.location || g.city || ""), guests = [...new Set([...(prev?.guests ?? []), ...(extra.guests ?? [])])];
   const link = `${window.location.origin}${window.location.pathname}`;
   const res = await gcal<{ eventId: string; link: string; email: string; accountId: string }>("upsert", {
     accountId, eventId: prev?.accountId === accountId ? prev.eventId || undefined : undefined, start: g.shootDate.slice(0, 16), hours, location, guests: extra.guests ?? [],

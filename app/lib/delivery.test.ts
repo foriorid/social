@@ -207,6 +207,13 @@ test("discord: Edit + RAW picks are one message; new project thread pings member
   assert.equal(p.content, "<@123456789012345678>");
   assert.deepEqual(d.discordProjectMessage(g, links, "everyone").allowed_mentions, { parse: ["everyone"], users: [] });
   assert.equal(d.discordProjectMessage(g, links).content, undefined);
+  const withPic = d.discordProjectMessage({ ...g, client: { contact: "Emrand", whatsapp: "0815-4204 8268" }, mapsUrl: "https://maps.app.goo.gl/AbC123" }, links).embeds![0].description;
+  assert.match(withPic, /WA PIC: \[0815-4204 8268\]\(https:\/\/wa\.me\/6281542048268\)/);
+  assert.match(withPic, /📍 \[Lokasi di Google Maps\]\(https:\/\/maps\.app\.goo\.gl\/AbC123\)/);
+  assert.equal(d.mapsLink("https://www.google.com/maps/place/Villa/@-8.5,115.2,17z"), "https://www.google.com/maps/place/Villa/@-8.5,115.2,17z");
+  assert.equal(d.mapsLink("https://evil.com/maps.app.goo.gl"), "");
+  assert.equal(d.mapsLink("javascript:alert(1)"), "");
+  assert.doesNotMatch(d.discordProjectMessage({ ...g, mapsUrl: "https://evil.com" }, links).embeds![0].description, /Maps/);
 });
 
 test("discord threads: city codes, thread names, month channels, pasted links", async () => {
