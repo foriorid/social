@@ -79,3 +79,12 @@ export function dayOf(start: string, tz = TZ): string {
   if (Number.isNaN(d.getTime())) return start.slice(0, 10);
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
+
+/** "Add to my calendar" for a client: a Google Calendar template link and an .ics file (Apple/Outlook). Jakarta is UTC+7 all year. */
+export function addToCalendar(s: { title: string; start: string; hours?: number; location?: string; details?: string }) {
+  const start = s.start.slice(0, 16), end = addHours(start, s.hours ?? 2), stamp = (local: string) => addHours(local, -7).replace(/[-:]/g, "") + "00Z";
+  const google = `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: "TEMPLATE", text: s.title, dates: `${stamp(start)}/${stamp(end)}`, details: s.details ?? "", location: s.location ?? "" })}`;
+  const esc = (t: string) => t.replace(/([\;,])/g, "\\$1").replace(/\n/g, "\\n");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//FORIOR//Shoot//ID", "BEGIN:VEVENT", `UID:${stamp(start)}-${encodeURIComponent(s.title).slice(0, 40)}@forior.id`, `DTSTAMP:${stamp(start)}`, `DTSTART:${stamp(start)}`, `DTEND:${stamp(end)}`, `SUMMARY:${esc(s.title)}`, `LOCATION:${esc(s.location ?? "")}`, `DESCRIPTION:${esc(s.details ?? "")}`, "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Pemotretan besok", "TRIGGER:-P1D", "END:VALARM", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  return { google, ics };
+}

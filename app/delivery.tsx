@@ -12,6 +12,7 @@ import { useDetail } from "./lib/hashnav";
 import { activeWorkspace, callServer, readCloud, supabase, switchWorkspace } from "./lib/cloud";
 import { BackButton, notify, useCloud } from "./modules";
 import { useStored } from "./lib/store";
+import { clientGuest, defaultCalendarAccount, pushShoot, shootSyncOf } from "./lib/shootcal";
 import { AdminVideos } from "./video-delivery";
 import { InvoiceTab } from "./invoice";
 import { CITIES, cityCode, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
@@ -228,6 +229,9 @@ function NewGalleryModal({ taken, onClose, onCreated }: { taken: string[]; onClo
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [cloud] = useCloud(), [thread, setThread] = useState(true);
   const bot = !!cloud.keys.discord_bot, tname = threadName(form);
+  const [calAcct, setCalAcct] = useState(""), [toCal, setToCal] = useState(true);
+  useEffect(() => { defaultCalendarAccount().then(setCalAcct).catch(() => {}); }, []);
+  const invitee = clientGuest({ client: { email: form.email } } as Gallery)[0];
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [k]: e.target.value }));
   const create = async () => {
     if (!form.title.trim()) return setError("Isi judul galeri.");
@@ -246,7 +250,9 @@ function NewGalleryModal({ taken, onClose, onCreated }: { taken: string[]; onClo
         try { const { discord } = await callServer<{ discord: DiscordThread }>("discord.thread.create", { rowId: id }); row = { ...row, data: { ...row.data, discord } }; }
         catch (e) { warning ||= `thread Discord belum dibuat (${e instanceof Error ? e.message : e}) — coba lagi dari halaman project`; }
       }
-      notify(warning ? `Galeri dibuat, tapi foto belum termuat: ${warning}` : `Galeri dibuat${g.previewPhotos.length ? ` dengan ${g.previewPhotos.length} foto` : ""}.`);
+      let calWarn = "";
+      if (calAcct && toCal && g.shootDate) { try { await pushShoot(row, calAcct, { guests: clientGuest(row.data) }); } catch (e) { calWarn = ` Belum masuk Google Calendar (${e instanceof Error ? e.message : e}) — coba lagi dari Jadwal Shoot.`; } }
+      notify((warning ? `Galeri dibuat, tapi foto belum termuat: ${warning}` : `Galeri dibuat${g.previewPhotos.length ? ` dengan ${g.previewPhotos.length} foto` : ""}.`) + calWarn);
       onCreated(row);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
@@ -260,6 +266,8 @@ function NewGalleryModal({ taken, onClose, onCreated }: { taken: string[]; onClo
       <div className="settings-field"><label htmlFor="g-wa">WhatsApp</label><input id="g-wa" value={form.whatsapp} onChange={set("whatsapp")} placeholder="+62 …" /></div>
       <div className="settings-field"><label htmlFor="g-email">Email</label><input id="g-email" value={form.email} onChange={set("email")} /></div>
       <div className="settings-field full"><label htmlFor="g-shoot">Jadwal shoot (opsional)</label><input id="g-shoot" type="datetime-local" value={form.shootDate} onChange={set("shootDate")} /><small className="dl-hint">Muncul di Jadwal Shoot dan dashboard. Rencana dari Photo Planner mengisi ini otomatis.</small></div>
+      {calAcct && form.shootDate && <label className="settings-field full dl-thread-opt"><span><input type="checkbox" checked={toCal} onChange={e => setToCal(e.target.checked)} /> <b>Masukkan ke Google Calendar</b></span>
+        <small className="dl-hint">{invitee ? <>Undangan dikirim ke <code>{invitee}</code></> : "Isi email klien agar klien ikut diundang."}</small></label>}
       <KindCity kind={form.kind} city={form.city} onKind={kind => setForm(f => ({ ...f, kind }))} onCity={city => setForm(f => ({ ...f, city }))} />
       {bot && <label className="settings-field full dl-thread-opt"><span><input type="checkbox" checked={thread} onChange={e => setThread(e.target.checked)} /> <b>Buat thread Discord otomatis</b></span>
         <small className="dl-hint">{tname ? <>Nama thread: <code>{tname}</code></> : "Isi jadwal shoot dulu — thread dibuat di channel bulan shoot."}</small></label>}
@@ -361,6 +369,12 @@ function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; 
         if (r.wa === "sent") msg += " Klien sudah dikabari via WA.";
         else if (r.wa) msg += ` WA ke klien gagal: ${r.wa}.`;
       } catch (e) { msg += ` Notif jadwal gagal: ${e instanceof Error ? e.message : e}`; }
+    }
+    // Keep the Google Calendar event in step; Google emails its guests (the client) the change.
+    const cal = shootSyncOf(rowId), guests = clientGuest(next, cal);
+    if (cal?.eventId && next.shootDate && (moved || next.title !== g.title || guests.length)) {
+      try { await pushShoot({ id: rowId, data: next }, cal.accountId, { guests }); msg += guests.length ? " Undangan Google Calendar dikirim ke email klien." : " Google Calendar ikut diperbarui."; }
+      catch (e) { msg += ` Google Calendar belum diperbarui: ${e instanceof Error ? e.message : e}`; }
     }
     setBusy(false); notify(msg); onClose();
   };
