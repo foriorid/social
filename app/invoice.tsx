@@ -14,6 +14,8 @@ import { billingOf, customAddons, dpAmount, dueOf, inReview, invoiceDoc, invoice
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const enDate = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(d) ? new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }) : d);
 const idDate = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "");
+/** "5 Dec 2026" */
+const shortDate = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "");
 const usd = (n: number) => "Rp " + Math.round(n).toLocaleString("en-US");
 const rid = () => Math.random().toString(36).slice(2, 10);
 
@@ -91,8 +93,8 @@ export function InvoiceDoc({ doc, shoot }: { doc: ClientInvoice; shoot?: string 
     </tbody></table>
     <div className="inv-doc-sum">
       <div><b>Total</b><b>{usd(doc.total)}</b></div>
-      {doc.dp && <div className="g"><span>Down Payment ({doc.dpPct}%){dpPaid ? " · paid" : ""}</span><span>{dpPaid ? "− " : ""}{usd(doc.dp.amount)}</span></div>}
-      {finalPaid > 0 && <div className="g"><span>Final payment · paid</span><span>− {usd(finalPaid)}</span></div>}
+      {doc.dp && <div className="g"><span>Down Payment ({doc.dpPct}%){dpPaid ? ` · Paid (${shortDate(dpPaid.decidedAt ?? dpPaid.at)})` : ""}</span><span>{dpPaid ? "− " : ""}{usd(doc.dp.amount)}</span></div>}
+      {finalPaid > 0 && <div className="g"><span>Final Payment · Paid ({shortDate(doc.payments.filter(p => p.stage === "final" && p.status === "paid").map(p => p.decidedAt ?? p.at).sort().pop())})</span><span>− {usd(finalPaid)}</span></div>}
       <div className="due"><span>Amount Due</span><span>{usd(due)}</span></div>
     </div>
     {paidAll && <div className="inv-stamp">LUNAS<small>{idDate(doc.payments.filter(p => p.status === "paid").map(p => p.decidedAt ?? p.at).sort().pop())}</small></div>}
