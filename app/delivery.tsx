@@ -373,7 +373,7 @@ function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; 
     }
     // Keep the Google Calendar event in step; Google emails its guests (the client) the change.
     const cal = shootSyncOf(rowId), guests = clientGuest(next, cal);
-    if (cal?.eventId && next.shootDate && (moved || next.title !== g.title || next.mapsUrl !== g.mapsUrl || guests.length)) {
+    if (cal?.eventId && next.shootDate && (moved || next.title !== g.title || next.mapsUrl !== g.mapsUrl || cal.page !== galleryLink(next.slug) || guests.length)) {
       try { await pushShoot({ id: rowId, data: next }, cal.accountId, { guests }); msg += guests.length ? " Undangan Google Calendar dikirim ke email klien." : " Google Calendar ikut diperbarui."; }
       catch (e) { msg += ` Google Calendar belum diperbarui: ${e instanceof Error ? e.message : e}`; }
     }
