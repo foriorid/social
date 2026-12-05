@@ -19,9 +19,12 @@ export type Payment = {
 };
 /** Changed only by the Edge Functions. */
 export type InvoiceState = { dp?: { amount: number; issuedAt: string }; final?: { issuedAt: string }; payments: Payment[] };
-export type BillingSettings = { company: string; address: string; contact: string; bank: string; account: string; accountName: string; prefix: string; nextNumber: number; dpPct: number; terms: string; /** Discord user IDs allowed to confirm payments from Discord. */ approvers: string };
-export const BILLING_DEFAULT: BillingSettings = { company: "", address: "", contact: "", bank: "", account: "", accountName: "", prefix: "INV", nextNumber: 1, dpPct: 50, terms: "", approvers: "" };
+export type BillingSettings = { company: string; address: string; contact: string; bank: string; account: string; accountName: string; prefix: string; nextNumber: number; dpPct: number; terms: string; /** Discord user IDs allowed to confirm payments from Discord. */ approvers: string;
+  /** Signature + stamp as one image (data URL), shown at the bottom of the invoice. */ signature: string };
+export const BILLING_DEFAULT: BillingSettings = { company: "", address: "", contact: "", bank: "", account: "", accountName: "", prefix: "INV", nextNumber: 1, dpPct: 50, terms: "", approvers: "", signature: "" };
 export const billingOf = (raw: unknown): BillingSettings => ({ ...BILLING_DEFAULT, ...(raw && typeof raw === "object" ? raw as Partial<BillingSettings> : {}) });
+/** Only a base64 PNG / JPEG / WebP data URL is shown on the invoice. */
+export const SIGNATURE_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 export const STAGE_LABEL: Record<PayStage, string> = { dp: "DP", final: "pelunasan" };
 
 export class InvoiceError extends Error { code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
@@ -111,7 +114,7 @@ export type ClientInvoice = Omit<InvoiceData, "items"> & {
   dp: { amount: number; issuedAt: string; paid: boolean } | null; final: { issuedAt: string; due: number; paid: boolean } | null;
   open: PayStage | null; due: number; review: boolean; rejected: string | null;
   payments: { stage: PayStage; amount: number; status: PayStatus; at: string; decidedAt?: string; method: Payment["method"] }[];
-  billing: Pick<BillingSettings, "company" | "address" | "contact" | "bank" | "account" | "accountName" | "terms">;
+  billing: Pick<BillingSettings, "company" | "address" | "contact" | "bank" | "account" | "accountName" | "terms" | "signature">;
 };
 export function clientInvoice(inv: InvoiceData | null | undefined, s: InvoiceState | null | undefined, g: Gallery, b: BillingSettings): ClientInvoice | null {
   return inv && s && (s.dp || s.final) ? invoiceDoc(inv, s, g, b) : null;
@@ -127,7 +130,7 @@ export function invoiceDoc(inv: InvoiceData, s: InvoiceState, g: Gallery, b: Bil
     open, due: open ? dueOf(inv, s, g, open) : 0, review: !!(open && inReview(s, open)),
     rejected: last?.status === "rejected" ? last.reason || "Bukti belum dapat diverifikasi." : null,
     payments: s.payments.map(({ stage, amount, status, at, decidedAt, method }) => ({ stage, amount, status, at, decidedAt, method })),
-    billing: { company: b.company, address: b.address, contact: b.contact, bank: b.bank, account: b.account, accountName: b.accountName, terms: b.terms }
+    billing: { company: b.company, address: b.address, contact: b.contact, bank: b.bank, account: b.account, accountName: b.accountName, terms: b.terms, signature: SIGNATURE_RE.test(b.signature) ? b.signature : "" }
   };
 }
 /** Gallery as the client may see it: no final files while the invoice locks them. */

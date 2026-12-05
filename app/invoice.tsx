@@ -4,12 +4,12 @@
 // The document matches FORIOR's Canva invoice and is saved as PDF through the browser's print dialog.
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, CheckCircle2, Copy, Download, ExternalLink, FileText, Lock, Plus, Receipt, Send, Trash2, X } from "lucide-react";
+import { Check, CheckCircle2, ImageUp, Copy, Download, ExternalLink, FileText, Lock, Plus, Receipt, Send, Trash2, X } from "lucide-react";
 import { callServer, readCloud, supabase } from "./lib/cloud";
 import { confirmDialog } from "./lib/confirm";
 import { notify } from "./modules";
 import type { Gallery } from "../supabase/functions/gallery/delivery";
-import { billingOf, customAddons, dpAmount, dueOf, inReview, invoiceDoc, invoiceLines, invoiceNumber, invoiceTotal, isPaid, newInvoice, rp, shootText, STAGE_LABEL, type BillingSettings, type ClientInvoice, type InvoiceData, type InvoiceItem, type InvoiceState, type PayStage } from "../supabase/functions/gallery/invoice";
+import { billingOf, customAddons, dpAmount, dueOf, inReview, invoiceDoc, invoiceLines, invoiceNumber, invoiceTotal, isPaid, newInvoice, rp, shootText, SIGNATURE_RE, STAGE_LABEL, type BillingSettings, type ClientInvoice, type InvoiceData, type InvoiceItem, type InvoiceState, type PayStage } from "../supabase/functions/gallery/invoice";
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const enDate = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(d) ? new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }) : d);
@@ -30,6 +30,17 @@ export function useBilling() {
   return { billing, save };
 }
 
+/** Signature + stamp image, scaled to at most 700px wide and kept as PNG (transparent background survives). */
+async function signatureData(file: File): Promise<string> {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 700 / img.width), c = document.createElement("canvas");
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+  const png = c.toDataURL("image/png");
+  // shortcut: stored inline in billing_settings and sent with every client invoice; move to Storage if it grows past ~500 KB.
+  return png.length <= 500_000 ? png : c.toDataURL("image/webp", 0.9);
+}
+
 export function BillingSettingsForm() {
   const { billing, save } = useBilling();
   const [d, setD] = useState<BillingSettings | null>(null);
@@ -47,6 +58,17 @@ export function BillingSettingsForm() {
     <div className="inv-2">{f("prefix", "AWALAN NOMOR", { placeholder: "FOR", hint: `Contoh: ${invoiceNumber(d.prefix, d.nextNumber, today())}` })}{f("nextNumber", "NOMOR BERIKUTNYA", { num: true })}</div>
     {f("dpPct", "DP DEFAULT (%)", { num: true })}
     {f("terms", "PAYMENT TERMS (DI INVOICE)", { area: true })}
+    <div className="settings-field"><label>TANDA TANGAN & STEMPEL</label>
+      <div className="inv-sign-pick">
+        {d.signature ? <img src={d.signature} alt="Tanda tangan dan stempel" /> : <span className="muted">Belum ada gambar</span>}
+        <label className="outline-button"><ImageUp size={14} /> {d.signature ? "Ganti" : "Unggah gambar"}<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={async e => {
+          const file = e.target.files?.[0]; e.target.value = ""; if (!file) return;
+          try { const url = await signatureData(file); if (!SIGNATURE_RE.test(url) || url.length > 800_000) throw new Error(); setD({ ...d, signature: url }); }
+          catch { notify("Gambar tidak bisa dipakai. Coba PNG/JPG yang lebih kecil."); }
+        }} /></label>
+        {d.signature && <button className="outline-button" onClick={() => setD({ ...d, signature: "" })}><Trash2 size={14} /> Hapus</button>}
+      </div>
+      <small>Satu gambar berisi tanda tangan + stempel. PNG latar transparan paling rapi. Tampil di kanan bawah invoice.</small></div>
     {f("approvers", "ID DISCORD YANG BOLEH KONFIRMASI PEMBAYARAN", { placeholder: "mis. 123456789012345678, 234567890123456789", hint: "Hanya Owner/Admin. Orang ini bisa menekan “Konfirmasi lunas” / “Tolak” pada bukti transfer di thread Discord. Cara ambil ID: Discord → Pengaturan → Lanjutan → Mode Developer, lalu klik kanan nama → Salin ID Pengguna." })}
     <div className="x-row"><button className="primary-button" disabled={JSON.stringify(d) === JSON.stringify(billing)} onClick={() => save(d).then(ok => ok && notify("Pengaturan invoice disimpan."))}><Check size={15} /> Simpan</button></div>
   </>;
@@ -78,7 +100,7 @@ export function InvoiceDoc({ doc, shoot }: { doc: ClientInvoice; shoot?: string 
       {b.terms && <div><b>💰 Payment Terms</b>{b.terms.split("\n").map((l, i) => <span key={i}>{l}</span>)}</div>}
       {b.account && <div className="pi"><b>💡 Payment Instruction</b><span>Please make payment at bank account:</span><span><strong>{b.account}</strong> ({b.bank})</span><span>a.n {b.accountName}</span></div>}
     </div>
-    <div className="inv-doc-sign"><b>{b.company}</b><span className="inv-mark">FORIOR</span></div>
+    <div className="inv-doc-sign"><b>{b.company}</b>{b.signature ? <img src={b.signature} alt="Tanda tangan dan stempel" /> : <span className="inv-mark">FORIOR</span>}</div>
     <div className="inv-doc-foot">{b.contact.split("|").map((x, i) => <span key={i}>{x.trim()}</span>)}</div>
   </div>;
 }
