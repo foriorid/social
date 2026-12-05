@@ -48,9 +48,10 @@ export async function announce(d: Deps, ws: string, rowId: string, g: Gallery, n
     await sendDiscord(invoiceDiscord(g, number, e, links), { thread: g.discord?.id, bot, webhook: hook });
   } catch (err) { console.error("discord", err); }
   try {
-    const token = waNumber(g) ? await d.secret(ws, "fonnte") : null;
-    if (token) {
-      const err = await fonnteSend(token, waNumber(g), invoiceWa(g, number, e, links.client));
+    const text = invoiceWa(g, number, e, links.client);
+    const token = text && waNumber(g) ? await d.secret(ws, "fonnte") : null;
+    if (text && token) {
+      const err = await fonnteSend(token, waNumber(g), text);
       if (err) console.error("fonnte", err);
       // That message already sent the download link: no separate "final ready" WhatsApp later.
       else if (e.kind === "paid" && e.stage === "final" && g.finalPhotos?.length) await d.sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object('final', ${new Date().toISOString()}::text)), updated_at = now() where id = ${rowId}::uuid`;
