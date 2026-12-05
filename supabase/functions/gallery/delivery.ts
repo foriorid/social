@@ -401,12 +401,20 @@ export const waHello = (name?: string) => { const n = (name ?? "").trim(); retur
 /** wa.me link with that message (opens WhatsApp for the admin to send); null without a number. */
 export const waLink = (g: Gallery, clientLink: string, stage: WaStage): string | null => (waNumber(g) ? `https://wa.me/${waNumber(g)}?text=${encodeURIComponent(waText(g, clientLink, stage))}` : null);
 /** Sends a WhatsApp text through Fonnte (the workspace's gateway). Returns null when sent, else Fonnte's reason. */
-export async function fonnteSend(token: string, target: string, message: string, f: typeof fetch = fetch): Promise<string | null> {
-  try {
-    const r = await f("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: token }, body: new URLSearchParams({ target, message, countryCode: "62" }) });
-    const data = await r.json().catch(() => ({}));
-    return r.ok && data?.status === true ? null : String(data?.reason ?? `HTTP ${r.status}`);
-  } catch (e) { return e instanceof Error ? e.message : String(e); }
+/** The project's share image (invoice card while one is open, else the cover photo) as a .png URL Fonnte can attach. */
+export const waImage = (app: string, g: Pick<Gallery, "slug">) => `${app}/gallery/${g.slug}/og.png`;
+/** Sends through Fonnte; with `image` the text becomes the caption of that picture (WhatsApp shows no link preview for
+ * automated messages). If the picture is refused (plan without attachments, fetch error) the text goes alone. */
+export async function fonnteSend(token: string, target: string, message: string, f: typeof fetch = fetch, image = ""): Promise<string | null> {
+  const send = async (extra: Record<string, string>) => {
+    try {
+      const r = await f("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: token }, body: new URLSearchParams({ target, message, countryCode: "62", ...extra }) });
+      const data = await r.json().catch(() => ({}));
+      return r.ok && data?.status === true ? null : String(data?.reason ?? `HTTP ${r.status}`);
+    } catch (e) { return e instanceof Error ? e.message : String(e); }
+  };
+  if (image) { const err = await send({ url: image, filename: "forior.png" }); if (!err) return null; console.error("fonnte image", err); }
+  return send({});
 }
 export type DiscordStage = "editing" | "preview" | "draft" | "final";
 /** Team message for the editor's steps: started editing (FYI, no ping); preview, draft or final ready (ping the admin, client link on its own line to copy).

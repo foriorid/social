@@ -457,7 +457,10 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
       notify("WhatsApp terkirim ke klien.");
     } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setSending(false); }
   };
-  const tellDiscord = (stage: string) => callServer("discord.phase", { rowId: row.id, stage }).catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
+  // For a first preview load the server also WhatsApps the client (Fonnte) and records it; mirror that here.
+  const tellDiscord = (stage: string, base: Gallery = g) => callServer<{ wa?: string }>("discord.phase", { rowId: row.id, stage })
+    .then(r => { if (!r?.wa) return; notify(r.wa); if (r.wa.startsWith("📲")) onSave({ ...base, waSent: { ...base.waSent, preview: new Date().toISOString() } }); })
+    .catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
   const load = (type: FolderType) => async (url: string) => {
     try {
       const files = await listSectioned(url);
@@ -467,7 +470,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
       if (!(await onSave(next))) return false;
       notify(`${files.length} foto ${SET_LABEL[type].toLowerCase()} dimuat dari Google Drive.${to ? ` Tahap diubah ke ${PHASE_SHORT[to]}.` : ""}`); setSet(type); setFilter("all"); setTab("galeri");
       const first = !photosOf(g, type).length;
-      if (files.length && (to || first) && type !== "revision") tellDiscord(type);
+      if (files.length && (to || first) && type !== "revision") tellDiscord(type, next);
       return true;
     } catch (e) { notify(e instanceof Error ? e.message : String(e)); return false; }
   };

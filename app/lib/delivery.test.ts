@@ -252,6 +252,10 @@ test("whatsapp gateway: Fonnte send and the Discord button that triggers it", as
   assert.equal(new URLSearchParams(String(sent!.init.body)).get("target"), "6281");
   const bad = (async () => new Response(JSON.stringify({ status: false, reason: "invalid token" }))) as unknown as typeof fetch;
   assert.equal(await d.fonnteSend("x", "6281", "Halo", bad), "invalid token");
+  const bodies: URLSearchParams[] = [];
+  const noAttach = (async (_u: string, init: RequestInit) => { const b = new URLSearchParams(String(init.body)); bodies.push(b); return new Response(JSON.stringify(b.get("url") ? { status: false, reason: "plan" } : { status: true })); }) as unknown as typeof fetch;
+  assert.equal(await d.fonnteSend("t", "6281", "Halo", noAttach, d.waImage("https://app.forior.id", g)), null, "falls back to text when the picture is refused");
+  assert.deepEqual(bodies.map(b => b.get("url")), ["https://app.forior.id/gallery/villa/og.png", null]);
   const links = { hub: "h", client: "https://app.forior.id/gallery/villa/" };
   const send = d.discordPhaseMessage(g, "final", links, [], "", "11111111-1111-4111-8111-111111111111")!.components![0].components[2];
   assert.deepEqual(send, { type: 2, style: 1, label: "Kirim WA ke klien", custom_id: "wa:11111111-1111-4111-8111-111111111111:final" });
