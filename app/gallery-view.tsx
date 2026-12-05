@@ -57,13 +57,13 @@ export function PublicGalleryPage() {
     try { setGallery(await call(slug, body as unknown as Record<string, unknown>)); return true; }
     catch (e) { setToast(e instanceof Error ? e.message : String(e)); return false; }
   }, [slug]);
-
-  if (state === "loading") return <main className="gv-page gv-center"><Loader2 className="gv-spin" size={28} /><p>Memuat galeri…</p></main>;
-  if (state === "missing" || !gallery) return <main className="gv-page gv-center"><Images size={32} /><h1>Galeri tidak ditemukan</h1><p>Periksa kembali link dari FORIOR, atau hubungi kami di {FORIOR.phone}.</p></main>;
   const pay = useCallback(async (body: Record<string, unknown>) => {
     try { setGallery(await call(slug, { action: "pay-proof", ...body })); return true; }
     catch (e) { setToast(e instanceof Error ? e.message : String(e)); return false; }
   }, [slug]);
+
+  if (state === "loading") return <main className="gv-page gv-center"><Loader2 className="gv-spin" size={28} /><p>Memuat galeri…</p></main>;
+  if (state === "missing" || !gallery) return <main className="gv-page gv-center"><Images size={32} /><h1>Galeri tidak ditemukan</h1><p>Periksa kembali link dari FORIOR, atau hubungi kami di {FORIOR.phone}.</p></main>;
   return <><PublicGallery g={gallery} act={act} pay={pay} notify={setToast} />{toast && <div className="gv-toast" role="status">{toast}</div>}</>;
 }
 
