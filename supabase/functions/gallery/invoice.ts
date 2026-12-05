@@ -169,16 +169,16 @@ export function invoiceDiscord(g: Gallery, number: string, e: InvoiceEvent, link
 const waHello = (name?: string) => { const n = (name ?? "").trim(); return !n ? "Halo," : /^(kak|bu|ibu|pak|bapak|mas|mbak)\b/i.test(n) ? `Halo ${n},` : `Halo Kak ${n},`; };
 /** WhatsApp message to the client for an invoice event (sent through Fonnte when it is set up). */
 export function invoiceWa(g: Gallery, number: string, e: InvoiceEvent, clientLink: string): string {
-  const t = `*${g.title}*`, st = STAGE_LABEL[e.stage], link = `\n${clientLink}`;
+  const st = STAGE_LABEL[e.stage], link = `\n${clientLink}`;
   const body = (() => { switch (e.kind) {
     case "issued": return e.stage === "dp"
-      ? `Berikut Invoice DP ${number} untuk ${t} sebesar *${rp(e.amount)}*.\n\nSilakan lihat invoice dan lakukan pembayaran lewat tautan ini:${link}`
-      : `Terima kasih sudah menyetujui hasil edit ${t}. Invoice pelunasan ${number} sebesar *${rp(e.amount)}* sudah tersedia.\n\nFile final terbuka otomatis setelah pembayaran kami terima. Lihat invoice lewat tautan ini:${link}`;
-    case "proof": return `Bukti transfer ${st} untuk ${t} sudah kami terima dan sedang kami cek. Kami kabari segera setelah terkonfirmasi.`;
+      ? `Ini invoice DP-nya ya (${number}), totalnya ${rp(e.amount)}. Invoice dan info pembayarannya bisa dilihat di sini:${link}\n\nKalau sudah transfer, bukti transfernya bisa langsung diunggah di link yang sama. Terima kasih!`
+      : `Terima kasih sudah approve hasil editnya 🙏 Invoice pelunasannya (${number}) sebesar ${rp(e.amount)} sudah bisa dilihat di sini:${link}\n\nBegitu pembayarannya kami terima, file final langsung bisa diunduh.`;
+    case "proof": return `Bukti transfer ${st}-nya sudah kami terima, terima kasih! Kami cek dulu ya, nanti kami kabari lagi.`;
     case "paid": return e.stage === "dp"
-      ? `Pembayaran DP ${t} sebesar *${rp(e.amount)}* sudah kami terima. Terima kasih!\n\n${e.shoot ? `Jadwal shoot Anda terkonfirmasi: *${e.shoot}*.` : "Selanjutnya, silakan atur jadwal shoot dengan admin kami."}`
-      : `Pelunasan ${t} sebesar *${rp(e.amount)}* sudah kami terima. Terima kasih!\n\nFile final sudah bisa diunduh di:${link}`;
-    case "rejected": return `Mohon maaf, bukti transfer ${st} untuk ${t} belum dapat kami verifikasi${e.reason ? ` (${e.reason})` : ""}.\n\nSilakan unggah ulang bukti yang sesuai lewat tautan ini:${link}`;
+      ? `DP-nya sudah masuk ya, terima kasih banyak 🙏\n\n${e.shoot ? `Jadwal pemotretannya sudah fix: ${e.shoot}. Sampai ketemu nanti!` : "Untuk jadwal pemotretannya, nanti kita atur bareng ya."}`
+      : `Pelunasannya sudah kami terima, terima kasih banyak 🙏 File final sudah bisa diunduh di sini ya:${link}\n\nSenang bisa kerja bareng, semoga suka sama hasilnya!`;
+    case "rejected": return `Maaf, bukti transfer ${st}-nya belum bisa kami verifikasi${e.reason ? ` (${e.reason})` : ""}. Boleh minta tolong unggah ulang lewat link ini?${link}`;
   } })();
   return `${waHello(g.client?.contact)}\n\n${body}`;
 }

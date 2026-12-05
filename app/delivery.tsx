@@ -442,25 +442,10 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
   useEffect(() => setLimit(BATCH), [set, filter, sort]);
 
   const copy = () => copyText(link, "Link klien disalin.");
-  const [cloud] = useCloud(), [sending, setSending] = useState(false);
   const waStage: WaStage = g.phase === "Done" ? "final" : g.phase === "Client Review" || g.phase === "Revision" ? "draft" : "preview";
-  // With Fonnte set up and the stage's photos loaded, one click sends from the server; otherwise WhatsApp opens with the message ready.
-  const sendWA = async () => {
-    if (!waNumber(g)) return notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
-    if (!cloud.keys.fonnte || !photosOf(g, waStage).length) { window.open(waLink(g, link, waStage)!, "_blank", "noopener"); return; }
-    const sent = g.waSent?.[waStage];
-    if (sent && !await confirmDialog(`WhatsApp ${waStage} sudah terkirim ke klien ${new Date(sent).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}. Kirim lagi?`)) return;
-    setSending(true);
-    try {
-      const { at } = await callServer<{ at: string }>("wa.send", { rowId: row.id, stage: waStage });
-      await onSave({ ...g, waSent: { ...g.waSent, [waStage]: at } });
-      notify("WhatsApp terkirim ke klien.");
-    } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setSending(false); }
-  };
-  // For a first preview load the server also WhatsApps the client (Fonnte) and records it; mirror that here.
-  const tellDiscord = (stage: string, base: Gallery = g) => callServer<{ wa?: string }>("discord.phase", { rowId: row.id, stage })
-    .then(r => { if (!r?.wa) return; notify(r.wa); if (r.wa.startsWith("📲")) onSave({ ...base, waSent: { ...base.waSent, preview: new Date().toISOString() } }); })
-    .catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
+  // Opens WhatsApp with the message ready; sent by hand so WhatsApp shows the link's photo preview.
+  const sendWA = () => waNumber(g) ? window.open(waLink(g, link, waStage)!, "_blank", "noopener") : notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
+  const tellDiscord = (stage: string) => callServer("discord.phase", { rowId: row.id, stage }).catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
   const load = (type: FolderType) => async (url: string) => {
     try {
       const files = await listSectioned(url);
@@ -470,7 +455,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
       if (!(await onSave(next))) return false;
       notify(`${files.length} foto ${SET_LABEL[type].toLowerCase()} dimuat dari Google Drive.${to ? ` Tahap diubah ke ${PHASE_SHORT[to]}.` : ""}`); setSet(type); setFilter("all"); setTab("galeri");
       const first = !photosOf(g, type).length;
-      if (files.length && (to || first) && type !== "revision") tellDiscord(type, next);
+      if (files.length && (to || first) && type !== "revision") tellDiscord(type);
       return true;
     } catch (e) { notify(e instanceof Error ? e.message : String(e)); return false; }
   };
@@ -557,7 +542,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
       </div>
       <button className="outline-button" onClick={copy}><Link2 size={15} /> Salin link</button>
       <a className="outline-button" href={link} target="_blank" rel="noreferrer"><ExternalLink size={15} /> Buka</a>
-      <button className="outline-button dl-wa" onClick={sendWA} disabled={sending}><MessageCircle size={15} /> {sending ? "Mengirim…" : g.waSent?.[waStage] && cloud.keys.fonnte ? "WA terkirim ✓" : "Kirim WA"}</button>
+      <button className="outline-button dl-wa" onClick={sendWA}><MessageCircle size={15} /> Kirim WA</button>
     </div>
   </div>;
 

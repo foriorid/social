@@ -8,7 +8,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
 import { announce, teamInvoiceOp, type TeamOp } from "./invoice-server.ts";
 import { InvoiceError, type InvoiceState, type PayStage } from "./invoice.ts";
-import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, waImage, threadName, waNumber, waText, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
+import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, threadName, waNumber, waText, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -122,44 +122,12 @@ Deno.serve(async req => {
         const stage = String(body.stage ?? "");
         if (!["editing", "preview", "draft", "final"].includes(stage)) return fail("input", "Tahap tidak dikenal.");
         const editor = memberName(who.user);
-        const fonnte = stage !== "editing" && waNumber(g) ? await secret(ws, "fonnte") : null;
-        // Preview photos go to the client straight away (once); a failure leaves the button so someone can retry.
-        let auto = "";
-        if (stage === "preview" && fonnte && !g.waSent?.preview) {
-          const err = await fonnteSend(fonnte, waNumber(g), waText(g, links(rowId, g).client, "preview"), fetch, waImage(hubBase, g));
-          if (!err) {
-            await sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object('preview', ${new Date().toISOString()}::text)), updated_at = now() where id = ${rowId}::uuid`;
-            auto = "📲 WhatsApp preview sudah terkirim otomatis ke klien.";
-          } else auto = `⚠️ WhatsApp otomatis ke klien gagal (Fonnte: ${err}).`;
-        }
-        // The WhatsApp button sends from the server only through the bot (webhook messages cannot carry interactive buttons).
-        const send = fonnte && bot && !auto.startsWith("📲") ? rowId : "";
-        const msg = discordPhaseMessage(g, stage as DiscordStage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor, send);
-        if (auto && msg.content) msg.content = `${msg.content}\n${auto}`.slice(0, 2000);
-        if (!webhook && !bot) return json({ ok: false, skipped: "no_discord", ...(auto ? { wa: auto } : {}) });
+        // WhatsApp to the client stays manual (the button opens wa.me): a hand-sent link gets WhatsApp's photo preview.
+        const msg = discordPhaseMessage(g, stage as DiscordStage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor);
+        if (!webhook && !bot) return json({ ok: false, skipped: "no_discord" });
         const sent = await sendDiscord(msg, { thread: g.discord?.id, bot, webhook });
         if (!sent) return fail("upstream", "Discord menolak pesan. Cek bot / webhook di Settings › Integrasi.", 502);
-        return json({ ok: true, sent, ...(auto ? { wa: auto } : {}) });
-      }
-      case "wa.send": {
-        // One click in the project page: send the client this stage's WhatsApp message through the workspace's Fonnte device.
-        const rowId = String(body.rowId ?? ""), stage = String(body.stage ?? "") as WaStage;
-        if (!UUID.test(rowId) || !["preview", "draft", "final"].includes(stage)) return fail("input", "Project atau tahap tidak dikenal.");
-        const [row] = await sql`select data from public.galleries where id = ${rowId}::uuid and workspace_id = ${ws}::uuid`;
-        if (!row) return fail("input", "Project tidak ditemukan.");
-        const g = row.data as Gallery;
-        const token = await secret(ws, "fonnte");
-        if (!token) return fail("no_key", "Token Fonnte belum disimpan. Buka Settings › Integrasi › WhatsApp.");
-        if (!waNumber(g)) return fail("input", "Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
-        const err = await fonnteSend(token, waNumber(g), waText(g, links(rowId, g).client, stage), fetch, waImage(hubBase, g));
-        if (err) return fail("upstream", `WhatsApp tidak terkirim (Fonnte: ${err}).`, 502);
-        const at = new Date().toISOString();
-        await sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object(${stage}::text, ${at}::text)), updated_at = now() where id = ${rowId}::uuid`;
-        if (g.discord?.id) {
-          const by = memberName(who.user);
-          await sendDiscord({ content: `📲 WhatsApp **${stage}** terkirim ke klien oleh **${by}**.`, flags: 4, allowed_mentions: { parse: [], users: [] } }, { thread: g.discord.id, bot: await secret(ws, "discord_bot") });
-        }
-        return json({ at });
+        return json({ ok: true, sent });
       }
       case "project.changed": {
         // After "Edit detail" is saved: keep the thread name in step, and when the shoot moved, tell the thread and (if asked) the client.

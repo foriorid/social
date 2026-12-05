@@ -190,7 +190,7 @@ test("discord: editing is FYI, draft and final ping the admin with the client li
   const btn = d.discordPhaseMessage(wg, "draft", links, [])!.components![0].components[2];
   assert.equal(btn.label, "Kirim WA ke klien");
   assert.match(btn.url, /^https:\/\/wa\.me\/6281234567890\?text=Halo%20Kak%20Ratna%2C%0A%0AHasil%20edit/);
-  assert.match(decodeURIComponent(d.waLink(wg, "L", "final")!), /Foto final \*Villa Kirana\* dari FORIOR sudah siap diunduh sampai \*.*\*\.\n\nBuka lewat tautan ini:\nL$/);
+  assert.match(decodeURIComponent(d.waLink(wg, "L", "final")!), /Foto final-nya sudah siap diunduh 🎉 Link-nya aktif sampai \d+ \w+ \d{4}, jangan lupa disimpan ya:\nL\n\nKalau ada pertanyaan/);
 });
 
 test("discord: Edit + RAW picks are one message; new project thread pings members", async () => {
@@ -252,10 +252,6 @@ test("whatsapp gateway: Fonnte send and the Discord button that triggers it", as
   assert.equal(new URLSearchParams(String(sent!.init.body)).get("target"), "6281");
   const bad = (async () => new Response(JSON.stringify({ status: false, reason: "invalid token" }))) as unknown as typeof fetch;
   assert.equal(await d.fonnteSend("x", "6281", "Halo", bad), "invalid token");
-  const bodies: URLSearchParams[] = [];
-  const noAttach = (async (_u: string, init: RequestInit) => { const b = new URLSearchParams(String(init.body)); bodies.push(b); return new Response(JSON.stringify(b.get("url") ? { status: false, reason: "plan" } : { status: true })); }) as unknown as typeof fetch;
-  assert.equal(await d.fonnteSend("t", "6281", "Halo", noAttach, d.waImage("https://app.forior.id", g)), null, "falls back to text when the picture is refused");
-  assert.deepEqual(bodies.map(b => b.get("url")), ["https://app.forior.id/gallery/villa/og.png", null]);
   const links = { hub: "h", client: "https://app.forior.id/gallery/villa/" };
   const send = d.discordPhaseMessage(g, "final", links, [], "", "11111111-1111-4111-8111-111111111111")!.components![0].components[2];
   assert.deepEqual(send, { type: 2, style: 1, label: "Kirim WA ke klien", custom_id: "wa:11111111-1111-4111-8111-111111111111:final" });
@@ -267,5 +263,5 @@ test("reschedule: thread note and client WhatsApp show the new shoot time", asyn
   const g = { ...d.newGallery({ id: "r", slug: "villa", title: "Villa Kirana", client: { contact: "Ratna", whatsapp: "0812" } }), shootDate: "2026-12-09T10:00" };
   assert.equal(d.shootLabel("2026-12-06T13:30"), "Min, 6 Des 2026 · 13:30");
   assert.equal(d.rescheduleDiscord("2026-12-06T13:30", g, "Alvian"), "📅 Jadwal shoot diubah oleh **Alvian**: Min, 6 Des 2026 · 13:30 → **Rab, 9 Des 2026 · 10:00**");
-  assert.equal(d.rescheduleWa(g, "L"), "Halo Kak Ratna,\n\nJadwal shoot *Villa Kirana* sudah kami ubah menjadi *Rab, 9 Des 2026 · 10:00*.\n\nDetail project bisa dilihat lewat tautan ini:\nL");
+  assert.equal(d.rescheduleWa(g, "L"), "Halo Kak Ratna,\n\nJadwal pemotretannya sudah kami ganti jadi Rab, 9 Des 2026 · 10:00 ya. Detailnya bisa dicek di sini:\nL\n\nTerima kasih!");
 });

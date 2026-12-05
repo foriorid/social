@@ -349,7 +349,7 @@ export function shootLabel(d?: string): string {
 export const rescheduleDiscord = (from: string | undefined, g: Gallery, by: string) =>
   `📅 Jadwal shoot diubah oleh **${by}**: ${shootLabel(from) || "belum dijadwalkan"} → **${shootLabel(g.shootDate) || "belum dijadwalkan"}**`;
 export const rescheduleWa = (g: Gallery, clientLink: string) =>
-  `${waHello(g.client?.contact)}\n\nJadwal shoot *${g.title}* sudah kami ubah menjadi *${shootLabel(g.shootDate)}*.\n\nDetail project bisa dilihat lewat tautan ini:\n${clientLink}`;
+  `${waHello(g.client?.contact)}\n\nJadwal pemotretannya sudah kami ganti jadi ${shootLabel(g.shootDate)} ya. Detailnya bisa dicek di sini:\n${clientLink}\n\nTerima kasih!`;
 /** First message in a new project thread. */
 /** A Google Maps link (share link or google.com/maps), else "" — only these are shown or linked. */
 export const mapsLink = (u?: string) => { const v = String(u ?? "").trim(); return /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.[a-z.]+|(www\.)?google\.[a-z.]+\/maps)(\/|\?|$)/i.test(v) && v.length <= 500 && !/[\s()<>]/.test(v) ? v : ""; };
@@ -387,34 +387,26 @@ export async function sendDiscord(payload: DiscordPayload, to: { thread?: string
 export type WaStage = "preview" | "draft" | "final";
 /** The client's WhatsApp number in international form (0812… → 62812…), or "" when missing. */
 export const waNumber = (g: Gallery) => { const n = String(g.client?.whatsapp || "").replace(/[^0-9]/g, "").replace(/^0/, "62"); return n.length >= 8 ? n : ""; };
-/** The message for the client at this stage (preview: pick, draft: review, final: download), with its deadline. */
+/** The message for the client at this stage (preview: pick, draft: review, final: download), with its deadline. Chatty on purpose: an admin sends it by hand. */
 export function waText(g: Gallery, clientLink: string, stage: WaStage): string {
-  const by = (d: string, w: string) => (dateId(d) ? ` ${w} *${dateId(d)}*` : ""), t = `*${g.title}*`;
+  const by = (d: string, w: string) => (dateId(d) ? ` ${w} ${dateId(d)}` : "");
   return `${waHello(g.client?.contact)}\n\n${{
-    preview: `Foto preview ${t} dari FORIOR sudah siap. Silakan pilih foto favorit Anda${by(g.selectByDate, "sebelum")}`,
-    draft: `Hasil edit foto ${t} dari FORIOR sudah siap. Silakan review dan beri masukan${by(g.feedbackByDate, "sebelum")}`,
-    final: `Foto final ${t} dari FORIOR sudah siap diunduh${by(g.downloadExpiry, "sampai")}`
-  }[stage]}.\n\nBuka lewat tautan ini:\n${clientLink}`;
+    preview: `Foto preview-nya sudah bisa dilihat ya 😊 Silakan pilih foto-foto favoritnya${by(g.selectByDate, "sebelum")} di sini:`,
+    draft: `Hasil editnya sudah jadi nih 🙌 Boleh dicek dulu ya. Kalau ada yang mau direvisi, tinggal kasih catatan${by(g.feedbackByDate, "sebelum")} di sini:`,
+    final: `Foto final-nya sudah siap diunduh 🎉 Link-nya aktif${by(g.downloadExpiry, "sampai") || " untuk sementara"}, jangan lupa disimpan ya:`
+  }[stage]}\n${clientLink}\n\nKalau ada pertanyaan, kabari aja ya.`;
 }
 /** "Halo Kak Emrand," — keeps a greeting the admin already typed ("Bu Rina", "Pak Andi"). */
 export const waHello = (name?: string) => { const n = (name ?? "").trim(); return !n ? "Halo," : /^(kak|bu|ibu|pak|bapak|mas|mbak)\b/i.test(n) ? `Halo ${n},` : `Halo Kak ${n},`; };
 /** wa.me link with that message (opens WhatsApp for the admin to send); null without a number. */
 export const waLink = (g: Gallery, clientLink: string, stage: WaStage): string | null => (waNumber(g) ? `https://wa.me/${waNumber(g)}?text=${encodeURIComponent(waText(g, clientLink, stage))}` : null);
 /** Sends a WhatsApp text through Fonnte (the workspace's gateway). Returns null when sent, else Fonnte's reason. */
-/** The project's share image (invoice card while one is open, else the cover photo) as a .png URL Fonnte can attach. */
-export const waImage = (app: string, g: Pick<Gallery, "slug">) => `${app}/gallery/${g.slug}/og.png`;
-/** Sends through Fonnte; with `image` the text becomes the caption of that picture (WhatsApp shows no link preview for
- * automated messages). If the picture is refused (plan without attachments, fetch error) the text goes alone. */
-export async function fonnteSend(token: string, target: string, message: string, f: typeof fetch = fetch, image = ""): Promise<string | null> {
-  const send = async (extra: Record<string, string>) => {
-    try {
-      const r = await f("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: token }, body: new URLSearchParams({ target, message, countryCode: "62", ...extra }) });
-      const data = await r.json().catch(() => ({}));
-      return r.ok && data?.status === true ? null : String(data?.reason ?? `HTTP ${r.status}`);
-    } catch (e) { return e instanceof Error ? e.message : String(e); }
-  };
-  if (image) { const err = await send({ url: image, filename: "forior.png" }); if (!err) return null; console.error("fonnte image", err); }
-  return send({});
+export async function fonnteSend(token: string, target: string, message: string, f: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const r = await f("https://api.fonnte.com/send", { method: "POST", headers: { Authorization: token }, body: new URLSearchParams({ target, message, countryCode: "62" }) });
+    const data = await r.json().catch(() => ({}));
+    return r.ok && data?.status === true ? null : String(data?.reason ?? `HTTP ${r.status}`);
+  } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
 export type DiscordStage = "editing" | "preview" | "draft" | "final";
 /** Team message for the editor's steps: started editing (FYI, no ping); preview, draft or final ready (ping the admin, client link on its own line to copy).
