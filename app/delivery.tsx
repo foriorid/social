@@ -443,9 +443,11 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
 
   const copy = () => copyText(link, "Link klien disalin.");
   const waStage: WaStage = g.phase === "Done" ? "final" : g.phase === "Client Review" || g.phase === "Revision" ? "draft" : "preview";
-  // Opens WhatsApp with the message ready; sent by hand so WhatsApp shows the link's photo preview.
+  // Loading a stage's photos WhatsApps the client automatically (server, once per stage); this opens WhatsApp to send or resend by hand.
   const sendWA = () => waNumber(g) ? window.open(waLink(g, link, waStage)!, "_blank", "noopener") : notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
-  const tellDiscord = (stage: string) => callServer("discord.phase", { rowId: row.id, stage }).catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
+  const tellDiscord = (stage: string, base: Gallery = g) => callServer<{ wa?: string }>("discord.phase", { rowId: row.id, stage })
+    .then(r => { if (!r?.wa) return; notify(r.wa); if (r.wa.startsWith("📲")) onSave({ ...base, waSent: { ...base.waSent, [stage]: new Date().toISOString() } }); })
+    .catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));
   const load = (type: FolderType) => async (url: string) => {
     try {
       const files = await listSectioned(url);
@@ -455,7 +457,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
       if (!(await onSave(next))) return false;
       notify(`${files.length} foto ${SET_LABEL[type].toLowerCase()} dimuat dari Google Drive.${to ? ` Tahap diubah ke ${PHASE_SHORT[to]}.` : ""}`); setSet(type); setFilter("all"); setTab("galeri");
       const first = !photosOf(g, type).length;
-      if (files.length && (to || first) && type !== "revision") tellDiscord(type);
+      if (files.length && (to || first) && type !== "revision") tellDiscord(type, next);
       return true;
     } catch (e) { notify(e instanceof Error ? e.message : String(e)); return false; }
   };
@@ -466,7 +468,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
     notify(`Tahap diubah ke ${PHASE_SHORT[p as Phase] ?? p}.`);
     // Started editing (FYI), Draft and Done (ping the admin with the client link); skipped quietly without Discord.
     const stage = { "Editing Progress": "editing", "Client Review": "draft", Done: "final" }[p as string];
-    if (p !== g.phase && stage) tellDiscord(stage);
+    if (p !== g.phase && stage) tellDiscord(stage, setPhase(g, p));
   };
   const resolve = (id: string, status: "Open" | "Resolved") => onSave({ ...g, revisions: g.revisions.map(r => (r.id === id ? { ...r, status } : r)) });
 

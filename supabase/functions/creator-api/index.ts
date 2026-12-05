@@ -7,7 +7,7 @@ import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
 import { announce, teamInvoiceOp, type TeamOp } from "./invoice-server.ts";
-import { InvoiceError, type InvoiceState, type PayStage } from "./invoice.ts";
+import { finalLocked, InvoiceError, type InvoiceData, type InvoiceState, type PayStage } from "./invoice.ts";
 import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, threadName, waNumber, waText, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -122,12 +122,29 @@ Deno.serve(async req => {
         const stage = String(body.stage ?? "");
         if (!["editing", "preview", "draft", "final"].includes(stage)) return fail("input", "Tahap tidak dikenal.");
         const editor = memberName(who.user);
-        // WhatsApp to the client stays manual (the button opens wa.me): a hand-sent link gets WhatsApp's photo preview.
+        // The client gets this stage's WhatsApp once (Fonnte fetches the ?v= link's photo preview), when the stage has photos.
+        // Final files still locked behind an unpaid invoice: skipped, the pelunasan-paid message tells the client instead.
+        let wa = "";
+        const photos = stage === "preview" ? g.previewPhotos : stage === "draft" ? g.draftPhotos : stage === "final" ? g.finalPhotos : [];
+        if (photos?.length && !g.waSent?.[stage as WaStage] && waNumber(g)) {
+          const [inv] = stage === "final" ? await sql`select data, state from public.invoices where gallery_id = ${rowId}::uuid` : [];
+          const token = inv && finalLocked(inv.data as InvoiceData, inv.state as InvoiceState, g) ? null : await secret(ws, "fonnte");
+          if (token) {
+            const err = await fonnteSend(token, waNumber(g), waText(g, links(rowId, g).client, stage as WaStage));
+            if (err) wa = `⚠️ WhatsApp otomatis ke klien gagal (Fonnte: ${err}).`;
+            else {
+              await sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object(${stage}::text, ${new Date().toISOString()}::text)), updated_at = now() where id = ${rowId}::uuid`;
+              wa = `📲 WhatsApp ${stage} sudah terkirim otomatis ke klien.`;
+            }
+          }
+        }
         const msg = discordPhaseMessage(g, stage as DiscordStage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor);
-        if (!webhook && !bot) return json({ ok: false, skipped: "no_discord" });
+        if (wa.startsWith("📲")) msg.components = msg.components?.map(r => ({ ...r, components: r.components.filter(b => !("url" in b) || !b.url.startsWith("https://wa.me/")) }));
+        if (wa && msg.content) msg.content = `${msg.content}\n${wa}`.slice(0, 2000);
+        if (!webhook && !bot) return json({ ok: false, skipped: "no_discord", ...(wa ? { wa } : {}) });
         const sent = await sendDiscord(msg, { thread: g.discord?.id, bot, webhook });
         if (!sent) return fail("upstream", "Discord menolak pesan. Cek bot / webhook di Settings › Integrasi.", 502);
-        return json({ ok: true, sent });
+        return json({ ok: true, sent, ...(wa ? { wa } : {}) });
       }
       case "project.changed": {
         // After "Edit detail" is saved: keep the thread name in step, and when the shoot moved, tell the thread and (if asked) the client.
