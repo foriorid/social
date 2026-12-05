@@ -3,10 +3,12 @@
 // Client-facing Photo Delivery page (no login). Same flow as the Workspace gallery:
 // pick Edit (and RAW) photos with notes → wait for editing → review / ask revision → download finals.
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, ChevronLeft, ChevronRight, Clock, Download, Globe, Heart, Images, Loader2, MessageSquare, Phone, Plus, Send, Sparkles, X } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, FileText, Globe, Heart, Images, Loader2, Lock, MessageSquare, Phone, Plus, Send, Sparkles, Upload, X } from "lucide-react";
 import { supabase } from "./lib/cloud";
 import { PhaseTracker, PHASE_CLASS, fmtDate } from "./delivery";
 import { ClientVideos } from "./video-delivery";
+import { InvoiceViewer } from "./invoice";
+import { rp, shootText, STAGE_LABEL, type ClientInvoice } from "../supabase/functions/gallery/invoice";
 import { ADDON_PACKAGES, addonValue, isVideoOnly, normalizeAddons, videoSummary, PHASE_SHORT, groupBySection, type ClientAction, type Gallery, type Photo } from "../supabase/functions/gallery/delivery";
 
 const FORIOR = { website: "www.forior.id", phone: "081542048268", tagline: "Interior Photo Services" };
@@ -19,14 +21,16 @@ function SafeImg({ src, alt, className }: { src: string; alt: string; className?
   return <img src={err ? FALLBACK : src} alt={alt} className={className} onError={() => setErr(true)} loading="lazy" referrerPolicy="no-referrer" />;
 }
 
-async function call(slug: string, body: Record<string, unknown>): Promise<Gallery> {
+/** The gallery as the server sends it: add-on prices and, once issued, the invoice. */
+type ClientGallery = Gallery & { addonPackages?: unknown; invoice?: ClientInvoice | null };
+async function call(slug: string, body: Record<string, unknown>): Promise<ClientGallery> {
   const { data, error } = await supabase.functions.invoke("gallery", { body: { slug, ...body } });
   if (error) {
     let detail: { error?: string } = {};
     try { detail = await (error as { context?: Response }).context?.json(); } catch { /* not JSON */ }
     throw new Error(detail.error ?? "Koneksi bermasalah. Coba lagi.");
   }
-  return data as Gallery;
+  return data as ClientGallery;
 }
 
 /** Reads the slug from /gallery/<slug> (Vercel rewrite) or ?g=<slug>. */
@@ -40,7 +44,7 @@ export function slugFromLocation() {
 export function PublicGalleryPage() {
   const [slug, setSlug] = useState("");
   // The server sends the workspace's own add-on prices with the gallery.
-  const [gallery, setGallery] = useState<(Gallery & { addonPackages?: unknown }) | null>(null);
+  const [gallery, setGallery] = useState<ClientGallery | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "missing">("loading");
   const [toast, setToast] = useState("");
   useEffect(() => {
@@ -56,12 +60,16 @@ export function PublicGalleryPage() {
 
   if (state === "loading") return <main className="gv-page gv-center"><Loader2 className="gv-spin" size={28} /><p>Memuat galeri…</p></main>;
   if (state === "missing" || !gallery) return <main className="gv-page gv-center"><Images size={32} /><h1>Galeri tidak ditemukan</h1><p>Periksa kembali link dari FORIOR, atau hubungi kami di {FORIOR.phone}.</p></main>;
-  return <><PublicGallery g={gallery} act={act} notify={setToast} />{toast && <div className="gv-toast" role="status">{toast}</div>}</>;
+  const pay = useCallback(async (body: Record<string, unknown>) => {
+    try { setGallery(await call(slug, { action: "pay-proof", ...body })); return true; }
+    catch (e) { setToast(e instanceof Error ? e.message : String(e)); return false; }
+  }, [slug]);
+  return <><PublicGallery g={gallery} act={act} pay={pay} notify={setToast} />{toast && <div className="gv-toast" role="status">{toast}</div>}</>;
 }
 
 type Lb = { photos: Photo[]; index: number; mode?: "edit" | "raw" } | null;
 
-export function PublicGallery({ g, act, notify }: { g: Gallery; act: (a: ClientAction) => Promise<boolean>; notify: (m: string) => void }) {
+export function PublicGallery({ g, act, pay, notify }: { g: ClientGallery; act: (a: ClientAction) => Promise<boolean>; pay: (body: Record<string, unknown>) => Promise<boolean>; notify: (m: string) => void }) {
   const [lb, setLb] = useState<Lb>(null);
   // Videos have their own tab; a project with only videos shows just the video steps.
   const videoOnly = isVideoOnly(g), videoWaiting = (g.videos ?? []).filter(v => v.status === "review").length;
@@ -80,6 +88,7 @@ export function PublicGallery({ g, act, notify }: { g: Gallery; act: (a: ClientA
   const reviewNoted = reviewSet.filter(p => p.note).length;
   const finals = g.finalPhotos.length ? g.finalPhotos : g.revisionPhotos.length ? g.revisionPhotos : g.draftPhotos;
   const openRev = g.revisions.filter(r => r.status === "Open");
+  const locked = !!g.invoice?.lockFinal && !g.invoice.final?.paid; // the server already left the final files out
 
   // Tell the client once when they reach their package limit.
   const wasAtLimit = useRef(atLimit);
@@ -93,6 +102,7 @@ export function PublicGallery({ g, act, notify }: { g: Gallery; act: (a: ClientA
     <header className="gv-header"><div className="gv-brand"><span className="gv-logo" /><div><b>FORIOR</b><small>{FORIOR.tagline}</small></div></div>{videoOnly ? <em className="dl-phase">{videoSummary(g)?.text.replace("Video · ", "") ?? "Video"}</em> : <em className={`dl-phase ${PHASE_CLASS[phase]}`}>{PHASE_SHORT[phase]}</em>}</header>
     <div className="gv-wrap">
       <section className="gv-hero"><small>PROJECT</small><h1>{g.title}</h1><p>{[g.client?.company, g.client?.contact].filter(Boolean).join(" · ")}</p></section>
+      {g.invoice && <InvoiceCard inv={g.invoice} shoot={shootText(g.shootDate)} pay={pay} notify={notify} />}
       {(g.videos?.length ?? 0) > 0 && !videoOnly && <div className="vd-tabs" role="tablist" aria-label="Isi project">{(["foto", "video"] as const).map(t => <button key={t} role="tab" aria-selected={view === t} className={view === t ? "on" : ""} onClick={() => setView(t)}>{t === "foto" ? "Foto" : "Video"}{t === "video" && videoWaiting > 0 && <em>{videoWaiting}</em>}</button>)}</div>}
       {view === "video" ? <ClientVideos g={g} act={act} notify={notify} /> : <>
       <section className="gv-card"><PhaseTracker phase={phase} /></section>
@@ -129,7 +139,9 @@ export function PublicGallery({ g, act, notify }: { g: Gallery; act: (a: ClientA
         <HistoryBlock title="Foto draft sebelumnya" tone="gv-sky" photos={g.draftPhotos} onOpen={i => setLb({ photos: g.draftPhotos, index: i })} />{history}
       </>}
 
-      {phase === "Done" && <>
+      {phase === "Done" && locked && <section className="gv-card gv-done gv-locked"><span className="gv-done-icon"><Lock size={26} /></span><h2>Foto final siap — selesaikan pelunasan</h2><p>Terima kasih sudah menyetujui hasil edit. Foto final resolusi tinggi akan terbuka otomatis di sini setelah pembayaran pelunasan kami terima.</p>
+        {finals.length > 0 && <div className="gv-lockgrid">{finals.slice(0, 8).map(p => <SafeImg key={p.id} src={p.thumbnailUrl} alt="" />)}</div>}</section>}
+      {phase === "Done" && !locked && <>
         <section className="gv-card gv-done"><span className="gv-done-icon"><CheckCircle2 size={28} /></span><h2>Foto final Anda sudah siap!</h2><p>Terima kasih telah bekerja sama dengan FORIOR. Unduh foto final resolusi tinggi di bawah ini.</p>
           {g.finalFolderUrl ? <a className="primary-button gv-big" href={g.finalFolderUrl} target="_blank" rel="noreferrer"><Download size={18} /> Unduh Foto Final</a> : <p className="gv-soon"><Clock size={15} /> Foto final akan segera tersedia di sini.</p>}
           {isPast(g.downloadExpiry) ? <small className="gv-red">Masa unduh berakhir {fmtDate(g.downloadExpiry)}. Hubungi kami bila masih membutuhkan file.</small> : <small>Tersedia hingga {fmtDate(g.downloadExpiry)}</small>}</section>
@@ -218,4 +230,49 @@ function Lightbox({ lb, g, setLb, act, atLimit, locked, onAddon }: { lb: NonNull
         {!raw && <NoteInput value={p.note ?? ""} disabled={locked} placeholder="Tambahkan catatan…" onSave={note => act({ action: "photo", photoId: p.id, note })} />}</div>
     </div>}
   </div>;
+}
+
+/** Reads a receipt for upload; large photos are scaled down to a JPEG first so they fit the 5 MB limit. */
+async function receiptData(file: File): Promise<{ mime: string; data: string; name: string }> {
+  const b64 = (blob: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+  if (/^image\/(jpeg|png|webp)$/.test(file.type) && file.size > 1_500_000) {
+    const img = await createImageBitmap(file), scale = Math.min(1, 1800 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas"); c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise<Blob | null>(ok => c.toBlob(ok, "image/jpeg", 0.85));
+    if (blob) return { mime: "image/jpeg", data: await b64(blob), name: file.name.replace(/\.\w+$/, ".jpg") };
+  }
+  if (file.size > 5 * 1024 * 1024) throw new Error("File terlalu besar (maks. 5 MB).");
+  return { mime: file.type, data: await b64(file), name: file.name };
+}
+
+/** Invoice on the client's page: what to pay now, where to transfer, and the receipt upload. */
+function InvoiceCard({ inv, shoot, pay, notify }: { inv: ClientInvoice; shoot: string; pay: (body: Record<string, unknown>) => Promise<boolean>; notify: (m: string) => void }) {
+  const [viewing, setViewing] = useState(false), [busy, setBusy] = useState(false);
+  const file = useRef<HTMLInputElement | null>(null);
+  const open = inv.open, b = inv.billing;
+  const status = open ? (inv.review ? ["gv-inv-warn", "Bukti dicek"] : ["gv-inv-open", "Belum lunas"]) : inv.final?.paid ? ["gv-inv-ok", "Lunas"] : ["gv-inv-ok", "DP lunas"];
+  const upload = async (f?: File) => {
+    if (!f || !open) return;
+    setBusy(true);
+    try { const r = await receiptData(f); if (await pay({ stage: open, ...r })) notify("Bukti transfer terkirim. Kami cek dan kabari segera."); }
+    catch (e) { notify(e instanceof Error ? e.message : String(e)); }
+    setBusy(false); if (file.current) file.current.value = "";
+  };
+  return <section className={`gv-card gv-inv ${open ? "due" : ""}`}>
+    <div className="gv-inv-h"><span><FileText size={17} /> <b>Invoice {inv.number}</b></span><em className={status[0]}>{status[1]}</em></div>
+    {open && <>
+      <p className="gv-inv-why">{open === "dp" ? `Pembayaran DP ${inv.dpPct}% untuk mengonfirmasi jadwal shoot${shoot ? ` (${shoot})` : ""}.` : "Pelunasan untuk membuka foto final resolusi tinggi."}</p>
+      <div className="gv-inv-due"><small>{open === "dp" ? "DP yang perlu dibayar" : "Sisa pembayaran"}</small><b>{rp(inv.due)}</b><span>Total {rp(inv.total)}{inv.dp?.paid && open === "final" ? ` · DP ${rp(inv.dp.amount)} sudah dibayar` : ""}</span></div>
+      {inv.rejected && !inv.review && <p className="gv-inv-note no">Bukti sebelumnya belum dapat diverifikasi: {inv.rejected}. Silakan unggah ulang.</p>}
+      {inv.review ? <p className="gv-inv-note"><Clock size={14} /> Bukti transfer {STAGE_LABEL[open]} sudah kami terima dan sedang dicek. Halaman ini akan diperbarui setelah dikonfirmasi.</p> : b.account && <div className="gv-inv-bank"><small>Transfer ke rekening {b.bank}</small><div><b>{b.account}</b><button onClick={async () => { try { await navigator.clipboard.writeText(b.account.replace(/\s/g, "")); notify("Nomor rekening disalin."); } catch { window.prompt("Salin nomor rekening:", b.account); } }}><Copy size={13} /> Salin</button></div><span>a.n {b.accountName}</span></div>}
+    </>}
+    <div className="gv-inv-actions">
+      <button className="outline-button" onClick={() => setViewing(true)}><FileText size={15} /> Lihat invoice</button>
+      <button className="outline-button" onClick={() => setViewing(true)}><Download size={15} /> Unduh PDF</button>
+      {open && !inv.review && <button className="primary-button" disabled={busy} onClick={() => file.current?.click()}><Upload size={15} /> {busy ? "Mengunggah…" : "Saya sudah transfer · Unggah bukti"}</button>}
+      <input ref={file} type="file" hidden accept="image/jpeg,image/png,image/webp,image/heic,application/pdf" onChange={e => upload(e.target.files?.[0])} />
+    </div>
+    {viewing && <InvoiceViewer doc={inv} shoot={shoot} onClose={() => setViewing(false)} />}
+  </section>;
 }

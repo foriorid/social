@@ -5,7 +5,7 @@
 import { confirmDialog } from "./lib/confirm";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpDown, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FolderOpen, Heart, History, Images, LayoutGrid, Link2, List, Mail, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Search, Tag, Trash2, User, X, Film } from "lucide-react";
+import { ArrowUpDown, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FolderOpen, Heart, History, Images, LayoutGrid, Link2, List, Mail, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Tag, Trash2, User, X, Film } from "lucide-react";
 import { listDriveFolder } from "./assets";
 import { driveFolderId } from "./lib/flow";
 import { useDetail } from "./lib/hashnav";
@@ -13,6 +13,7 @@ import { activeWorkspace, callServer, readCloud, supabase, switchWorkspace } fro
 import { BackButton, notify, useCloud } from "./modules";
 import { useStored } from "./lib/store";
 import { AdminVideos } from "./video-delivery";
+import { InvoiceTab } from "./invoice";
 import { CITIES, cityCode, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; slug: string; data: Gallery; updated_at: string };
@@ -119,7 +120,7 @@ function DeliveryInner() {
     setRows(rs => rs.filter(r => r.id !== row.id)); setOpenId(null); notify("Galeri dihapus.");
   };
 
-  if (open) return <GalleryManage row={open} onBack={() => setOpenId(null)} onSave={data => save(open, data)} onDelete={() => remove(open)} />;
+  if (open) return <GalleryManage row={open} onBack={() => setOpenId(null)} onSave={data => save(open, data)} onLocal={data => setRows(rs => rs.map(r => (r.id === open.id ? { ...r, data } : r)))} onDelete={() => remove(open)} />;
   const shown = rows.filter(r => (!phase || r.data.phase === phase) && `${r.data.title} ${r.data.client?.company ?? ""} ${r.data.client?.contact ?? ""}`.toLowerCase().includes(query.toLowerCase()));
   const count = (p: Phase[]) => rows.filter(r => p.includes(r.data.phase)).length;
 
@@ -387,11 +388,12 @@ const copyText = (text: string, ok: string) => {
 /** Photos rendered at first and added each time the list end scrolls into view. */
 const BATCH = 25;
 
-function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: () => void; onSave: (g: Gallery) => Promise<boolean>; onDelete: () => void }) {
+function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; onBack: () => void; onSave: (g: Gallery) => Promise<boolean>; onLocal: (g: Gallery) => void; onDelete: () => void }) {
   const g = row.data;
   const canDelete = activeWorkspace()?.role !== "editor"; // database also refuses deletes from editors
   const link = galleryLink(g.slug);
-  const [tab, setTab] = useState<"galeri" | "video" | "revisi" | "catatan" | "aktivitas">(() => (!g.previewFolderUrl && !g.previewPhotos.length && (g.videos?.length ?? 0) > 0 ? "video" : "galeri"));
+  const canBill = activeWorkspace()?.role !== "editor"; // invoices are Owner/Admin only (the database refuses editors too)
+  const [tab, setTab] = useState<"galeri" | "video" | "revisi" | "invoice" | "catatan" | "aktivitas">(() => (!g.previewFolderUrl && !g.previewPhotos.length && (g.videos?.length ?? 0) > 0 ? "video" : "galeri"));
   const videoTodo = (g.videos ?? []).filter(v => v.status === "revision" || v.status === "approved").length;
   const [set, setSet] = useState<FolderType>(() => stageSet(g));
   const [filter, setFilter] = useState(() => stageFilter(g));
@@ -533,7 +535,7 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
       <PhaseTracker phase={g.phase} onPick={changePhase} />
       <div className="dl-flags">
         <label className="dl-phase-select"><span>Tahap project</span><span className="dl-select"><select value={g.phase} onChange={e => changePhase(e.target.value)} aria-label="Tahap delivery">{PHASES.map(p => <option key={p} value={p}>{PHASE_LABEL[p]}</option>)}</select><ChevronDown size={15} /></span></label>
-        {g.previewSubmittedAt && <span className="dl-badge blue">Pilihan Edit terkirim · {fmtDate(g.previewSubmittedAt)}</span>}{g.rawSubmittedAt && <span className="dl-badge red">Pilihan RAW terkirim</span>}{g.draftApprovedAt && <span className="dl-badge green">Disetujui klien · {fmtDate(g.draftApprovedAt)}</span>}
+        {g.previewSubmittedAt && <span className="dl-badge blue">Pilihan Edit terkirim · {fmtDate(g.previewSubmittedAt)}</span>}{g.rawSubmittedAt && <span className="dl-badge red">Pilihan RAW terkirim</span>}{g.draftApprovedAt && <span className="dl-badge green">Disetujui klien · {fmtDate(g.draftApprovedAt)}</span>}{g.shootConfirmedAt && <span className="dl-badge green">Jadwal shoot terkonfirmasi · DP lunas</span>}
       </div>
       {next && <div className={`dl-next ${next.tone ?? ""}`}><span className="dl-next-icon">{next.icon}</span><div><b>{next.title}</b><p>{next.text}</p></div><div className="dl-next-actions">{next.actions}</div></div>}
       {g.previewSubmittedAt && (g.phase === "Client Selection" || g.phase === "Preview") && <div className="dl-reopen"><RotateCcw size={16} /><p>Klien sudah mengirim pilihan. Izinkan klien mengganti pilihan? Pilihan dan catatan tetap tersimpan.</p><button className="outline-button" onClick={() => changePhase("Preview")}>Buka kembali pemilihan</button></div>}
@@ -542,11 +544,12 @@ function GalleryManage({ row, onBack, onSave, onDelete }: { row: Row; onBack: ()
     <div className="dl-layout">
       <section className="panel dl-main">
         <div className="dl-tabs" role="tablist">
-          {([["galeri", "Galeri Foto", <Images key="i" size={16} />, 0], ["video", "Video", <Film key="v" size={16} />, videoTodo], ["revisi", "Permintaan Revisi", <MessageSquare key="m" size={16} />, openRev], ["catatan", "Catatan", <FileText key="f" size={16} />, 0], ["aktivitas", "Aktivitas", <History key="h" size={16} />, 0]] as const).map(([k, label, icon, count]) =>
+          {([["galeri", "Galeri Foto", <Images key="i" size={16} />, 0], ["video", "Video", <Film key="v" size={16} />, videoTodo], ["revisi", "Permintaan Revisi", <MessageSquare key="m" size={16} />, openRev], ...(canBill ? [["invoice", "Invoice", <Receipt key="r" size={16} />, 0] as const] : []), ["catatan", "Catatan", <FileText key="f" size={16} />, 0], ["aktivitas", "Aktivitas", <History key="h" size={16} />, 0]] as const).map(([k, label, icon, count]) =>
             <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{icon} {label}{(k === "revisi" || (k === "video" && count > 0)) && <em className={count ? "hot" : ""}>{count}</em>}</button>)}
         </div>
 
         {tab === "video" && <AdminVideos g={g} onSave={onSave} />}
+        {tab === "invoice" && canBill && <InvoiceTab rowId={row.id} g={g} link={link} onGallery={onLocal} />}
         {tab === "galeri" && <>
           <div className="dl-gtool">
             <div className="dl-gcount">{set === "preview" ? <><b>{picked.length} foto dipilih</b> / {all.length} total{raw.length > 0 && <span className="dl-raw-count"> · {raw.length} RAW</span>}</> : <><b>{all.length} foto {SET_LABEL[set].toLowerCase()}</b>{all.some(p => p.note) && <> · {all.filter(p => p.note).length} dengan catatan</>}</>}</div>
