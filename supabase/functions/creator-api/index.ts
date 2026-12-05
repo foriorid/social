@@ -8,7 +8,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
 import { announce, teamInvoiceOp, type TeamOp } from "./invoice-server.ts";
 import { InvoiceError, type InvoiceState, type PayStage } from "./invoice.ts";
-import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, sendDiscord, threadName, waNumber, waText, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
+import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, threadName, waNumber, waText, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -30,8 +30,8 @@ async function discordApi<T>(bot: string, path: string, body?: unknown, method =
   return data as T;
 }
 class DiscordError extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
-/** Bot permissions the invite link asks for: view, send, embed links, read history, manage channels (month channels), create public threads, send in threads. */
-const BOT_PERMISSIONS = (1024n + 2048n + 16384n + 65536n + 16n + (1n << 17n) + (1n << 35n) + (1n << 38n)).toString();
+/** Bot permissions the invite link asks for: view, send, embed links, read history, manage channels (month channels), manage threads (rename on reschedule), create public threads, send in threads. */
+const BOT_PERMISSIONS = (1024n + 2048n + 16384n + 65536n + 16n + (1n << 17n) + (1n << 34n) + (1n << 35n) + (1n << 38n)).toString();
 const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 
 /** A member's display name for team messages: profile name, else the part of the email before @. */
@@ -149,6 +149,31 @@ Deno.serve(async req => {
           await sendDiscord({ content: `📲 WhatsApp **${stage}** terkirim ke klien oleh **${by}**.`, flags: 4, allowed_mentions: { parse: [], users: [] } }, { thread: g.discord.id, bot: await secret(ws, "discord_bot") });
         }
         return json({ at });
+      }
+      case "project.changed": {
+        // After "Edit detail" is saved: keep the thread name in step, and when the shoot moved, tell the thread and (if asked) the client.
+        const rowId = String(body.rowId ?? "");
+        if (!UUID.test(rowId)) return fail("input", "Project tidak dikenal.");
+        const [row] = await sql`select data from public.galleries where id = ${rowId}::uuid and workspace_id = ${ws}::uuid`;
+        if (!row) return fail("input", "Project tidak ditemukan.");
+        const g = row.data as Gallery, out: { renamed?: string; renameError?: string; wa?: string } = {};
+        const bot = g.discord?.id ? await secret(ws, "discord_bot") : null;
+        if (bot && g.discord) {
+          const name = threadName(g);
+          try {
+            const ch = await discordApi<{ name: string }>(bot, `/channels/${g.discord.id}`);
+            if (name && ch.name !== name) { await discordApi(bot, `/channels/${g.discord.id}`, { name }, "PATCH"); out.renamed = name; }
+          } catch (e) { out.renameError = e instanceof DiscordError && e.status === 403 ? "bot belum punya izin Manage Threads" : e instanceof Error ? e.message : String(e); }
+        }
+        const from = typeof body.from === "string" ? body.from : null;
+        if (from !== null && from !== (g.shootDate ?? "")) {
+          if (bot && g.discord) await sendDiscord({ content: rescheduleDiscord(from || undefined, g, memberName(who.user)), flags: 4, allowed_mentions: { parse: [], users: [] } }, { thread: g.discord.id, bot });
+          if (body.wa === true && g.shootDate) {
+            const token = await secret(ws, "fonnte");
+            out.wa = !token ? "Token Fonnte belum disimpan" : !waNumber(g) ? "Nomor WhatsApp klien belum diisi" : (await fonnteSend(token, waNumber(g), rescheduleWa(g, links(rowId, g).client))) ?? "sent";
+          }
+        }
+        return json(out);
       }
       case "invoice.issue":
       case "invoice.decide":

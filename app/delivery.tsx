@@ -341,14 +341,28 @@ function DiscordCard({ rowId, g, onSave }: { rowId: string; g: Gallery; onSave: 
   </section>;
 }
 
-function EditDetailsModal({ g, link, onSave, onClose }: { g: Gallery; link: string; onSave: (g: Gallery) => Promise<boolean>; onClose: () => void }) {
-  const [form, setForm] = useState(() => toForm(g)), [busy, setBusy] = useState(false);
+function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; g: Gallery; link: string; onSave: (g: Gallery) => Promise<boolean>; onClose: () => void }) {
+  const [form, setForm] = useState(() => toForm(g)), [busy, setBusy] = useState(false), [tellClient, setTellClient] = useState(true);
+  const moved = !!form.shootDate && form.shootDate !== (g.shootDate?.slice(0, 16) ?? "");
   const f = (k: keyof typeof form, label: string, type = "text") => <div className="settings-field"><label htmlFor={`e-${k}`}>{label}</label><input id={`e-${k}`} type={type} value={form[k]} onChange={e => setForm(x => ({ ...x, [k]: e.target.value }))} /></div>;
   const save = async () => {
     setBusy(true);
     const next: Gallery = { ...g, title: form.title.trim() || g.title, slug: slugify(form.slug || form.title), client: { company: form.company, contact: form.contact, whatsapp: form.whatsapp, email: form.email }, selectionLimit: Math.max(0, Number(form.selectionLimit) || 0), rawSelectionLimit: Math.max(0, Number(form.rawSelectionLimit) || 0), selectByDate: form.selectByDate, feedbackByDate: form.feedbackByDate, downloadExpiry: form.downloadExpiry, shootDate: form.shootDate || undefined, kind: form.kind as ProjectKind, city: form.city.trim() || undefined };
-    const ok = await onSave(next); setBusy(false);
-    if (ok) { notify("Detail galeri disimpan."); onClose(); }
+    const name = g.discord && threadName(next);
+    if (g.discord && name) next.discord = { ...g.discord, name };
+    const ok = await onSave(next);
+    if (!ok) { setBusy(false); return; }
+    let msg = "Detail galeri disimpan.";
+    // The server renames the thread and, when the shoot moved, posts to it and messages the client.
+    if (g.discord || moved) {
+      try {
+        const r = await callServer<{ renamed?: string; renameError?: string; wa?: string }>("project.changed", { rowId, ...(moved ? { from: g.shootDate ?? "", wa: tellClient && !!waNumber(next) } : {}) });
+        if (r.renameError) msg += ` Nama thread Discord belum berubah (${r.renameError}).`;
+        if (r.wa === "sent") msg += " Klien sudah dikabari via WA.";
+        else if (r.wa) msg += ` WA ke klien gagal: ${r.wa}.`;
+      } catch (e) { msg += ` Notif jadwal gagal: ${e instanceof Error ? e.message : e}`; }
+    }
+    setBusy(false); notify(msg); onClose();
   };
   return <div className="modal-backdrop" onClick={() => !busy && onClose()}><div className="quick-modal cp-modal" role="dialog" aria-label="Edit detail galeri" onClick={e => e.stopPropagation()}>
     <button className="modal-close" onClick={onClose} aria-label="Tutup"><X size={18} /></button>
@@ -360,6 +374,7 @@ function EditDetailsModal({ g, link, onSave, onClose }: { g: Gallery; link: stri
       {f("selectionLimit", "Kuota Edit (0 = tanpa batas)", "number")}{f("rawSelectionLimit", "Kuota RAW (0 = nonaktif)", "number")}
       {f("shootDate", "Jadwal shoot", "datetime-local")}{f("selectByDate", "Pilih foto sebelum", "date")}{f("feedbackByDate", "Feedback sebelum", "date")}{f("downloadExpiry", "Unduhan sampai", "date")}
       <KindCity kind={form.kind as ProjectKind} city={form.city} onKind={kind => setForm(x => ({ ...x, kind }))} onCity={city => setForm(x => ({ ...x, city }))} />
+      {moved && waNumber({ ...g, client: { ...g.client, whatsapp: form.whatsapp } }) && <label className="settings-field full dl-wa-opt"><span><input type="checkbox" checked={tellClient} onChange={e => setTellClient(e.target.checked)} /> Kabari klien via WA tentang jadwal baru</span></label>}
     </div>
     <div className="cp-modal-actions"><button className="outline-button" onClick={onClose} disabled={busy}>Batal</button><button className="primary-button" onClick={save} disabled={busy}><Check size={15} /> {busy ? "Menyimpan…" : "Simpan"}</button></div>
   </div></div>;
@@ -637,7 +652,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
     </div>
 
     {lb !== null && <AdminLightbox photos={shown} index={lb} setIndex={setLb} />}
-    {modal === "edit" && <EditDetailsModal g={g} link={link} onSave={onSave} onClose={() => setModal("")} />}
+    {modal === "edit" && <EditDetailsModal rowId={row.id} g={g} link={link} onSave={onSave} onClose={() => setModal("")} />}
     {modal && modal !== "edit" && <FolderModal type={modal} initial={g[FOLDERS[modal].key]} onLoad={load(modal)} onClose={() => setModal("")} />}
   </div>;
 }

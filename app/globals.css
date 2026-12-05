@@ -3963,3 +3963,4 @@ html[data-theme="dark"] .cx-cta { background:#1d1830 !important; border-color:#3
 html[data-theme="dark"] .cx-cta input { color:#ece8f6 !important; background:transparent !important; border-color:transparent !important; }
 html[data-theme="dark"] .cx-thumb-pop p, html[data-theme="dark"] .cx-ref small, html[data-theme="dark"] .cx-cta small { color:#a49cb8 !important; }
 html[data-theme="dark"] .cx-ai { color:#c8b2ff !important; border-color:#3d3260 !important; }
+.dl-wa-opt span { display:flex; align-items:center; gap:8px; font-size:14px; } .dl-wa-opt input { width:16px; height:16px; accent-color:var(--purple); }
