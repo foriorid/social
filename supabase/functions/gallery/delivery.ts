@@ -338,10 +338,20 @@ export const DISCORD_MENTION_KEY = "discordMention";
 /** The Discord server the bot creates project threads in ({ id, name }, Settings › Integrasi). */
 export const DISCORD_GUILD_KEY = "discordGuild";
 const dateId = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T00:00:00Z`).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "");
+/** "Min, 6 Des 2026 · 13:30" from the project's local "YYYY-MM-DDTHH:mm"; "" without a date. */
+export function shootLabel(d?: string): string {
+  const t = ymd(d); if (!t) return "";
+  const hm = /T(\d{2}:\d{2})/.exec(d ?? "")?.[1];
+  return `${HARI[new Date(Date.UTC(t.y, t.m - 1, t.d)).getUTCDay()]}, ${t.d} ${BLN[t.m - 1]} ${t.y}${hm ? ` · ${hm}` : ""}`;
+}
+/** Thread note and client WhatsApp when the admin moves the shoot. */
+export const rescheduleDiscord = (from: string | undefined, g: Gallery, by: string) =>
+  `📅 Jadwal shoot diubah oleh **${by}**: ${shootLabel(from) || "belum dijadwalkan"} → **${shootLabel(g.shootDate) || "belum dijadwalkan"}**`;
+export const rescheduleWa = (g: Gallery, clientLink: string) =>
+  `${waHello(g.client?.contact)}\n\nJadwal shoot *${g.title}* sudah kami ubah menjadi *${shootLabel(g.shootDate)}*.\n\nDetail project bisa dilihat lewat tautan ini:\n${clientLink}`;
 /** First message in a new project thread. */
 export function discordProjectMessage(g: Gallery, links: { hub: string; client: string }, ping: string[] | "everyone" = []): DiscordPayload {
-  const t = ymd(g.shootDate);
-  const when = t ? `${HARI[new Date(Date.UTC(t.y, t.m - 1, t.d)).getUTCDay()]}, ${t.d} ${BLN[t.m - 1]} ${t.y}${/T(\d{2}:\d{2})/.exec(g.shootDate ?? "")?.[1] ? ` · ${/T(\d{2}:\d{2})/.exec(g.shootDate!)![1]}` : ""}` : "";
+  const when = shootLabel(g.shootDate);
   const who = [g.client?.company, g.client?.contact].filter(Boolean).join(" · ");
   const lines = [[when && `Shoot **${when}**`, g.city, `${KIND_LABEL[g.kind ?? "PH"]} (${g.kind ?? "PH"})`].filter(Boolean).join(" · ")];
   if (who) lines.push(`Klien: ${who}`);
