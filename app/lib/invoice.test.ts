@@ -49,10 +49,10 @@ test("notifications: receipt has confirm buttons, DP paid mentions the shoot", (
   const ids = d.components![0].components.map(c => ("custom_id" in c ? c.custom_id : c.label));
   assert.deepEqual(ids, ["Lihat bukti", "pay:ok:r1:p1", "pay:no:r1:p1", "Buka project"]);
   assert.match(invoiceDiscord(g, inv.number, { kind: "paid", stage: "dp", amount: 1, by: "A", shoot: null }, links).content!, /belum diatur/);
-  assert.match(invoiceWa(g, inv.number, { kind: "paid", stage: "dp", amount: 1000000, by: "A", shoot: "Rab, 9 Des 2026 · 12:00" }, links.client), /terkonfirmasi: \*Rab, 9 Des 2026/);
-  assert.match(invoiceWa(g, inv.number, { kind: "issued", stage: "final", amount: 1000000 }, links.client), /File final terbuka/);
+  assert.match(invoiceWa(g, inv.number, { kind: "paid", stage: "dp", amount: 1000000, by: "A", shoot: "Rab, 9 Des 2026 · 12:00" }, links.client), /sudah fix: Rab, 9 Des 2026/);
+  assert.match(invoiceWa(g, inv.number, { kind: "issued", stage: "final", amount: 1000000 }, links.client), /file final langsung bisa diunduh/);
   assert.equal(invoiceWa(g, inv.number, { kind: "issued", stage: "dp", amount: 750000 }, links.client),
-    `Halo Kak Amelia,\n\nBerikut Invoice DP ${inv.number} untuk *Apartment Kemang Village* sebesar *Rp 750.000*.\n\nSilakan lihat invoice dan lakukan pembayaran lewat tautan ini:\nhttps://app/gallery/kemang/`);
+    `Halo Kak Amelia,\n\nIni invoice DP-nya ya (${inv.number}), totalnya Rp 750.000. Invoice dan info pembayarannya bisa dilihat di sini:\nhttps://app/gallery/kemang/\n\nKalau sudah transfer, bukti transfernya bisa langsung diunggah di link yang sama. Terima kasih!`);
   assert.match(invoiceWa({ ...g, client: { contact: "Bu Rina" } }, inv.number, { kind: "proof", stage: "dp", amount: 1, rowId: "r", paymentId: "p" }, links.client), /^Halo Bu Rina,\n/);
 });
 

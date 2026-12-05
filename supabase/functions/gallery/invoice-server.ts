@@ -1,7 +1,7 @@
 // Server side of invoice changes made by the team (issue a stage, confirm / reject a receipt, record a payment),
 // shared by creator-api (the app) and discord-interact (buttons in the project's thread). Callers check the role.
 import type postgres from "npm:postgres@3.4.9";
-import { fonnteSend, sendDiscord, waImage, waNumber, type Gallery } from "./delivery.ts";
+import { fonnteSend, sendDiscord, waNumber, type Gallery } from "./delivery.ts";
 import { decidePayment, dueOf, invoiceDiscord, InvoiceError, invoiceWa, issueStage, markPaid, shootText, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
 
 type Sql = ReturnType<typeof postgres>;
@@ -49,6 +49,6 @@ export async function announce(d: Deps, ws: string, rowId: string, g: Gallery, n
   } catch (err) { console.error("discord", err); }
   try {
     const token = waNumber(g) ? await d.secret(ws, "fonnte") : null;
-    if (token) { const err = await fonnteSend(token, waNumber(g), invoiceWa(g, number, e, links.client), fetch, e.kind === "issued" || (e.kind === "paid" && e.stage === "final") ? waImage(d.app, g) : ""); if (err) console.error("fonnte", err); }
+    if (token) { const err = await fonnteSend(token, waNumber(g), invoiceWa(g, number, e, links.client)); if (err) console.error("fonnte", err); }
   } catch (err) { console.error("fonnte", err); }
 }
