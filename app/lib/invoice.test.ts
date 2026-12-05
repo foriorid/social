@@ -52,3 +52,10 @@ test("notifications: receipt has confirm buttons, DP paid mentions the shoot", (
   assert.match(invoiceWa(g, inv.number, { kind: "paid", stage: "dp", amount: 1000000, by: "A", shoot: "Rab, 9 Des 2026 · 12:00" }, links.client), /terkonfirmasi: Rab, 9 Des 2026/);
   assert.match(invoiceWa(g, inv.number, { kind: "issued", stage: "final", amount: 1000000 }, links.client), /File final akan terbuka/);
 });
+
+test("client invoice carries only an image data URL as the signature", () => {
+  const s = issueStage(inv, empty, g, "dp", now);
+  const ok = "data:image/png;base64,iVBORw0KGgo=";
+  assert.equal(clientInvoice(inv, s, g, billingOf({ ...b, signature: ok }))?.billing.signature, ok);
+  assert.equal(clientInvoice(inv, s, g, billingOf({ ...b, signature: "javascript:alert(1)" }))?.billing.signature, "");
+});
