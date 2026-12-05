@@ -177,7 +177,9 @@ export function invoiceWa(g: Gallery, number: string, e: InvoiceEvent, clientLin
     case "proof": return `Bukti transfer ${st}-nya sudah kami terima, terima kasih! Kami cek dulu ya, nanti kami kabari lagi.`;
     case "paid": return e.stage === "dp"
       ? `DP-nya sudah masuk ya, terima kasih banyak 🙏\n\n${e.shoot ? `Jadwal pemotretannya sudah fix: ${e.shoot}. Sampai ketemu nanti!` : "Untuk jadwal pemotretannya, nanti kita atur bareng ya."}`
-      : `Pelunasannya sudah kami terima, terima kasih banyak 🙏 File final sudah bisa diunduh di sini ya:${link}\n\nSenang bisa kerja bareng, semoga suka sama hasilnya!`;
+      : g.finalPhotos?.length
+        ? `Pelunasannya sudah kami terima, terima kasih banyak 🙏 File final sudah bisa diunduh di sini ya:${link}\n\nSenang bisa kerja bareng, semoga suka sama hasilnya!`
+        : `Pelunasannya sudah kami terima, terima kasih banyak 🙏 File final-nya sedang kami siapkan, nanti kami kabari lagi begitu sudah bisa diunduh ya.`;
     case "rejected": return `Maaf, bukti transfer ${st}-nya belum bisa kami verifikasi${e.reason ? ` (${e.reason})` : ""}. Boleh minta tolong unggah ulang lewat link ini?${link}`;
   } })();
   return `${waHello(g.client?.contact)}\n\n${body}`;

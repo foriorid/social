@@ -51,6 +51,9 @@ test("notifications: receipt has confirm buttons, DP paid mentions the shoot", (
   assert.match(invoiceDiscord(g, inv.number, { kind: "paid", stage: "dp", amount: 1, by: "A", shoot: null }, links).content!, /belum diatur/);
   assert.match(invoiceWa(g, inv.number, { kind: "paid", stage: "dp", amount: 1000000, by: "A", shoot: "Rab, 9 Des 2026 · 12:00" }, links.client), /sudah fix: Rab, 9 Des 2026/);
   assert.match(invoiceWa(g, inv.number, { kind: "issued", stage: "final", amount: 1000000 }, links.client), /file final langsung bisa diunduh/);
+  const paidFinal = { kind: "paid", stage: "final", amount: 1, by: "A", shoot: null } as const;
+  assert.match(invoiceWa({ ...g, finalPhotos: [] }, inv.number, paidFinal, links.client), /sedang kami siapkan/, "no download link before the finals are up");
+  assert.match(invoiceWa({ ...g, finalPhotos: [{ id: "f", name: "f.jpg" }] as typeof g.finalPhotos }, inv.number, paidFinal, links.client), /sudah bisa diunduh di sini ya:\nhttps/);
   assert.equal(invoiceWa(g, inv.number, { kind: "issued", stage: "dp", amount: 750000 }, links.client),
     `Halo Kak Amelia,\n\nIni invoice DP-nya ya (${inv.number}), totalnya Rp 750.000. Invoice dan info pembayarannya bisa dilihat di sini:\nhttps://app/gallery/kemang/\n\nKalau sudah transfer, bukti transfernya bisa langsung diunggah di link yang sama. Terima kasih!`);
   assert.match(invoiceWa({ ...g, client: { contact: "Bu Rina" } }, inv.number, { kind: "proof", stage: "dp", amount: 1, rowId: "r", paymentId: "p" }, links.client), /^Halo Bu Rina,\n/);
