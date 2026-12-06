@@ -1,6 +1,6 @@
 // Project invoices: a DP stage (before the shoot) and a final stage (issued when the client approves the edits,
 // add-ons included). Shared by the app, the client's gallery page and the Edge Functions.
-import type { DiscordPayload, Gallery } from "./delivery.ts";
+import type { DiscordPayload, Gallery, WaId } from "./delivery.ts";
 
 export type InvoiceItem = { id: string; title: string; desc?: string; qty: number; price: number };
 /** What the admin edits. */
@@ -167,15 +167,23 @@ export function invoiceDiscord(g: Gallery, number: string, e: InvoiceEvent, link
 }
 // Same as delivery.ts waHello (a value import between these shared files would break the app's type check).
 const waHello = (name?: string) => { const n = (name ?? "").trim(); return !n ? "Halo," : /^(kak|bu|ibu|pak|bapak|mas|mbak)\b/i.test(n) ? `Halo ${n},` : `Halo Kak ${n},`; };
-/** WhatsApp message to the client for an invoice event (sent through Fonnte when it is set up); null = no message. */
-export function invoiceWa(g: Gallery, number: string, e: InvoiceEvent, clientLink: string): string | null {
-  // The client just uploaded the receipt and sees "sedang dicek" on the page; the paid/rejected message follows.
-  if (e.kind === "proof") return null;
+/** Which Settings › Notifikasi message an invoice event uses. */
+export const invoiceWaId = (g: Gallery, e: InvoiceEvent): WaId =>
+  e.kind === "issued" ? (e.stage === "dp" ? "inv_dp" : "inv_final") : e.kind === "proof" ? "proof" : e.kind === "rejected" ? "rejected"
+    : e.stage === "dp" ? "dp_paid" : g.finalPhotos?.length ? "final_paid" : "final_paid_wait";
+/** Tag values for an admin-written invoice message ({sapaan} and {nama_klien} come from delivery.ts). */
+export const invoiceWaVars = (number: string, e: InvoiceEvent, clientLink: string): Record<string, string> => ({
+  link: clientLink, no_invoice: number, nominal: "amount" in e ? rp(e.amount) : "", tahap: STAGE_LABEL[e.stage],
+  alasan: e.kind === "rejected" ? e.reason ?? "" : "", jadwal_shoot: e.kind === "paid" ? e.shoot || "belum ditentukan" : ""
+});
+/** Built-in WhatsApp message to the client for an invoice event (Settings › Notifikasi can switch it off or replace it). */
+export function invoiceWa(g: Gallery, number: string, e: InvoiceEvent, clientLink: string): string {
   const st = STAGE_LABEL[e.stage], link = `\n${clientLink}`;
   const body = (() => { switch (e.kind) {
     case "issued": return e.stage === "dp"
       ? `Ini invoice DP-nya ya (${number}), totalnya ${rp(e.amount)}. Invoice dan info pembayarannya bisa dilihat di sini:${link}\n\nKalau sudah transfer, bukti transfernya bisa langsung diunggah di link yang sama. Terima kasih!`
       : `Terima kasih sudah approve hasil editnya 🙏 Invoice pelunasannya (${number}) sebesar ${rp(e.amount)} sudah bisa dilihat di sini:${link}\n\nBegitu pembayarannya kami terima, file final langsung bisa diunduh.`;
+    case "proof": return `Bukti transfer ${st}-nya sudah kami terima, terima kasih! Kami cek dulu ya, nanti kami kabari lagi.`;
     case "paid": return e.stage === "dp"
       ? `DP-nya sudah masuk ya, terima kasih banyak 🙏\n\n${e.shoot ? `Jadwal pemotretannya sudah fix: ${e.shoot}. Sampai ketemu nanti!` : "Untuk jadwal pemotretannya, nanti kita atur bareng ya."}`
       : g.finalPhotos?.length

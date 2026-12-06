@@ -3965,3 +3965,43 @@ html[data-theme="dark"] .cx-thumb-pop p, html[data-theme="dark"] .cx-ref small, 
 html[data-theme="dark"] .cx-ai { color:#c8b2ff !important; border-color:#3d3260 !important; }
 .dl-wa-opt span { display:flex; align-items:center; gap:8px; font-size:14px; } .dl-wa-opt input { width:16px; height:16px; accent-color:var(--purple); }
 .gv-maps { display: flex; width: fit-content; align-items: center; gap: 4px; margin-top: 4px; font-size: 13px; font-weight: 600; color: var(--purple, #7c3aed); text-decoration: none; }
+
+/* Settings › Notifikasi (client WhatsApp templates) */
+.nt-page { display:grid; gap:16px; margin-top:16px; }
+.nt-card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:16px; min-width:0; }
+.nt-me label, .nt-col label, .nt-label { display:block; margin-bottom:6px; color:#6f667e; font-size:12px; font-weight:800; letter-spacing:.6px; }
+.nt-me input { flex:1; min-width:0; max-width:320px; height:40px; border:1px solid #e3dbf3; border-radius:10px; padding:0 12px; font:inherit; font-size:14px; }
+.nt-me small, .nt-hint { display:block; margin-top:6px; color:#6f667e; font-size:12px; line-height:1.5; }
+.nt-grid { display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start; }
+.nt-list { flex:1 1 340px; padding:14px 10px 10px; }
+.nt-edit { flex:999 1 520px; }
+.nt-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; padding:0 6px 6px; }
+.nt-head h3, .nt-edit-head h3 { margin:0; font-family:Manrope,sans-serif; font-size:16px; }
+.nt-head small, .nt-edit-head small { color:#6f667e; font-size:13px; }
+.nt-group { padding:12px 8px 4px; color:#7b6f93; font-size:11px; font-weight:800; letter-spacing:1px; text-transform:uppercase; }
+.nt-row { display:flex; align-items:center; gap:8px; padding-right:8px; border:1px solid transparent; border-radius:12px; }
+.nt-row.sel { background:#f2edff; border-color:#d9c9fb; }
+.nt-pick { flex:1; min-width:0; text-align:left; background:none; border:0; padding:10px 10px; color:inherit; font:inherit; }
+.nt-pick b { display:block; font-size:14px; font-weight:600; } .nt-pick b em { font-style:normal; font-weight:500; color:#6a3fd0; font-size:12px; }
+.nt-pick small { display:block; margin-top:2px; color:#6f667e; font-size:12px; line-height:1.4; }
+.nt-row.off .nt-pick b { color:#8a839a; }
+.nt-note { margin:12px 8px 4px; color:#6f667e; font-size:12px; line-height:1.5; }
+.nt-edit-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+.nt-status { display:inline-flex; align-items:center; gap:10px; font-size:13px; font-weight:700; color:#4b425b; }
+.nt-cols { display:flex; flex-wrap:wrap; gap:18px; margin-top:16px; }
+.nt-col { flex:1 1 280px; min-width:0; }
+.nt-col textarea { width:100%; border:1px solid #ddd3ee; border-radius:12px; padding:12px; font:inherit; font-size:14px; line-height:1.55; color:#211936; resize:vertical; }
+.nt-col .nt-label { margin-top:12px; }
+.nt-tags { display:flex; flex-wrap:wrap; gap:6px; }
+.nt-tag { border:1px solid #e3dbf3; background:#fff; color:#4b3a78; border-radius:8px; padding:7px 9px; font:inherit; font-size:12px; font-weight:600; }
+.nt-tag:hover { border-color:#8756e8; }
+.nt-col:last-child .nt-label { margin-top:0; }
+.nt-wa { background:#efeae2; border-radius:14px; padding:14px 12px; min-height:240px; }
+.nt-wa > small { display:block; text-align:center; color:#54656f; font-size:12px; margin-bottom:10px; }
+.nt-bubble { margin-left:20px; background:#d9fdd3; color:#111b21; border-radius:10px 2px 10px 10px; padding:9px 11px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.45; box-shadow:0 1px 1px rgba(0,0,0,.08); }
+.nt-actions { margin-top:18px; padding-top:14px; border-top:1px solid var(--line); flex-wrap:wrap; align-items:center; }
+html[data-theme="dark"] .nt-card { background:#1a1625; border-color:#2c2640; color:#ece8f6; }
+html[data-theme="dark"] .nt-row.sel { background:#2a2140; border-color:#4a3a78; }
+html[data-theme="dark"] .nt-tag { background:#221d31; border-color:#2c2640; color:#d9ccff; }
+html[data-theme="dark"] .nt-pick small, html[data-theme="dark"] .nt-note, html[data-theme="dark"] .nt-hint, html[data-theme="dark"] .nt-me small, html[data-theme="dark"] .nt-head small, html[data-theme="dark"] .nt-edit-head small { color:#a89fbb; }
+html[data-theme="dark"] .nt-status, html[data-theme="dark"] .nt-label, html[data-theme="dark"] .nt-col label, html[data-theme="dark"] .nt-me label { color:#c9c0da; }

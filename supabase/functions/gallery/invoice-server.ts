@@ -1,8 +1,8 @@
 // Server side of invoice changes made by the team (issue a stage, confirm / reject a receipt, record a payment),
 // shared by creator-api (the app) and discord-interact (buttons in the project's thread). Callers check the role.
 import type postgres from "npm:postgres@3.4.9";
-import { fonnteSend, sendDiscord, waNumber, type Gallery } from "./delivery.ts";
-import { decidePayment, dueOf, invoiceDiscord, InvoiceError, invoiceWa, issueStage, markPaid, shootText, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
+import { fillWa, fonnteSend, sendDiscord, waBaseVars, waCustom, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, type Gallery, type WaTemplates } from "./delivery.ts";
+import { decidePayment, dueOf, invoiceDiscord, InvoiceError, invoiceWa, invoiceWaId, invoiceWaVars, issueStage, markPaid, shootText, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
 
 type Sql = ReturnType<typeof postgres>;
 export type TeamOp = { op: "issue"; stage: PayStage } | { op: "decide"; paymentId: string; ok: boolean; reason?: string } | { op: "mark"; stage: PayStage };
@@ -40,6 +40,14 @@ export async function teamInvoiceOp(d: Deps, ws: string, rowId: string, op: Team
   });
 }
 
+/** The client's WhatsApp for an invoice event per Settings › Notifikasi: null when switched off, else the admin's text or the built-in one. */
+export function clientInvoiceWa(cfg: WaTemplates, g: Gallery, number: string, e: InvoiceEvent, clientLink: string): string | null {
+  const id = invoiceWaId(g, e);
+  if (!waOn(cfg, id)) return null;
+  const custom = waCustom(cfg, id);
+  return custom ? fillWa(custom, { ...waBaseVars(g, clientLink), ...invoiceWaVars(number, e, clientLink) }) : invoiceWa(g, number, e, clientLink);
+}
+
 /** Discord thread (bot) or team channel (webhook), and the client's WhatsApp through Fonnte when set up. Never throws. */
 export async function announce(d: Deps, ws: string, rowId: string, g: Gallery, number: string, e: InvoiceEvent) {
   const links = { hub: `${d.app}/#/photo-delivery/${rowId}`, client: `${d.app}/gallery/${g.slug}/` };
@@ -48,7 +56,8 @@ export async function announce(d: Deps, ws: string, rowId: string, g: Gallery, n
     await sendDiscord(invoiceDiscord(g, number, e, links), { thread: g.discord?.id, bot, webhook: hook });
   } catch (err) { console.error("discord", err); }
   try {
-    const text = invoiceWa(g, number, e, links.client);
+    const [t] = await d.sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${WA_TEMPLATES_KEY} limit 1`;
+    const text = clientInvoiceWa(waTemplates(t?.value), g, number, e, links.client);
     const token = text && waNumber(g) ? await d.secret(ws, "fonnte") : null;
     if (text && token) {
       const err = await fonnteSend(token, waNumber(g), text);

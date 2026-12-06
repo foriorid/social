@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyClientAction, DeliveryError, groupBySection, newGallery, photosFrom, setPhase, slugify, uniqueSlug, withFolder, type Gallery } from "../../supabase/functions/gallery/delivery.ts";
+import { applyClientAction, DeliveryError, fillWa, groupBySection, newGallery, rescheduleWa, stageLink, waBaseVars, waOn, waTemplates, waText, WA_EVENTS, photosFrom, setPhase, slugify, uniqueSlug, withFolder, type Gallery } from "../../supabase/functions/gallery/delivery.ts";
 
 let n = 0;
 const id = () => `id${++n}`;
@@ -264,4 +264,21 @@ test("reschedule: thread note and client WhatsApp show the new shoot time", asyn
   assert.equal(d.shootLabel("2026-12-06T13:30"), "Min, 6 Des 2026 · 13:30");
   assert.equal(d.rescheduleDiscord("2026-12-06T13:30", g, "Alvian"), "📅 Jadwal shoot diubah oleh **Alvian**: Min, 6 Des 2026 · 13:30 → **Rab, 9 Des 2026 · 10:00**");
   assert.equal(d.rescheduleWa(g, "L"), "Halo Kak Ratna,\n\nJadwal pemotretannya sudah kami ganti jadi Rab, 9 Des 2026 · 10:00 ya. Detailnya bisa dicek di sini:\nL\n\nTerima kasih!");
+});
+
+test("client WhatsApp templates: built-in texts match the code, admin text fills tags, switches", () => {
+  const d = { fillWa, rescheduleWa, stageLink, waBaseVars, waOn, waTemplates, waText, WA_EVENTS };
+  const g: Gallery = { ...newGallery({ id: "g", slug: "t", title: "T" }, new Date("2026-12-01T00:00:00Z")), client: { contact: "Amelia", whatsapp: "0812345678" }, selectByDate: "2026-12-12", feedbackByDate: "2026-12-19", downloadExpiry: "2027-01-31", shootDate: "2026-12-13T09:00" };
+  const link = "https://app/gallery/t/";
+  for (const stage of ["preview", "draft", "final"] as const) {
+    const tpl = d.WA_EVENTS.find(e => e.id === stage)!.text;
+    const vars = { ...d.waBaseVars(g, d.stageLink(link, stage)), batas_pilih: "12 Des 2026", batas_revisi: "19 Des 2026", link_aktif_sampai: "31 Jan 2027" };
+    assert.equal(d.fillWa(tpl, vars), d.waText(g, link, stage), `${stage} built-in template = code text`);
+    assert.equal(d.waText(g, link, stage, { [stage]: { text: tpl } }), d.waText(g, link, stage), "saving the built-in text changes nothing");
+  }
+  assert.equal(d.waText(g, link, "preview", { preview: { text: "{sapaan} pilih sebelum {batas_pilih}: {link}" } }), "Halo Kak Amelia, pilih sebelum 12 Des 2026: https://app/gallery/t/?v=preview");
+  assert.equal(d.waText({ ...g, selectByDate: "" }, link, "preview", { preview: { text: "Pilih sebelum {batas_pilih} ya" } }), "Pilih ya", "an empty date drops 'sebelum'");
+  assert.equal(d.rescheduleWa(g, link, { resched: { text: "Jadwal baru: {jadwal_shoot}" } }), "Jadwal baru: Min, 13 Des 2026 · 09:00");
+  assert.equal(d.waOn({}, "proof"), false); assert.equal(d.waOn({}, "preview"), true); assert.equal(d.waOn({ preview: { on: false } }, "preview"), false);
+  assert.deepEqual(d.waTemplates({ preview: { on: false, text: 5 }, bogus: { on: true }, draft: "x" }), { preview: { on: false } }, "only known ids and valid fields survive");
 });

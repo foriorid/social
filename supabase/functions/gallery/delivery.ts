@@ -348,8 +348,11 @@ export function shootLabel(d?: string): string {
 /** Thread note and client WhatsApp when the admin moves the shoot. */
 export const rescheduleDiscord = (from: string | undefined, g: Gallery, by: string) =>
   `📅 Jadwal shoot diubah oleh **${by}**: ${shootLabel(from) || "belum dijadwalkan"} → **${shootLabel(g.shootDate) || "belum dijadwalkan"}**`;
-export const rescheduleWa = (g: Gallery, clientLink: string) =>
-  `${waHello(g.client?.contact)}\n\nJadwal pemotretannya sudah kami ganti jadi ${shootLabel(g.shootDate)} ya. Detailnya bisa dicek di sini:\n${clientLink}\n\nTerima kasih!`;
+export const rescheduleWa = (g: Gallery, clientLink: string, cfg: WaTemplates = {}) => {
+  const custom = waCustom(cfg, "resched");
+  return custom ? fillWa(custom, { ...waBaseVars(g, clientLink), jadwal_shoot: shootLabel(g.shootDate) })
+    : `${waHello(g.client?.contact)}\n\nJadwal pemotretannya sudah kami ganti jadi ${shootLabel(g.shootDate)} ya. Detailnya bisa dicek di sini:\n${clientLink}\n\nTerima kasih!`;
+};
 /** First message in a new project thread. */
 /** A Google Maps link (share link or google.com/maps), else "" — only these are shown or linked. */
 export const mapsLink = (u?: string) => { const v = String(u ?? "").trim(); return /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.[a-z.]+|(www\.)?google\.[a-z.]+\/maps)(\/|\?|$)/i.test(v) && v.length <= 500 && !/[\s()<>]/.test(v) ? v : ""; };
@@ -390,7 +393,9 @@ export const waNumber = (g: Gallery) => { const n = String(g.client?.whatsapp ||
 /** The message for the client at this stage (preview: pick, draft: review, final: download), with its deadline. Chatty on purpose: an admin sends it by hand. */
 /** The client link for a photo stage: `?v=draft` makes its link preview that stage's photo instead of an open invoice's card. */
 export const stageLink = (clientLink: string, stage: WaStage) => `${clientLink}${clientLink.includes("?") ? "&" : "?"}v=${stage}`;
-export function waText(g: Gallery, clientLink: string, stage: WaStage): string {
+export function waText(g: Gallery, clientLink: string, stage: WaStage, cfg: WaTemplates = {}): string {
+  const custom = waCustom(cfg, stage);
+  if (custom) return fillWa(custom, { ...waBaseVars(g, stageLink(clientLink, stage)), batas_pilih: dateId(g.selectByDate), batas_revisi: dateId(g.feedbackByDate), link_aktif_sampai: dateId(g.downloadExpiry) });
   const by = (d: string, w: string) => (dateId(d) ? ` ${w} ${dateId(d)}` : "");
   return `${waHello(g.client?.contact)}\n\n${{
     preview: `Foto preview-nya sudah bisa dilihat ya 😊 Silakan pilih foto-foto favoritnya${by(g.selectByDate, "sebelum")} di sini:`,
@@ -401,7 +406,7 @@ export function waText(g: Gallery, clientLink: string, stage: WaStage): string {
 /** "Halo Kak Emrand," — keeps a greeting the admin already typed ("Bu Rina", "Pak Andi"). */
 export const waHello = (name?: string) => { const n = (name ?? "").trim(); return !n ? "Halo," : /^(kak|bu|ibu|pak|bapak|mas|mbak)\b/i.test(n) ? `Halo ${n},` : `Halo Kak ${n},`; };
 /** wa.me link with that message (opens WhatsApp for the admin to send); null without a number. */
-export const waLink = (g: Gallery, clientLink: string, stage: WaStage): string | null => (waNumber(g) ? `https://wa.me/${waNumber(g)}?text=${encodeURIComponent(waText(g, clientLink, stage))}` : null);
+export const waLink = (g: Gallery, clientLink: string, stage: WaStage, cfg: WaTemplates = {}): string | null => (waNumber(g) ? `https://wa.me/${waNumber(g)}?text=${encodeURIComponent(waText(g, clientLink, stage, cfg))}` : null);
 /** Sends a WhatsApp text through Fonnte (the workspace's gateway). Returns null when sent, else Fonnte's reason. */
 export async function fonnteSend(token: string, target: string, message: string, f: typeof fetch = fetch): Promise<string | null> {
   try {
@@ -413,7 +418,7 @@ export async function fonnteSend(token: string, target: string, message: string,
 export type DiscordStage = "editing" | "preview" | "draft" | "final";
 /** Team message for the editor's steps: started editing (FYI, no ping); preview, draft or final ready (ping the admin, client link on its own line to copy).
  *  With `sendRowId` (WhatsApp gateway set up, message goes through the bot) the WhatsApp button sends from the server; otherwise it opens wa.me. */
-export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hub: string; client: string }, mentions: string[], editor = "", sendRowId = ""): DiscordPayload {
+export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hub: string; client: string }, mentions: string[], editor = "", sendRowId = "", cfg: WaTemplates = {}): DiscordPayload {
   const who = [g.client?.company, g.client?.contact].filter(Boolean).join(" · ");
   if (stage === "editing") {
     const n = g.previewPhotos.filter(p => p.selected).length;
@@ -432,7 +437,7 @@ export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hu
     "", "Link untuk klien:", stageLink(links.client, stage)
   ];
   // flags 4 = no link preview, so the message stays short and the link is easy to copy.
-  const buttons = discordButtons(links), wa = waLink(g, links.client, stage);
+  const buttons = discordButtons(links), wa = waLink(g, links.client, stage, cfg);
   if (wa && sendRowId) buttons[0].components.push({ type: 2, style: 1, label: "Kirim WA ke klien", custom_id: `wa:${sendRowId}:${stage}` });
   else if (wa && wa.length <= 512) buttons[0].components.push({ type: 2, style: 5, label: "Kirim WA ke klien", url: wa }); // Discord refuses button URLs over 512 chars
   return { content: lines.join("\n"), flags: 4, components: buttons, allowed_mentions: { parse: [], users: mentions } };
@@ -528,3 +533,67 @@ export function mergeImport(hub: Gallery, ws: Gallery, hubEdited: boolean): Gall
 
 /** File names for Lightroom Classic's filename filter: no extension (so RAW files match too), no duplicates, one line separated by spaces. */
 export const lightroomList = (names: string[]) => [...new Set(names.map(n => n.trim().replace(/\.[A-Za-z0-9]{2,5}$/, "")).filter(Boolean))].join(" ");
+
+/* ---------- client WhatsApp templates (Settings › Notifikasi, Owner/Admin) ---------- */
+/** app_state key: { [id]: { on?: boolean; text?: string } }. Missing = the built-in message, on unless `on: false` below. */
+export const WA_TEMPLATES_KEY = "waTemplates";
+export type WaId = "preview" | "draft" | "final" | "inv_dp" | "inv_final" | "proof" | "dp_paid" | "final_paid" | "final_paid_wait" | "rejected" | "resched";
+export type WaTemplates = Partial<Record<WaId, { on?: boolean; text?: string }>>;
+export const WA_TAGS: Record<string, string> = {
+  "{sapaan}": "Halo Kak + nama kontak klien", "{nama_klien}": "Nama kontak klien", "{link}": "Link halaman klien",
+  "{batas_pilih}": "Batas pilih foto", "{batas_revisi}": "Batas kirim revisi", "{link_aktif_sampai}": "Masa aktif link unduhan",
+  "{no_invoice}": "Nomor invoice", "{nominal}": "Jumlah tagihan", "{jadwal_shoot}": "Tanggal & jam shoot", "{tahap}": "DP / pelunasan", "{alasan}": "Alasan penolakan dari admin"
+};
+/** Every client message: when it goes out, the tags it can use and its built-in text (the same words the code sends by default). */
+export const WA_EVENTS: { id: WaId; group: string; name: string; when: string; on: boolean; tags: string[]; text: string }[] = [
+  { id: "preview", group: "Photo delivery", name: "Foto preview siap", when: "saat foto preview selesai dimuat", on: true, tags: ["{sapaan}", "{link}", "{batas_pilih}"],
+    text: "{sapaan}\n\nFoto preview-nya sudah bisa dilihat ya 😊 Silakan pilih foto-foto favoritnya sebelum {batas_pilih} di sini:\n{link}\n\nKalau ada pertanyaan, kabari aja ya." },
+  { id: "draft", group: "Photo delivery", name: "Hasil edit (draft) siap", when: "saat foto draft dimuat", on: true, tags: ["{sapaan}", "{link}", "{batas_revisi}"],
+    text: "{sapaan}\n\nHasil editnya sudah jadi nih 🙌 Boleh dicek dulu ya. Kalau ada yang mau direvisi, tinggal kasih catatan sebelum {batas_revisi} di sini:\n{link}\n\nKalau ada pertanyaan, kabari aja ya." },
+  { id: "final", group: "Photo delivery", name: "File final siap diunduh", when: "saat file final dimuat (dan sudah lunas, kalau dikunci invoice)", on: true, tags: ["{sapaan}", "{link}", "{link_aktif_sampai}"],
+    text: "{sapaan}\n\nFoto final-nya sudah siap diunduh 🎉 Link-nya aktif sampai {link_aktif_sampai}, jangan lupa disimpan ya:\n{link}\n\nKalau ada pertanyaan, kabari aja ya." },
+  { id: "inv_dp", group: "Invoice & pembayaran", name: "Invoice DP terbit", when: "saat invoice DP diterbitkan", on: true, tags: ["{sapaan}", "{link}", "{no_invoice}", "{nominal}"],
+    text: "{sapaan}\n\nIni invoice DP-nya ya ({no_invoice}), totalnya {nominal}. Invoice dan info pembayarannya bisa dilihat di sini:\n{link}\n\nKalau sudah transfer, bukti transfernya bisa langsung diunggah di link yang sama. Terima kasih!" },
+  { id: "inv_final", group: "Invoice & pembayaran", name: "Invoice pelunasan terbit", when: "saat invoice pelunasan terbit (klien approve hasil edit)", on: true, tags: ["{sapaan}", "{link}", "{no_invoice}", "{nominal}"],
+    text: "{sapaan}\n\nTerima kasih sudah approve hasil editnya 🙏 Invoice pelunasannya ({no_invoice}) sebesar {nominal} sudah bisa dilihat di sini:\n{link}\n\nBegitu pembayarannya kami terima, file final langsung bisa diunduh." },
+  { id: "proof", group: "Invoice & pembayaran", name: "Bukti transfer diterima", when: "saat klien mengunggah bukti transfer", on: false, tags: ["{sapaan}", "{tahap}"],
+    text: "{sapaan}\n\nBukti transfer {tahap}-nya sudah kami terima, terima kasih! Kami cek dulu ya, nanti kami kabari lagi." },
+  { id: "dp_paid", group: "Invoice & pembayaran", name: "DP diterima", when: "saat DP dikonfirmasi lunas", on: true, tags: ["{sapaan}", "{jadwal_shoot}"],
+    text: "{sapaan}\n\nDP-nya sudah masuk ya, terima kasih banyak 🙏\n\nJadwal pemotretannya sudah fix: {jadwal_shoot}. Sampai ketemu nanti!" },
+  { id: "final_paid", group: "Invoice & pembayaran", name: "Pelunasan diterima", when: "saat pelunasan dikonfirmasi dan file final sudah ada", on: true, tags: ["{sapaan}", "{link}"],
+    text: "{sapaan}\n\nPelunasannya sudah kami terima, terima kasih banyak 🙏 File final sudah bisa diunduh di sini ya:\n{link}\n\nSenang bisa kerja bareng, semoga suka sama hasilnya!" },
+  { id: "final_paid_wait", group: "Invoice & pembayaran", name: "Pelunasan diterima (final belum siap)", when: "saat pelunasan dikonfirmasi tapi file final belum dimuat", on: true, tags: ["{sapaan}"],
+    text: "{sapaan}\n\nPelunasannya sudah kami terima, terima kasih banyak 🙏 File final-nya sedang kami siapkan, nanti kami kabari lagi begitu sudah bisa diunduh ya." },
+  { id: "rejected", group: "Invoice & pembayaran", name: "Bukti transfer ditolak", when: "saat admin menolak bukti transfer", on: true, tags: ["{sapaan}", "{link}", "{tahap}", "{alasan}"],
+    text: "{sapaan}\n\nMaaf, bukti transfer {tahap}-nya belum bisa kami verifikasi ({alasan}). Boleh minta tolong unggah ulang lewat link ini?\n{link}" },
+  { id: "resched", group: "Jadwal", name: "Jadwal shoot diubah", when: "saat jadwal diganti dan admin mencentang “Kabari klien”", on: true, tags: ["{sapaan}", "{link}", "{jadwal_shoot}"],
+    text: "{sapaan}\n\nJadwal pemotretannya sudah kami ganti jadi {jadwal_shoot} ya. Detailnya bisa dicek di sini:\n{link}\n\nTerima kasih!" }
+];
+/** Stored value from app_state, cleaned: only known ids, a boolean switch and a text of at most 2000 characters. */
+export function waTemplates(raw: unknown): WaTemplates {
+  const out: WaTemplates = {}, src = raw && typeof raw === "object" ? raw as Record<string, { on?: unknown; text?: unknown }> : {};
+  for (const e of WA_EVENTS) {
+    const v = src[e.id]; if (!v || typeof v !== "object") continue;
+    const t: { on?: boolean; text?: string } = {};
+    if (typeof v.on === "boolean") t.on = v.on;
+    if (typeof v.text === "string" && v.text.trim()) t.text = v.text.slice(0, 2000);
+    out[e.id] = t;
+  }
+  return out;
+}
+/** Whether this message is sent automatically. */
+export const waOn = (cfg: WaTemplates, id: WaId) => cfg[id]?.on ?? WA_EVENTS.find(e => e.id === id)!.on;
+/** The admin's own text, or null when it is missing or the same as the built-in one (the code's message is used then). */
+export const waCustom = (cfg: WaTemplates, id: WaId) => { const t = cfg[id]?.text?.trim(); return t && t !== WA_EVENTS.find(e => e.id === id)!.text ? t : null; };
+/** Tags common to every message. */
+export const waBaseVars = (g: Pick<Gallery, "client">, link: string): Record<string, string> => ({ sapaan: waHello(g.client?.contact), nama_klien: (g.client?.contact ?? "").trim(), link });
+/** Fills {tags}. An empty value also drops the words that only make sense with it: "sebelum {batas_pilih}", "({alasan})". */
+export function fillWa(tpl: string, vars: Record<string, string | null | undefined>): string {
+  let out = tpl;
+  for (const [k, raw] of Object.entries(vars)) {
+    const v = String(raw ?? "").trim(), tag = `{${k}}`;
+    if (!v) out = out.replace(new RegExp(`\\s*\\(\\{${k}\\}\\)|\\s+(sebelum|sampai|pada|tanggal)\\s+\\{${k}\\}`, "g"), "");
+    out = out.split(tag).join(v);
+  }
+  return out.trim();
+}
