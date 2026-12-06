@@ -15,7 +15,7 @@ import { useStored } from "./lib/store";
 import { clientGuest, defaultCalendarAccount, pushShoot, shootSyncOf } from "./lib/shootcal";
 import { AdminVideos } from "./video-delivery";
 import { InvoiceTab } from "./invoice";
-import { CITIES, cityCode, mapsLink, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
+import { CITIES, cityCode, mapsLink, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; slug: string; data: Gallery; updated_at: string };
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -352,6 +352,7 @@ function DiscordCard({ rowId, g, onSave }: { rowId: string; g: Gallery; onSave: 
 
 function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; g: Gallery; link: string; onSave: (g: Gallery) => Promise<boolean>; onClose: () => void }) {
   const [form, setForm] = useState(() => toForm(g)), [busy, setBusy] = useState(false), [tellClient, setTellClient] = useState(true);
+  const [waCfg] = useStored<unknown>(WA_TEMPLATES_KEY, {}), canTell = waOn(waTemplates(waCfg), "resched");
   const moved = !!form.shootDate && form.shootDate !== (g.shootDate?.slice(0, 16) ?? "");
   const f = (k: keyof typeof form, label: string, type = "text") => <div className="settings-field"><label htmlFor={`e-${k}`}>{label}</label><input id={`e-${k}`} type={type} value={form[k]} onChange={e => setForm(x => ({ ...x, [k]: e.target.value }))} /></div>;
   const save = async () => {
@@ -365,7 +366,7 @@ function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; 
     // The server renames the thread and, when the shoot moved, posts to it and messages the client.
     if (g.discord || moved) {
       try {
-        const r = await callServer<{ renamed?: string; renameError?: string; wa?: string }>("project.changed", { rowId, ...(moved ? { from: g.shootDate ?? "", wa: tellClient && !!waNumber(next) } : {}) });
+        const r = await callServer<{ renamed?: string; renameError?: string; wa?: string }>("project.changed", { rowId, ...(moved ? { from: g.shootDate ?? "", wa: canTell && tellClient && !!waNumber(next) } : {}) });
         if (r.renameError) msg += ` Nama thread Discord belum berubah (${r.renameError}).`;
         if (r.wa === "sent") msg += " Klien sudah dikabari via WA.";
         else if (r.wa) msg += ` WA ke klien gagal: ${r.wa}.`;
@@ -389,7 +390,7 @@ function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; 
       {f("selectionLimit", "Kuota Edit (0 = tanpa batas)", "number")}{f("rawSelectionLimit", "Kuota RAW (0 = nonaktif)", "number")}
       {f("shootDate", "Jadwal shoot", "datetime-local")}{f("selectByDate", "Pilih foto sebelum", "date")}{f("feedbackByDate", "Feedback sebelum", "date")}{f("downloadExpiry", "Unduhan sampai", "date")}
       <KindCity kind={form.kind as ProjectKind} city={form.city} maps={form.mapsUrl} onKind={kind => setForm(x => ({ ...x, kind }))} onCity={city => setForm(x => ({ ...x, city }))} onMaps={mapsUrl => setForm(x => ({ ...x, mapsUrl }))} />
-      {moved && waNumber({ ...g, client: { ...g.client, whatsapp: form.whatsapp } }) && <label className="settings-field full dl-wa-opt"><span><input type="checkbox" checked={tellClient} onChange={e => setTellClient(e.target.checked)} /> Kabari klien via WA tentang jadwal baru</span></label>}
+      {moved && canTell && waNumber({ ...g, client: { ...g.client, whatsapp: form.whatsapp } }) && <label className="settings-field full dl-wa-opt"><span><input type="checkbox" checked={tellClient} onChange={e => setTellClient(e.target.checked)} /> Kabari klien via WA tentang jadwal baru</span></label>}
     </div>
     <div className="cp-modal-actions"><button className="outline-button" onClick={onClose} disabled={busy}>Batal</button><button className="primary-button" onClick={save} disabled={busy}><Check size={15} /> {busy ? "Menyimpan…" : "Simpan"}</button></div>
   </div></div>;
@@ -444,7 +445,8 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
   const copy = () => copyText(link, "Link klien disalin.");
   const waStage: WaStage = g.phase === "Done" ? "final" : g.phase === "Client Review" || g.phase === "Revision" ? "draft" : "preview";
   // Loading a stage's photos WhatsApps the client automatically (server, once per stage); this opens WhatsApp to send or resend by hand.
-  const sendWA = () => waNumber(g) ? window.open(waLink(g, link, waStage)!, "_blank", "noopener") : notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
+  const [waCfg] = useStored<unknown>(WA_TEMPLATES_KEY, {});
+  const sendWA = () => waNumber(g) ? window.open(waLink(g, link, waStage, waTemplates(waCfg))!, "_blank", "noopener") : notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
   const tellDiscord = (stage: string, base: Gallery = g) => callServer<{ wa?: string }>("discord.phase", { rowId: row.id, stage })
     .then(r => { if (!r?.wa) return; notify(r.wa); if (r.wa.startsWith("📲")) onSave({ ...base, waSent: { ...base.waSent, [stage]: new Date().toISOString() } }); })
     .catch(e => notify(`Notif Discord gagal: ${e instanceof Error ? e.message : e}`));

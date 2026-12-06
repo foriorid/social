@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newGallery, type Gallery } from "../../supabase/functions/gallery/delivery.ts";
+import { clientInvoiceWa } from "../../supabase/functions/gallery/invoice-server.ts";
 import { addProof, billingOf, clientInvoice, decidePayment, dueOf, finalLocked, invoiceDiscord, invoiceNumber, invoiceTotal, invoiceWa, issueStage, markPaid, newInvoice, openStage, type InvoiceState } from "../../supabase/functions/gallery/invoice.ts";
 
 const now = new Date("2026-12-05T03:00:00Z");
@@ -57,7 +58,13 @@ test("notifications: receipt has confirm buttons, DP paid mentions the shoot", (
   assert.equal(invoiceWa(g, inv.number, { kind: "issued", stage: "dp", amount: 750000 }, links.client),
     `Halo Kak Amelia,\n\nIni invoice DP-nya ya (${inv.number}), totalnya Rp 750.000. Invoice dan info pembayarannya bisa dilihat di sini:\nhttps://app/gallery/kemang/\n\nKalau sudah transfer, bukti transfernya bisa langsung diunggah di link yang sama. Terima kasih!`);
   assert.match(invoiceWa({ ...g, client: { contact: "Bu Rina" } }, inv.number, { kind: "issued", stage: "dp", amount: 1 }, links.client) ?? "", /^Halo Bu Rina,\n/);
-  assert.equal(invoiceWa(g, inv.number, { kind: "proof", stage: "dp", amount: 1, rowId: "r", paymentId: "p" }, links.client), null, "no WhatsApp for a received receipt");
+  const proofEv = { kind: "proof" as const, stage: "dp" as const, amount: 1, rowId: "r", paymentId: "p" };
+  assert.equal(clientInvoiceWa({}, g, inv.number, proofEv, links.client), null, "no WhatsApp for a received receipt unless switched on");
+  assert.match(clientInvoiceWa({ proof: { on: true } }, g, inv.number, proofEv, links.client) ?? "", /Bukti transfer DP-nya sudah kami terima/);
+  assert.equal(clientInvoiceWa({ inv_dp: { on: false } }, g, inv.number, { kind: "issued", stage: "dp", amount: 1 }, links.client), null);
+  assert.equal(clientInvoiceWa({ rejected: { text: "{sapaan} Ditolak ({alasan}) untuk {tahap}. {link}" } }, g, inv.number, { kind: "rejected", stage: "dp", by: "A" }, links.client),
+    "Halo Kak Amelia, Ditolak untuk DP. https://app/gallery/kemang/", "an empty reason drops its brackets");
+  assert.equal(clientInvoiceWa({ inv_dp: { text: "{sapaan} {no_invoice}: {nominal}" } }, g, inv.number, { kind: "issued", stage: "dp", amount: 750000 }, links.client), `Halo Kak Amelia, ${inv.number}: Rp 750.000`);
 });
 
 test("client invoice carries only an image data URL as the signature", () => {

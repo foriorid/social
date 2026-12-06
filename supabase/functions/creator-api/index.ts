@@ -8,7 +8,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
 import { announce, teamInvoiceOp, type TeamOp } from "./invoice-server.ts";
 import { finalLocked, InvoiceError, type InvoiceData, type InvoiceState, type PayStage } from "./invoice.ts";
-import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, threadName, waNumber, waText, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
+import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, threadName, waNumber, waOn, waTemplates, waText, WA_TEMPLATES_KEY, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -49,6 +49,12 @@ async function secret(ws: string, name: string): Promise<string | null> {
     where m.workspace_id = ${ws}::uuid and m.role = 'owner' and private.get_secret(m.user_id, ${name}) is not null
     order by m.created_at limit 1`;
   return row?.v ?? null;
+}
+
+/** Settings › Notifikasi for the workspace (built-in messages when nothing is saved). */
+async function waConfig(ws: string) {
+  const [row] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${WA_TEMPLATES_KEY} limit 1`;
+  return waTemplates(row?.value);
 }
 
 Deno.serve(async req => {
@@ -110,6 +116,18 @@ Deno.serve(async req => {
         if (!r.ok) return fail("upstream", r.status === 404 ? "Webhook tidak ditemukan — mungkin sudah dihapus di Discord. Buat webhook baru." : `Discord menolak (${r.status}).`, 502);
         return json({ ok: true });
       }
+      case "wa.test": {
+        // Settings › Notifikasi: the message as previewed (sample data) to the admin's own number from their profile.
+        if (RANK[role] < RANK.admin) return fail("forbidden", "Hanya Owner/Admin yang bisa mengirim pesan tes.", 403);
+        const text = String(body.text ?? "").trim();
+        if (!text || text.length > 4000) return fail("input", "Pesan kosong atau terlalu panjang.");
+        const to = waNumber({ client: { whatsapp: String(who.user.user_metadata?.whatsapp ?? "") } } as Gallery);
+        if (!to) return fail("input", "Isi dulu nomor WhatsApp kamu di bagian atas halaman ini.");
+        const token = await secret(ws, "fonnte");
+        if (!token) return fail("no_key", "Token Fonnte belum disimpan. Buka Settings › Integrasi › WhatsApp.");
+        const err = await fonnteSend(token, to, `[TES] ${text}`);
+        return err ? fail("upstream", `Fonnte: ${err}`, 502) : json({ ok: true });
+      }
       case "discord.phase": {
         // The editor started editing (FYI), or loaded the preview / draft / final photos: tell the admin(s) on Discord with the client link.
         const rowId = String(body.rowId ?? "");
@@ -119,6 +137,7 @@ Deno.serve(async req => {
         const g = row.data as Gallery;
         const [webhook, bot] = await Promise.all([secret(ws, "discord_webhook"), g.discord?.id ? secret(ws, "discord_bot") : null]);
         const [m] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_MENTION_KEY} limit 1`;
+        const cfg = await waConfig(ws);
         const stage = String(body.stage ?? "");
         if (!["editing", "preview", "draft", "final"].includes(stage)) return fail("input", "Tahap tidak dikenal.");
         const editor = memberName(who.user);
@@ -126,11 +145,11 @@ Deno.serve(async req => {
         // Final files still locked behind an unpaid invoice: skipped, the pelunasan-paid message tells the client instead.
         let wa = "";
         const photos = stage === "preview" ? g.previewPhotos : stage === "draft" ? g.draftPhotos : stage === "final" ? g.finalPhotos : [];
-        if (photos?.length && !g.waSent?.[stage as WaStage] && waNumber(g)) {
+        if (photos?.length && !g.waSent?.[stage as WaStage] && waNumber(g) && waOn(cfg, stage as WaStage)) {
           const [inv] = stage === "final" ? await sql`select data, state from public.invoices where gallery_id = ${rowId}::uuid` : [];
           const token = inv && finalLocked(inv.data as InvoiceData, inv.state as InvoiceState, g) ? null : await secret(ws, "fonnte");
           if (token) {
-            const err = await fonnteSend(token, waNumber(g), waText(g, links(rowId, g).client, stage as WaStage));
+            const err = await fonnteSend(token, waNumber(g), waText(g, links(rowId, g).client, stage as WaStage, cfg));
             if (err) wa = `⚠️ WhatsApp otomatis ke klien gagal (Fonnte: ${err}).`;
             else {
               await sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object(${stage}::text, ${new Date().toISOString()}::text)), updated_at = now() where id = ${rowId}::uuid`;
@@ -138,7 +157,7 @@ Deno.serve(async req => {
             }
           }
         }
-        const msg = discordPhaseMessage(g, stage as DiscordStage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor);
+        const msg = discordPhaseMessage(g, stage as DiscordStage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor, "", cfg);
         if (wa.startsWith("📲")) msg.components = msg.components?.map(r => ({ ...r, components: r.components.filter(b => !("url" in b) || !b.url.startsWith("https://wa.me/")) }));
         if (wa && msg.content) msg.content = `${msg.content}\n${wa}`.slice(0, 2000);
         if (!webhook && !bot) return json({ ok: false, skipped: "no_discord", ...(wa ? { wa } : {}) });
@@ -164,9 +183,10 @@ Deno.serve(async req => {
         const from = typeof body.from === "string" ? body.from : null;
         if (from !== null && from !== (g.shootDate ?? "")) {
           if (bot && g.discord) await sendDiscord({ content: rescheduleDiscord(from || undefined, g, memberName(who.user)), flags: 4, allowed_mentions: { parse: [], users: [] } }, { thread: g.discord.id, bot });
-          if (body.wa === true && g.shootDate) {
+          const cfg = await waConfig(ws);
+          if (body.wa === true && g.shootDate && waOn(cfg, "resched")) {
             const token = await secret(ws, "fonnte");
-            out.wa = !token ? "Token Fonnte belum disimpan" : !waNumber(g) ? "Nomor WhatsApp klien belum diisi" : (await fonnteSend(token, waNumber(g), rescheduleWa(g, links(rowId, g).client))) ?? "sent";
+            out.wa = !token ? "Token Fonnte belum disimpan" : !waNumber(g) ? "Nomor WhatsApp klien belum diisi" : (await fonnteSend(token, waNumber(g), rescheduleWa(g, links(rowId, g).client, cfg))) ?? "sent";
           }
         }
         return json(out);
