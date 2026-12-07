@@ -1,6 +1,6 @@
 "use client";
 
-// Settings: everything the old eight tabs held, grouped into Workspace, AI & Models, Integrasi, Notifikasi (Owner/Admin) and Akses
+// Settings: everything the old eight tabs held, grouped into Workspace, AI & Models, Integrasi, Notifikasi, Backup (Owner/Admin) and Akses
 // with collapsible cards so a phone screen shows a short list instead of one long page.
 import { confirmDialog } from "./lib/confirm";
 import { useEffect, useState } from "react";
@@ -14,9 +14,10 @@ import { costIdr, rupiah } from "./lib/logic";
 import { useCallLog, useSettings, useStored } from "./lib/store";
 import { BillingSettingsForm } from "./invoice";
 import { NotificationsTab } from "./notif-settings";
+import { BackupTab } from "./backup-settings";
 import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions } from "../supabase/functions/gallery/delivery";
 
-type Tab = "Workspace" | "AI & Models" | "Integrasi" | "Notifikasi" | "Akses";
+type Tab = "Workspace" | "AI & Models" | "Integrasi" | "Notifikasi" | "Backup" | "Akses";
 const Toggle = ({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) => <button className={`settings-toggle ${checked ? "on" : ""}`} onClick={() => onChange(!checked)} aria-pressed={checked}><i /></button>;
 
 /** A card with a summary row that opens to its fields. */
@@ -33,16 +34,19 @@ export function SettingsPage() {
   const [cloud] = useCloud();
   const ws = activeWorkspace(cloud);
   const isEditor = ws?.role === "editor";
-  const tabs: Tab[] = ["Workspace", "AI & Models", "Integrasi", "Notifikasi", "Akses"];
-  const shown = isEditor ? tabs.filter(t => t !== "AI & Models" && t !== "Notifikasi") : tabs;
+  const tabs: Tab[] = ["Workspace", "AI & Models", "Integrasi", "Notifikasi", "Backup", "Akses"];
+  const shown = isEditor ? tabs.filter(t => t !== "AI & Models" && t !== "Notifikasi" && t !== "Backup") : tabs;
+  // Google sends people back with ?tab=backup after (re)connecting for Drive.
   const [tab, setTab] = useState<Tab>("Workspace");
-  const icon = (t: Tab) => (t === "Workspace" ? <BriefcaseBusiness size={15} /> : t === "AI & Models" ? <WandSparkles size={15} /> : t === "Integrasi" ? <Layers size={15} /> : t === "Notifikasi" ? <Bell size={15} /> : <Users size={15} />);
+  useEffect(() => { if (new URLSearchParams(window.location.search).get("tab") === "backup") setTab("Backup"); }, []);
+  const icon = (t: Tab) => (t === "Workspace" ? <BriefcaseBusiness size={15} /> : t === "AI & Models" ? <WandSparkles size={15} /> : t === "Integrasi" ? <Layers size={15} /> : t === "Notifikasi" ? <Bell size={15} /> : t === "Backup" ? <Database size={15} /> : <Users size={15} />);
   return <div className="module-page sx-page">
     <div className="sx-tabs" role="tablist">{shown.map(t => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{icon(t)}{t}</button>)}</div>
     {tab === "Workspace" && <WorkspaceTab go={setTab} />}
     {tab === "AI & Models" && !isEditor && <AiTab />}
     {tab === "Integrasi" && <IntegrationsTab isEditor={isEditor} />}
     {tab === "Notifikasi" && !isEditor && <NotificationsTab />}
+    {tab === "Backup" && !isEditor && <BackupTab />}
     {tab === "Akses" && <AccessTab />}
   </div>;
 }
