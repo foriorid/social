@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyClientAction, DeliveryError, fillWa, groupBySection, newGallery, rescheduleWa, stageLink, waBaseVars, waOn, waTemplates, waText, WA_EVENTS, photosFrom, setPhase, slugify, uniqueSlug, withFolder, type Gallery } from "../../supabase/functions/gallery/delivery.ts";
+import { applyClientAction, clientActionDc, discordOn, DISCORD_EVENTS, DeliveryError, fillWa, groupBySection, newGallery, rescheduleWa, stageLink, waBaseVars, waOn, waTemplates, waText, WA_EVENTS, photosFrom, setPhase, slugify, uniqueSlug, withFolder, type Gallery } from "../../supabase/functions/gallery/delivery.ts";
 
 let n = 0;
 const id = () => `id${++n}`;
@@ -281,4 +281,13 @@ test("client WhatsApp templates: built-in texts match the code, admin text fills
   assert.equal(d.rescheduleWa(g, link, { resched: { text: "Jadwal baru: {jadwal_shoot}" } }), "Jadwal baru: Min, 13 Des 2026 · 09:00");
   assert.equal(d.waOn({}, "proof"), false); assert.equal(d.waOn({}, "preview"), true); assert.equal(d.waOn({ preview: { on: false } }, "preview"), false);
   assert.deepEqual(d.waTemplates({ preview: { on: false, text: 5 }, bogus: { on: true }, draft: "x" }), { preview: { on: false } }, "only known ids and valid fields survive");
+});
+
+test("discord event switches: on unless explicitly false; client actions map to their switch", () => {
+  assert.equal(discordOn(undefined, "inv_proof"), true);
+  assert.equal(discordOn({ inv_proof: false }, "inv_proof"), false);
+  assert.equal(discordOn({ inv_proof: false }, "inv_paid"), true);
+  assert.equal(clientActionDc("submit-raw"), "client_submit");
+  assert.equal(clientActionDc("photo"), null);
+  assert.equal(new Set(DISCORD_EVENTS.map(e => e.id)).size, DISCORD_EVENTS.length);
 });

@@ -597,3 +597,32 @@ export function fillWa(tpl: string, vars: Record<string, string | null | undefin
   }
   return out.trim();
 }
+
+/* ---------- team Discord notifications on/off (Settings › Notifikasi, Owner/Admin) ---------- */
+/** app_state key: { [id]: false } for each switched-off message. Missing = sent (the behaviour before this setting existed). */
+export const DISCORD_EVENTS_KEY = "discordEvents";
+export type DcId = "client_submit" | "client_addon" | "client_revision" | "client_approve" | "video_revision" | "video_approve"
+  | "phase_editing" | "phase_preview" | "phase_draft" | "phase_final" | "inv_issued" | "inv_proof" | "inv_paid" | "inv_rejected" | "project_new" | "resched";
+export const DISCORD_EVENTS: { id: DcId; group: string; name: string; when: string }[] = [
+  { id: "client_submit", group: "Aksi klien di galeri", name: "Klien mengirim pilihan foto", when: "saat klien menekan Kirim pilihan (Edit / RAW)" },
+  { id: "client_addon", group: "Aksi klien di galeri", name: "Klien menambah kuota foto", when: "saat klien membeli paket tambahan foto edit" },
+  { id: "client_revision", group: "Aksi klien di galeri", name: "Klien minta revisi foto", when: "saat klien mengirim catatan revisi" },
+  { id: "client_approve", group: "Aksi klien di galeri", name: "Klien menyetujui hasil edit", when: "saat klien approve foto draft" },
+  { id: "video_revision", group: "Aksi klien di galeri", name: "Klien minta revisi video", when: "saat klien mengirim catatan revisi video" },
+  { id: "video_approve", group: "Aksi klien di galeri", name: "Klien menyetujui video", when: "saat klien approve video" },
+  { id: "phase_editing", group: "Progres project", name: "Mulai edit", when: "saat editor menandai mulai edit" },
+  { id: "phase_preview", group: "Progres project", name: "Foto preview siap", when: "saat foto preview dimuat (dengan tombol Kirim WA)" },
+  { id: "phase_draft", group: "Progres project", name: "Foto draft siap", when: "saat foto draft dimuat (dengan tombol Kirim WA)" },
+  { id: "phase_final", group: "Progres project", name: "File final siap", when: "saat file final dimuat (dengan tombol Kirim WA)" },
+  { id: "project_new", group: "Progres project", name: "Ringkasan project baru", when: "pesan pertama di thread saat thread project dibuat" },
+  { id: "resched", group: "Progres project", name: "Jadwal shoot diubah", when: "saat jadwal shoot diganti lewat Edit detail" },
+  { id: "inv_issued", group: "Invoice & pembayaran", name: "Invoice terbit", when: "saat invoice DP / pelunasan diterbitkan" },
+  { id: "inv_proof", group: "Invoice & pembayaran", name: "Bukti transfer masuk", when: "saat klien unggah bukti — berisi tombol Konfirmasi / Tolak" },
+  { id: "inv_paid", group: "Invoice & pembayaran", name: "Pembayaran lunas", when: "saat DP / pelunasan dikonfirmasi" },
+  { id: "inv_rejected", group: "Invoice & pembayaran", name: "Bukti transfer ditolak", when: "saat admin menolak bukti transfer" }
+];
+/** Whether this team message is posted. Anything but an explicit false counts as on. */
+export const discordOn = (raw: unknown, id: DcId) => !(raw && typeof raw === "object" && (raw as Record<string, unknown>)[id] === false);
+/** The switch for a client action in the gallery (null = that action posts nothing). */
+export const clientActionDc = (action: string): DcId | null =>
+  ({ submit: "client_submit", "submit-raw": "client_submit", addon: "client_addon", revision: "client_revision", approve: "client_approve", "video-revision": "video_revision", "video-approve": "video_approve" } as Record<string, DcId>)[action] ?? null;
