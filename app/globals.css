@@ -4005,3 +4005,4 @@ html[data-theme="dark"] .nt-row.sel { background:#2a2140; border-color:#4a3a78; 
 html[data-theme="dark"] .nt-tag { background:#221d31; border-color:#2c2640; color:#d9ccff; }
 html[data-theme="dark"] .nt-pick small, html[data-theme="dark"] .nt-note, html[data-theme="dark"] .nt-hint, html[data-theme="dark"] .nt-me small, html[data-theme="dark"] .nt-head small, html[data-theme="dark"] .nt-edit-head small { color:#a89fbb; }
 html[data-theme="dark"] .nt-status, html[data-theme="dark"] .nt-label, html[data-theme="dark"] .nt-col label, html[data-theme="dark"] .nt-me label { color:#c9c0da; }
+.nt-dc-grid { columns:3 280px; column-gap:16px; } .nt-dc-grid>div { break-inside:avoid; }

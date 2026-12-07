@@ -7,7 +7,7 @@ import { Check, RotateCcw, Send } from "lucide-react";
 import { notify } from "./modules";
 import { callServer, supabase } from "./lib/cloud";
 import { useStored } from "./lib/store";
-import { fillWa, waOn, waTemplates, WA_EVENTS, WA_TAGS, WA_TEMPLATES_KEY, type WaId, type WaTemplates } from "../supabase/functions/gallery/delivery";
+import { discordOn, DISCORD_EVENTS, DISCORD_EVENTS_KEY, fillWa, waOn, waTemplates, WA_EVENTS, WA_TAGS, WA_TEMPLATES_KEY, type WaId, type WaTemplates } from "../supabase/functions/gallery/delivery";
 
 /** Sample project for the preview and the test message. */
 const SAMPLE: Record<string, string> = {
@@ -91,7 +91,30 @@ export function NotificationsTab() {
         </div>
       </section>
     </div>
+    <DiscordEvents />
   </div>;
+}
+
+/** Team Discord messages (thread per project / team channel): one switch each. */
+function DiscordEvents() {
+  const [raw, setRaw] = useStored<Record<string, boolean>>(DISCORD_EVENTS_KEY, {});
+  const toggle = (id: (typeof DISCORD_EVENTS)[number]["id"], name: string) => {
+    const on = !discordOn(raw, id), next = { ...raw };
+    if (on) delete next[id]; else next[id] = false;
+    setRaw(next); notify(`Discord · ${name}: ${on ? "dikirim" : "tidak dikirim"}.`);
+  };
+  const active = DISCORD_EVENTS.filter(e => discordOn(raw, e.id)).length;
+  return <section className="nt-card nt-list nt-dc" aria-label="Notifikasi Discord tim">
+    <div className="nt-head"><h3>Notifikasi Discord tim</h3><small>{active} dari {DISCORD_EVENTS.length} aktif</small></div>
+    <div className="nt-dc-grid">{DISCORD_EVENTS.map((e, i) => <div key={e.id}>
+      {e.group !== DISCORD_EVENTS[i - 1]?.group && <div className="nt-group">{e.group}</div>}
+      <div className={`nt-row${discordOn(raw, e.id) ? "" : " off"}`}>
+        <div className="nt-pick"><b>{e.name}</b><small>{e.when}</small></div>
+        <Switch on={discordOn(raw, e.id)} label={`Kirim ke Discord: ${e.name}`} onChange={() => toggle(e.id, e.name)} />
+      </div>
+    </div>)}</div>
+    <p className="nt-note">Masuk ke thread project (bot) atau channel tim (webhook) yang diatur di Settings › Integrasi › Discord. Mati = pesan itu tidak diposting; WhatsApp ke klien tetap jalan sesuai pengaturan di atas. Kalau <b>Bukti transfer masuk</b> dimatikan, tombol Konfirmasi / Tolak di Discord juga tidak ada — konfirmasi lewat app.</p>
+  </section>;
 }
 
 /** The admin's own WhatsApp number, kept in their profile (auth user metadata); test messages go there. */

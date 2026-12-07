@@ -1,7 +1,7 @@
 // Server side of invoice changes made by the team (issue a stage, confirm / reject a receipt, record a payment),
 // shared by creator-api (the app) and discord-interact (buttons in the project's thread). Callers check the role.
 import type postgres from "npm:postgres@3.4.9";
-import { fillWa, fonnteSend, sendDiscord, waBaseVars, waCustom, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, type Gallery, type WaTemplates } from "./delivery.ts";
+import { discordOn, DISCORD_EVENTS_KEY, fillWa, fonnteSend, sendDiscord, waBaseVars, waCustom, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, type Gallery, type WaTemplates } from "./delivery.ts";
 import { decidePayment, dueOf, invoiceDiscord, InvoiceError, invoiceWa, invoiceWaId, invoiceWaVars, issueStage, markPaid, shootText, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
 
 type Sql = ReturnType<typeof postgres>;
@@ -52,8 +52,9 @@ export function clientInvoiceWa(cfg: WaTemplates, g: Gallery, number: string, e:
 export async function announce(d: Deps, ws: string, rowId: string, g: Gallery, number: string, e: InvoiceEvent) {
   const links = { hub: `${d.app}/#/photo-delivery/${rowId}`, client: `${d.app}/gallery/${g.slug}/` };
   try {
-    const [hook, bot] = await Promise.all([d.secret(ws, "discord_webhook"), g.discord?.id ? d.secret(ws, "discord_bot") : null]);
-    await sendDiscord(invoiceDiscord(g, number, e, links), { thread: g.discord?.id, bot, webhook: hook });
+    const [on] = await d.sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_EVENTS_KEY} limit 1`;
+    const [hook, bot] = !discordOn(on?.value, `inv_${e.kind}`) ? [null, null] : await Promise.all([d.secret(ws, "discord_webhook"), g.discord?.id ? d.secret(ws, "discord_bot") : null]);
+    if (hook || bot) await sendDiscord(invoiceDiscord(g, number, e, links), { thread: g.discord?.id, bot, webhook: hook });
   } catch (err) { console.error("discord", err); }
   try {
     const [t] = await d.sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${WA_TEMPLATES_KEY} limit 1`;

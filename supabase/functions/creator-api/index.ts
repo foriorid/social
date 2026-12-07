@@ -8,7 +8,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
 import { announce, teamInvoiceOp, type TeamOp } from "./invoice-server.ts";
 import { finalLocked, InvoiceError, type InvoiceData, type InvoiceState, type PayStage } from "./invoice.ts";
-import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, threadName, waNumber, waOn, waTemplates, waText, WA_TEMPLATES_KEY, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
+import { discordOn, DISCORD_EVENTS_KEY, DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, threadName, waNumber, waOn, waTemplates, waText, WA_TEMPLATES_KEY, type DcId, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -55,6 +55,11 @@ async function secret(ws: string, name: string): Promise<string | null> {
 async function waConfig(ws: string) {
   const [row] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${WA_TEMPLATES_KEY} limit 1`;
   return waTemplates(row?.value);
+}
+/** Which team Discord messages are switched off (Settings › Notifikasi). */
+async function dcConfig(ws: string): Promise<unknown> {
+  const [row] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_EVENTS_KEY} limit 1`;
+  return row?.value;
 }
 
 Deno.serve(async req => {
@@ -160,6 +165,7 @@ Deno.serve(async req => {
         const msg = discordPhaseMessage(g, stage as DiscordStage, links(rowId, g), stage === "editing" ? [] : discordMentions(m?.value), editor, "", cfg);
         if (wa.startsWith("📲")) msg.components = msg.components?.map(r => ({ ...r, components: r.components.filter(b => !("url" in b) || !b.url.startsWith("https://wa.me/")) }));
         if (wa && msg.content) msg.content = `${msg.content}\n${wa}`.slice(0, 2000);
+        if (!discordOn(await dcConfig(ws), `phase_${stage}` as DcId)) return json({ ok: false, skipped: "off", ...(wa ? { wa } : {}) });
         if (!webhook && !bot) return json({ ok: false, skipped: "no_discord", ...(wa ? { wa } : {}) });
         const sent = await sendDiscord(msg, { thread: g.discord?.id, bot, webhook });
         if (!sent) return fail("upstream", "Discord menolak pesan. Cek bot / webhook di Settings › Integrasi.", 502);
@@ -182,7 +188,7 @@ Deno.serve(async req => {
         }
         const from = typeof body.from === "string" ? body.from : null;
         if (from !== null && from !== (g.shootDate ?? "")) {
-          if (bot && g.discord) await sendDiscord({ content: rescheduleDiscord(from || undefined, g, memberName(who.user)), flags: 4, allowed_mentions: { parse: [], users: [] } }, { thread: g.discord.id, bot });
+          if (bot && g.discord && discordOn(await dcConfig(ws), "resched")) await sendDiscord({ content: rescheduleDiscord(from || undefined, g, memberName(who.user)), flags: 4, allowed_mentions: { parse: [], users: [] } }, { thread: g.discord.id, bot });
           const cfg = await waConfig(ws);
           if (body.wa === true && g.shootDate && waOn(cfg, "resched")) {
             const token = await secret(ws, "fonnte");
@@ -262,7 +268,7 @@ Deno.serve(async req => {
           // Ping every member so all of them join the thread. Listing members needs the Server Members Intent; without it fall back to @everyone.
           const members = await discordApi<{ user: { id: string; bot?: boolean } }[]>(bot, `/guilds/${guild}/members?limit=1000`).catch(() => null);
           const ids = members?.filter(x => !x.user.bot).map(x => x.user.id) ?? [];
-          await sendDiscord(discordProjectMessage(g, links(rowId, g), ids.length && ids.length <= 80 ? ids : "everyone"), { thread: made.id, bot });
+          if (discordOn(await dcConfig(ws), "project_new")) await sendDiscord(discordProjectMessage(g, links(rowId, g), ids.length && ids.length <= 80 ? ids : "everyone"), { thread: made.id, bot });
         }
         await sql`update public.galleries set data = jsonb_set(data, '{discord}', ${sql.json(thread as never)}), updated_at = now() where id = ${rowId}::uuid`;
         return json({ discord: thread });

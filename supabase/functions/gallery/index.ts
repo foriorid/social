@@ -3,7 +3,7 @@
 // verify_jwt is off for this function; every change goes through applyClientAction or the invoice rules.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.9";
-import { ADDON_KEY, applyClientAction, DeliveryError, discordMessage, forClient, normalizeAddons, sendDiscord, type ClientAction, type DiscordPayload, type Gallery } from "./delivery.ts";
+import { ADDON_KEY, applyClientAction, clientActionDc, discordOn, DISCORD_EVENTS_KEY, type DcId, DeliveryError, discordMessage, forClient, normalizeAddons, sendDiscord, type ClientAction, type DiscordPayload, type Gallery } from "./delivery.ts";
 import { announce } from "./invoice-server.ts";
 import { addProof, billingOf, clientInvoice, dueOf, finalLocked, InvoiceError, invoiceTotal, issueStage, lockFinals, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
 
@@ -25,9 +25,11 @@ const secret = async (ws: string, name: string): Promise<string | null> => {
 };
 const later = (job: Promise<unknown>) => { const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime; if (rt) rt.waitUntil(job); else return job; };
 /** Posts to the project's Discord thread (bot) or the team channel (webhook). Never fails the client's request. */
-async function tellDiscord(ws: string, g: Gallery, msg: DiscordPayload | null) {
+async function tellDiscord(ws: string, g: Gallery, msg: DiscordPayload | null, id: DcId | null) {
   try {
     if (!msg) return;
+    const [cfg] = id ? await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_EVENTS_KEY} limit 1` : [];
+    if (id && !discordOn(cfg?.value, id)) return;
     const [hook, bot] = await Promise.all([secret(ws, "discord_webhook"), g.discord?.id ? secret(ws, "discord_bot") : null]);
     await sendDiscord(msg, { thread: g.discord?.id, bot, webhook: hook });
   } catch (e) { console.error("discord", e); }
@@ -104,7 +106,7 @@ Deno.serve(async req => {
     // After the commit: tell the team on Discord (and the client on WhatsApp for a new invoice) without making the client wait.
     const { next, ws, rowId, inv } = updated;
     const job = Promise.all([
-      tellDiscord(ws, next, discordMessage(updated.before, next, { ...body, action } as ClientAction, linksOf(rowId, next))),
+      tellDiscord(ws, next, discordMessage(updated.before, next, { ...body, action } as ClientAction, linksOf(rowId, next)), clientActionDc(action)),
       updated.issued && inv ? tellInvoice(ws, rowId, next, inv.data.number, { kind: "issued", stage: "final", amount: dueOf(inv.data, inv.state, next, "final") }) : null
     ]);
     await later(job);
