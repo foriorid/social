@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addHours, dayOf, emailOf, eventBody, fromGoogle, peekState, readState, signState } from "../../supabase/functions/gcal/gcal.ts";
+import { addHours, backupFileName, backupStamp, SCOPES, dayOf, emailOf, eventBody, fromGoogle, peekState, readState, signState } from "../../supabase/functions/gcal/gcal.ts";
 
 test("state is signed, expires, and must return to https", async () => {
   const s = await signState({ ws: "w1", uid: "u1", ret: "https://hub.forior.id/" }, "secret", 1000);
@@ -64,4 +64,10 @@ test("add-to-calendar: Jakarta time becomes UTC in both links", async () => {
   assert.match(ics, /SUMMARY:Pemotretan Villa\\, FORIOR/);
   assert.match(ics, /DESCRIPTION:a\\nb/);
   assert.equal(addToCalendar({ title: "x", start: "2026-12-08T03:00" }).ics.match(/DTSTART:(\S+)/)?.[1], "20261207T200000Z");
+});
+
+test("backup helpers: drive scope, flat file names, Jakarta stamp", () => {
+  assert.match(SCOPES, /auth\/drive\.file/);
+  assert.equal(backupFileName("payment-proofs", "ws/g/x.jpg"), "payment-proofs__ws__g__x.jpg");
+  assert.equal(backupStamp(new Date("2026-12-07T20:05:00Z")), "2026-12-08 03.05");
 });

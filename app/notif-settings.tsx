@@ -14,7 +14,7 @@ const SAMPLE: Record<string, string> = {
   sapaan: "Halo Kak Amelia,", nama_klien: "Amelia", link: "https://app.forior.id/gallery/contoh/", batas_pilih: "12 Des 2026", batas_revisi: "19 Des 2026",
   link_aktif_sampai: "31 Jan 2027", no_invoice: "FOR/DEC/198", nominal: "Rp 7.500.000", jadwal_shoot: "Min, 13 Des 2026 · 09:00", tahap: "DP", alasan: "nominal belum sesuai"
 };
-const Switch = ({ on, label, onChange }: { on: boolean; label: string; onChange: () => void }) =>
+export const Switch = ({ on, label, onChange }: { on: boolean; label: string; onChange: () => void }) =>
   <button className={`settings-toggle ${on ? "on" : ""}`} role="switch" aria-checked={on} aria-label={label} onClick={onChange}><i /></button>;
 
 export function NotificationsTab() {

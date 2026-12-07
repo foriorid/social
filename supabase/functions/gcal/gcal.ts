@@ -1,6 +1,12 @@
 // Google Calendar helpers shared by the gcal Edge Function and the app. Pure (Web Crypto only), unit-tested.
 
-export const SCOPES = "openid email https://www.googleapis.com/auth/calendar.events";
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+// drive.file only reaches files this app created: enough for the backup folder, and not a "restricted" scope.
+export const SCOPES = `openid email https://www.googleapis.com/auth/calendar.events ${DRIVE_SCOPE}`;
+/** Storage object → one flat Drive file name, e.g. "payment-proofs__ws__gal__x.jpg". */
+export const backupFileName = (bucket: string, path: string) => `${bucket}__${path.replace(/\//g, "__")}`;
+/** Folder name for one backup run, in Jakarta time: "2026-12-07 14.05". */
+export const backupStamp = (d = new Date()) => new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 16).replace("T", " ").replace(":", ".");
 export const TZ = "Asia/Jakarta";
 
 export type CalEvent = { id: string; accountId: string; email: string; color: string; summary: string; start: string; end: string; allDay: boolean; location: string; link: string; description?: string; meet?: string; guests?: number };
