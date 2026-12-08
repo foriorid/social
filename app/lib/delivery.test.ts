@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyClientAction, clientActionDc, discordOn, DISCORD_EVENTS, DeliveryError, fillWa, groupBySection, newGallery, rescheduleWa, stageLink, waBaseVars, waOn, waTemplates, waText, WA_EVENTS, photosFrom, setPhase, slugify, uniqueSlug, withFolder, type Gallery } from "../../supabase/functions/gallery/delivery.ts";
+import { applyClientAction, clientActionDc, discordOn, DISCORD_EVENTS, DeliveryError, fillWa, groupBySection, newGallery, rescheduleWa, stageLink, waDue, waBaseVars, waOn, waTemplates, waText, WA_EVENTS, photosFrom, setPhase, slugify, uniqueSlug, withFolder, type Gallery } from "../../supabase/functions/gallery/delivery.ts";
 
 let n = 0;
 const id = () => `id${++n}`;
@@ -290,4 +290,13 @@ test("discord event switches: on unless explicitly false; client actions map to 
   assert.equal(clientActionDc("submit-raw"), "client_submit");
   assert.equal(clientActionDc("photo"), null);
   assert.equal(new Set(DISCORD_EVENTS.map(e => e.id)).size, DISCORD_EVENTS.length);
+});
+
+test("revision WhatsApp goes out once per revision round", () => {
+  const g = { ...newGallery({ id: "g1", slug: "villa", title: "Villa" }), revisions: [{ id: "r1", text: "x", photoNotes: [], status: "Open" as const, createdAt: "2026-12-01T00:00:00Z" }] };
+  assert.equal(waDue(g, "revision"), true);
+  const sent = { ...g, waSent: { revision: "2026-12-02T00:00:00Z" } };
+  assert.equal(waDue(sent, "revision"), false);
+  assert.equal(waDue({ ...sent, revisions: [...sent.revisions, { ...g.revisions[0], id: "r2", createdAt: "2026-12-03T00:00:00Z" }] }, "revision"), true);
+  assert.equal(waDue({ ...g, waSent: { draft: "2026-12-02T00:00:00Z" } }, "draft"), false);
 });

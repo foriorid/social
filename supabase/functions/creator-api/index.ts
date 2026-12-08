@@ -8,7 +8,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
 import { announce, teamInvoiceOp, type TeamOp } from "./invoice-server.ts";
 import { finalLocked, InvoiceError, type InvoiceData, type InvoiceState, type PayStage } from "./invoice.ts";
-import { discordOn, DISCORD_EVENTS_KEY, DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, threadName, waNumber, waOn, waTemplates, waText, WA_TEMPLATES_KEY, type DcId, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
+import { discordOn, DISCORD_EVENTS_KEY, DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, waDue, threadName, waNumber, waOn, waTemplates, waText, WA_TEMPLATES_KEY, type DcId, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -144,13 +144,13 @@ Deno.serve(async req => {
         const [m] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DISCORD_MENTION_KEY} limit 1`;
         const cfg = await waConfig(ws);
         const stage = String(body.stage ?? "");
-        if (!["editing", "preview", "draft", "final"].includes(stage)) return fail("input", "Tahap tidak dikenal.");
+        if (!["editing", "preview", "draft", "revision", "final"].includes(stage)) return fail("input", "Tahap tidak dikenal.");
         const editor = memberName(who.user);
         // The client gets this stage's WhatsApp once (Fonnte fetches the ?v= link's photo preview), when the stage has photos.
         // Final files still locked behind an unpaid invoice: skipped, the pelunasan-paid message tells the client instead.
         let wa = "";
-        const photos = stage === "preview" ? g.previewPhotos : stage === "draft" ? g.draftPhotos : stage === "final" ? g.finalPhotos : [];
-        if (photos?.length && !g.waSent?.[stage as WaStage] && waNumber(g) && waOn(cfg, stage as WaStage)) {
+        const photos = stage === "preview" ? g.previewPhotos : stage === "draft" ? g.draftPhotos : stage === "revision" ? g.revisionPhotos : stage === "final" ? g.finalPhotos : [];
+        if (photos?.length && waDue(g, stage as WaStage) && waNumber(g) && waOn(cfg, stage as WaStage)) {
           const [inv] = stage === "final" ? await sql`select data, state from public.invoices where gallery_id = ${rowId}::uuid` : [];
           const token = inv && finalLocked(inv.data as InvoiceData, inv.state as InvoiceState, g) ? null : await secret(ws, "fonnte");
           if (token) {

@@ -74,7 +74,7 @@ Deno.serve(async req => {
     if (i.type !== 3) return reply("Aksi tidak dikenal.", true);
     const p = /^pay:(ok|no):([0-9a-f-]{36}):([0-9a-f-]{36})$/.exec(String(i.data?.custom_id ?? ""));
     if (p) return await payment(i, key, p[1] === "ok", p[2], p[3], p[1] === "ok" ? "" : null);
-    const m = /^wa:([0-9a-f-]{36}):(preview|draft|final)$/.exec(String(i.data?.custom_id ?? ""));
+    const m = /^wa:([0-9a-f-]{36}):(preview|draft|revision|final)$/.exec(String(i.data?.custom_id ?? ""));
     if (!m) return reply("Tombol tidak dikenal.", true);
     const [, rowId, stage] = m as unknown as [string, string, WaStage];
     const [row] = await sql`select workspace_id, data from public.galleries where id = ${rowId}::uuid`;

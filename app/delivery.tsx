@@ -443,7 +443,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
   useEffect(() => setLimit(BATCH), [set, filter, sort]);
 
   const copy = () => copyText(link, "Link klien disalin.");
-  const waStage: WaStage = g.phase === "Done" ? "final" : g.phase === "Client Review" || g.phase === "Revision" ? "draft" : "preview";
+  const waStage: WaStage = g.phase === "Done" ? "final" : g.phase === "Revision" && g.revisionPhotos.length ? "revision" : g.phase === "Client Review" || g.phase === "Revision" ? "draft" : "preview";
   // Loading a stage's photos WhatsApps the client automatically (server, once per stage); this opens WhatsApp to send or resend by hand.
   const [waCfg] = useStored<unknown>(WA_TEMPLATES_KEY, {});
   const sendWA = () => waNumber(g) ? window.open(waLink(g, link, waStage, waTemplates(waCfg))!, "_blank", "noopener") : notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
@@ -453,13 +453,14 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
   const load = (type: FolderType) => async (url: string) => {
     try {
       const files = await listSectioned(url);
-      // Loading the draft moves the project to Client Review, loading the final to Done; the first preview, draft or final load tells the admin on Discord.
+      // Loading the draft moves the project to Client Review, loading the final to Done; the first preview, draft or final load tells the admin on Discord,
+      // and every revision load does (the server WhatsApps the client once per revision round).
       const to = files.length && type === "draft" && PHASES.indexOf(g.phase) < PHASES.indexOf("Client Review") ? "Client Review" : files.length && type === "final" && g.phase !== "Done" ? "Done" : null;
       const next = withFolder(to ? setPhase(g, to) : g, type, url, files);
       if (!(await onSave(next))) return false;
       notify(`${files.length} foto ${SET_LABEL[type].toLowerCase()} dimuat dari Google Drive.${to ? ` Tahap diubah ke ${PHASE_SHORT[to]}.` : ""}`); setSet(type); setFilter("all"); setTab("galeri");
       const first = !photosOf(g, type).length;
-      if (files.length && (to || first) && type !== "revision") tellDiscord(type, next);
+      if (files.length && (to || first || type === "revision")) tellDiscord(type, next);
       return true;
     } catch (e) { notify(e instanceof Error ? e.message : String(e)); return false; }
   };
