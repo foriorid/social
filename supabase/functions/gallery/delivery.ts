@@ -387,7 +387,14 @@ export async function sendDiscord(payload: DiscordPayload, to: { thread?: string
   } catch (e) { console.error("discord", e); }
   return null;
 }
-export type WaStage = "preview" | "draft" | "final";
+export type WaStage = "preview" | "draft" | "revision" | "final";
+/** Whether this stage's automatic WhatsApp is still to go out: once per stage, and for revisions once per round (after the client's latest request). */
+export const waDue = (g: Gallery, stage: WaStage) => {
+  const sent = g.waSent?.[stage];
+  if (stage !== "revision") return !sent;
+  const asked = g.revisions.reduce((m, r) => (r.createdAt > m ? r.createdAt : m), "");
+  return !sent || sent < asked;
+};
 /** The client's WhatsApp number in international form (0812… → 62812…), or "" when missing. */
 export const waNumber = (g: Gallery) => { const n = String(g.client?.whatsapp || "").replace(/[^0-9]/g, "").replace(/^0/, "62"); return n.length >= 8 ? n : ""; };
 /** The message for the client at this stage (preview: pick, draft: review, final: download), with its deadline. Chatty on purpose: an admin sends it by hand. */
@@ -400,6 +407,7 @@ export function waText(g: Gallery, clientLink: string, stage: WaStage, cfg: WaTe
   return `${waHello(g.client?.contact)}\n\n${{
     preview: `Foto preview-nya sudah bisa dilihat ya 😊 Silakan pilih foto-foto favoritnya${by(g.selectByDate, "sebelum")} di sini:`,
     draft: `Hasil editnya sudah jadi nih 🙌 Boleh dicek dulu ya. Kalau ada yang mau direvisi, tinggal kasih catatan${by(g.feedbackByDate, "sebelum")} di sini:`,
+    revision: "Revisinya sudah selesai nih 🙌 Boleh dicek lagi ya. Kalau sudah oke tinggal klik setuju, kalau masih ada yang perlu diubah kasih catatan di sini:",
     final: `Foto final-nya sudah siap diunduh 🎉 Link-nya aktif${by(g.downloadExpiry, "sampai") || " untuk sementara"}, jangan lupa disimpan ya:`
   }[stage]}\n${stageLink(clientLink, stage)}\n\nKalau ada pertanyaan, kabari aja ya.`;
 }
@@ -415,7 +423,7 @@ export async function fonnteSend(token: string, target: string, message: string,
     return r.ok && data?.status === true ? null : String(data?.reason ?? `HTTP ${r.status}`);
   } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
-export type DiscordStage = "editing" | "preview" | "draft" | "final";
+export type DiscordStage = "editing" | "preview" | "draft" | "revision" | "final";
 /** Team message for the editor's steps: started editing (FYI, no ping); preview, draft or final ready (ping the admin, client link on its own line to copy).
  *  With `sendRowId` (WhatsApp gateway set up, message goes through the bot) the WhatsApp button sends from the server; otherwise it opens wa.me. */
 export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hub: string; client: string }, mentions: string[], editor = "", sendRowId = "", cfg: WaTemplates = {}): DiscordPayload {
@@ -428,6 +436,7 @@ export function discordPhaseMessage(g: Gallery, stage: DiscordStage, links: { hu
   const t = {
     preview: { n: g.previewPhotos.length, until: g.selectByDate, head: "🖼️ Foto **preview** siap dikirim ke klien untuk dipilih.", by: "pilih sampai" },
     draft: { n: g.draftPhotos.length, until: g.feedbackByDate, head: "📤 Foto **draft** siap dikirim ke klien untuk review.", by: "review sampai" },
+    revision: { n: g.revisionPhotos.length, until: g.feedbackByDate, head: "🔁 Hasil **revisi** siap dikirim ke klien untuk review ulang.", by: "review sampai" },
     final: { n: g.finalPhotos.length, until: g.downloadExpiry, head: "📦 File **final** sudah siap diunduh klien.", by: "unduhan sampai" }
   }[stage];
   const until = dateId(t.until), ping = mentions.map(id => `<@${id}>`).join(" ");
@@ -537,7 +546,7 @@ export const lightroomList = (names: string[]) => [...new Set(names.map(n => n.t
 /* ---------- client WhatsApp templates (Settings › Notifikasi, Owner/Admin) ---------- */
 /** app_state key: { [id]: { on?: boolean; text?: string } }. Missing = the built-in message, on unless `on: false` below. */
 export const WA_TEMPLATES_KEY = "waTemplates";
-export type WaId = "preview" | "draft" | "final" | "inv_dp" | "inv_final" | "proof" | "dp_paid" | "final_paid" | "final_paid_wait" | "rejected" | "resched";
+export type WaId = "preview" | "draft" | "revision" | "final" | "inv_dp" | "inv_final" | "proof" | "dp_paid" | "final_paid" | "final_paid_wait" | "rejected" | "resched";
 export type WaTemplates = Partial<Record<WaId, { on?: boolean; text?: string }>>;
 export const WA_TAGS: Record<string, string> = {
   "{sapaan}": "Halo Kak + nama kontak klien", "{nama_klien}": "Nama kontak klien", "{link}": "Link halaman klien",
@@ -550,6 +559,8 @@ export const WA_EVENTS: { id: WaId; group: string; name: string; when: string; o
     text: "{sapaan}\n\nFoto preview-nya sudah bisa dilihat ya 😊 Silakan pilih foto-foto favoritnya sebelum {batas_pilih} di sini:\n{link}\n\nKalau ada pertanyaan, kabari aja ya." },
   { id: "draft", group: "Photo delivery", name: "Hasil edit (draft) siap", when: "saat foto draft dimuat", on: true, tags: ["{sapaan}", "{link}", "{batas_revisi}"],
     text: "{sapaan}\n\nHasil editnya sudah jadi nih 🙌 Boleh dicek dulu ya. Kalau ada yang mau direvisi, tinggal kasih catatan sebelum {batas_revisi} di sini:\n{link}\n\nKalau ada pertanyaan, kabari aja ya." },
+  { id: "revision", group: "Photo delivery", name: "Hasil revisi siap", when: "saat hasil revisi dimuat (sekali per putaran revisi)", on: true, tags: ["{sapaan}", "{link}", "{batas_revisi}"],
+    text: "{sapaan}\n\nRevisinya sudah selesai nih 🙌 Boleh dicek lagi ya. Kalau sudah oke tinggal klik setuju, kalau masih ada yang perlu diubah kasih catatan di sini:\n{link}\n\nKalau ada pertanyaan, kabari aja ya." },
   { id: "final", group: "Photo delivery", name: "File final siap diunduh", when: "saat file final dimuat (dan sudah lunas, kalau dikunci invoice)", on: true, tags: ["{sapaan}", "{link}", "{link_aktif_sampai}"],
     text: "{sapaan}\n\nFoto final-nya sudah siap diunduh 🎉 Link-nya aktif sampai {link_aktif_sampai}, jangan lupa disimpan ya:\n{link}\n\nKalau ada pertanyaan, kabari aja ya." },
   { id: "inv_dp", group: "Invoice & pembayaran", name: "Invoice DP terbit", when: "saat invoice DP diterbitkan", on: true, tags: ["{sapaan}", "{link}", "{no_invoice}", "{nominal}"],
@@ -602,7 +613,7 @@ export function fillWa(tpl: string, vars: Record<string, string | null | undefin
 /** app_state key: { [id]: false } for each switched-off message. Missing = sent (the behaviour before this setting existed). */
 export const DISCORD_EVENTS_KEY = "discordEvents";
 export type DcId = "client_submit" | "client_addon" | "client_revision" | "client_approve" | "video_revision" | "video_approve"
-  | "phase_editing" | "phase_preview" | "phase_draft" | "phase_final" | "inv_issued" | "inv_proof" | "inv_paid" | "inv_rejected" | "project_new" | "resched";
+  | "phase_editing" | "phase_preview" | "phase_draft" | "phase_revision" | "phase_final" | "inv_issued" | "inv_proof" | "inv_paid" | "inv_rejected" | "project_new" | "resched";
 export const DISCORD_EVENTS: { id: DcId; group: string; name: string; when: string }[] = [
   { id: "client_submit", group: "Aksi klien di galeri", name: "Klien mengirim pilihan foto", when: "saat klien menekan Kirim pilihan (Edit / RAW)" },
   { id: "client_addon", group: "Aksi klien di galeri", name: "Klien menambah kuota foto", when: "saat klien membeli paket tambahan foto edit" },
@@ -613,6 +624,7 @@ export const DISCORD_EVENTS: { id: DcId; group: string; name: string; when: stri
   { id: "phase_editing", group: "Progres project", name: "Mulai edit", when: "saat editor menandai mulai edit" },
   { id: "phase_preview", group: "Progres project", name: "Foto preview siap", when: "saat foto preview dimuat (dengan tombol Kirim WA)" },
   { id: "phase_draft", group: "Progres project", name: "Foto draft siap", when: "saat foto draft dimuat (dengan tombol Kirim WA)" },
+  { id: "phase_revision", group: "Progres project", name: "Hasil revisi siap", when: "saat hasil revisi dimuat (dengan tombol Kirim WA)" },
   { id: "phase_final", group: "Progres project", name: "File final siap", when: "saat file final dimuat (dengan tombol Kirim WA)" },
   { id: "project_new", group: "Progres project", name: "Ringkasan project baru", when: "pesan pertama di thread saat thread project dibuat" },
   { id: "resched", group: "Progres project", name: "Jadwal shoot diubah", when: "saat jadwal shoot diganti lewat Edit detail" },

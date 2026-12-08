@@ -19,7 +19,7 @@ export async function galleryFor(slug: string): Promise<Omit<Gallery, "notes"> |
   } catch { return null; }
 }
 
-export const VIEWS = ["preview", "draft", "final"] as const;
+export const VIEWS = ["preview", "draft", "revision", "final"] as const;
 export type View = (typeof VIEWS)[number];
 /** `?v=` of a stage link (see stageLink), else null. */
 export const viewOf = (v: unknown): View | null => (VIEWS as readonly unknown[]).includes(v) ? (v as View) : null;
