@@ -598,7 +598,7 @@ function AppShell() {
       {createSheet && <div className="modal-backdrop f-sheet-back" onClick={() => setCreateSheet(false)}><div className="f-sheet" role="dialog" aria-label="Buat baru" onClick={e => e.stopPropagation()}>
         <div className="f-sheet-grip" /><b className="f-sheet-title">Buat baru</b>
         {ws?.role !== "editor" && <button onClick={() => { setCreateSheet(false); navigate("Penawaran", "new"); }}><span className="ic p"><FileText size={18} /></span><span><b>Penawaran baru</b><small>Dari brief atau chat WhatsApp klien</small></span></button>}
-        <button onClick={() => { setCreateSheet(false); navigate("Calendar", "new"); }}><span className="ic b"><CalendarClock size={18} /></span><span><b>Shoot / project baru</b><small>Jadwal shoot + galeri project</small></span></button>
+        <button onClick={() => { setCreateSheet(false); navigate("Photo Delivery", "new"); }}><span className="ic b"><CalendarClock size={18} /></span><span><b>Shoot / project baru</b><small>Jadwal shoot + galeri project</small></span></button>
         <button onClick={() => { setCreateSheet(false); navigate("Photo Planner"); }}><span className="ic g"><ClipboardList size={18} /></span><span><b>Photo Planner</b><small>Susun rencana shoot bersama klien</small></span></button>
       </div></div>}
 

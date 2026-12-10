@@ -10,17 +10,15 @@ import { useStored } from "./lib/store";
 import { navigate, useDetail } from "./lib/hashnav";
 import { monthGrid } from "./lib/flow";
 import { notify, useCloud } from "./modules";
-import { PHASE_CLASS, fmtShoot } from "./delivery";
-import { createProjectFromPlan } from "./business";
+import { NewGalleryModal, PHASE_CLASS, fmtShoot, type NewProjectInit } from "./delivery";
 import { clientGuest, gcal, pushShoot, type ShootSync as Sync } from "./lib/shootcal";
-import { dayOf, isEmail, type CalEvent } from "../supabase/functions/gcal/gcal";
-import { PHASE_SHORT, type Gallery } from "../supabase/functions/gallery/delivery";
+import { dayOf, type CalEvent } from "../supabase/functions/gcal/gcal";
+import { PHASE_SHORT, mapsLink, type Gallery } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; data: Gallery };
 type Account = { id: string; email: string; color: string; is_default: boolean; calendar_id: string };
 const MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 const DAYS = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
-const TYPES = ["Villa", "Rumah", "Apartemen", "Hotel", "Kantor", "Restoran / Cafe", "Kost", "Lainnya"];
 const REDIRECT = `${SUPABASE_URL}/functions/v1/gcal`;
 const pad = (n: number) => String(n).padStart(2, "0");
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -51,10 +49,9 @@ export function CalendarPage({ openGallery }: { openGallery: (id: string) => voi
   const [hidden, setHidden] = useStored<string[]>("gcalHidden", []);
   const now = new Date();
   const [month, setMonth] = useState({ y: now.getFullYear(), m: now.getMonth() });
-  const [form, setForm] = useState<null | { client: string; wa: string; clientEmails: string[]; crew: string[]; invite: boolean; name: string; type: string; date: string; time: string; hours: number; location: string; quota: number; notes: string; account: string }>(null);
+  const [newInit, setNewInit] = useState<NewProjectInit | null>(null);
   const [busy, setBusy] = useState("");
   const [picked, setPicked] = useState<CalEvent | null>(null);
-  const [crewBook, setCrewBook] = useStored<string[]>("crewEmails", []);
   const isAdmin = ["owner", "admin"].includes(cloud.workspaces.find(w => w.id === ws)?.role ?? "");
   const hasClient = !!cloud.keys.google_client_id && !!cloud.keys.google_client_secret;
 
@@ -107,26 +104,9 @@ export function CalendarPage({ openGallery }: { openGallery: (id: string) => voi
     setBusy(r.id);
     try { const res = await pushToCalendar(r, acct, { guests: clientGuest(r.data, sync[r.id]) }); if (res) notify(`Masuk ke Google Calendar ${res.email}.`); loadEvents(); } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
   };
-  const openNew = (date = "") => setForm({ client: "", wa: "", clientEmails: [], crew: [], invite: true, name: "", type: TYPES[0], date: date || todayIso(), time: "10:00", hours: 2, location: "", quota: 20, notes: "", account: accounts.find(a => a.is_default)?.id ?? "" });
-  const saveNew = async () => {
-    if (!form) return;
-    if (!form.client.trim() || !form.name.trim()) return notify("Isi nama klien dan nama project/properti.");
-    if (!form.date || !/^\d{2}:\d{2}$/.test(form.time)) return notify("Isi tanggal dan jam shoot.");
-    const guests = [...new Set([...form.clientEmails, ...form.crew])];
-    if (guests.length > 10) return notify("Maksimal 10 email undangan per shoot.");
-    setBusy("new");
-    try {
-      const id = await createProjectFromPlan({ clientName: form.client.trim(), clientWhatsapp: form.wa.trim(), clientEmail: form.clientEmails[0], propertyType: form.type, propertyName: form.name.trim(), details: form.notes.trim(), packageCount: Math.max(0, form.quota), shootDate: form.date, shootTime: form.time });
-      const { data } = await supabase.from("galleries").select("id, data").eq("id", id).single();
-      if (form.crew.length) setCrewBook(b => [...new Set([...form.crew, ...b])].slice(0, 20));
-      if (form.account && data) { try { await pushToCalendar(data as Row, form.account, { hours: form.hours, location: form.location.trim(), ...(form.invite && guests.length ? { guests } : {}) }); } catch (e) { notify(`Project dibuat, tapi gagal masuk Calendar: ${e instanceof Error ? e.message : e}`); } }
-      else setSync(o => ({ ...o, [id]: { accountId: "", email: "", eventId: "", start: `${form.date}T${form.time}`, hours: form.hours, location: form.location.trim(), link: "" } }));
-      setForm(null); notify("Shoot dijadwalkan dan project dibuat di Projects."); loadBase(); loadEvents();
-    } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(""); }
-  };
+  const openNew = (date = "") => setNewInit({ shootDate: `${date || todayIso()}T10:00` });
 
-  // "+ Shoot / project baru" from the bottom bar links to #/calendar/new.
+  // Old links to #/calendar/new open the shared "Project baru" form.
   const [routeId] = useDetail("Calendar");
   useEffect(() => { if (routeId === "new") { openNew(); navigate("Calendar", null, true); } }, [routeId]); // eslint-disable-line react-hooks/exhaustive-deps
   const shoots = (rows ?? []).filter(r => r.data.shootDate);
@@ -197,48 +177,12 @@ export function CalendarPage({ openGallery }: { openGallery: (id: string) => voi
       {picked.description && <p className="sc-detail-desc">{picked.description}</p>}
       <div className="cp-modal-actions">
         {picked.link && <a className="outline-button" href={picked.link} target="_blank" rel="noreferrer">Buka di Google Calendar</a>}
-        <button className="primary-button" onClick={() => { const e = picked; const d = e.allDay ? e.start : dayOf(e.start); const t = e.allDay ? "10:00" : jkt(e.start, { hour: "2-digit", minute: "2-digit", hour12: false }).replace(".", ":"); const hours = e.allDay ? 2 : Math.max(0.5, Math.round(((Date.parse(e.end) - Date.parse(e.start)) / 36e5) * 2) / 2); setPicked(null); setForm({ client: "", wa: "", clientEmails: [], crew: [], invite: false, name: e.summary.replace(/^\[[^\]]*\]\s*/, ""), type: TYPES[0], date: d, time: t, hours, location: e.location, quota: 20, notes: e.description ?? "", account: "" }); }}><Plus size={15} /> Jadikan shoot</button>
+        <button className="primary-button" onClick={() => { const e = picked; const d = e.allDay ? e.start : dayOf(e.start); const t = e.allDay ? "10:00" : jkt(e.start, { hour: "2-digit", minute: "2-digit", hour12: false }).replace(".", ":"); const hours = e.allDay ? 2 : Math.max(0.5, Math.round(((Date.parse(e.end) - Date.parse(e.start)) / 36e5) * 2) / 2); setPicked(null); const loc = (e.location ?? "").trim(); setNewInit({ title: e.summary.replace(/^\[[^\]]*\]\s*/, ""), shootDate: `${d}T${t}`, hours, mapsUrl: mapsLink(loc), notes: [loc && !mapsLink(loc) ? `Lokasi: ${loc}` : "", e.description ?? ""].filter(Boolean).join("\n"), account: "" }); }}><Plus size={15} /> Jadikan shoot</button>
       </div>
     </div></div>}
-    {form && <div className="modal-backdrop" onClick={() => setForm(null)}><div className="quick-modal cp-modal" role="dialog" aria-label="Shoot baru" onClick={e => e.stopPropagation()}>
-      <button className="modal-close" onClick={() => setForm(null)} aria-label="Tutup"><X size={18} /></button>
-      <div className="cp-modal-head"><span className="modal-icon"><CalendarDays size={21} /></span><div><h2>Shoot baru</h2><p>Langsung jadi project di Projects{accounts.length ? " dan, bila dipilih, event di Google Calendar" : ""}. Tidak perlu lewat Photo Planner.</p></div></div>
-      <div className="cx-form">
-        <label className="cx-f"><span>Nama klien <b>*</b></span><input autoFocus value={form.client} onChange={e => setForm({ ...form, client: e.target.value })} placeholder="Bu Rina / PT Mosaic" /></label>
-        <label className="cx-f"><span>WhatsApp</span><input value={form.wa} inputMode="tel" onChange={e => setForm({ ...form, wa: e.target.value })} placeholder="0812…" /></label>
-        <div className="cx-f"><span>Email klien <small>bisa lebih dari satu</small></span><EmailChips value={form.clientEmails} onChange={v => setForm({ ...form, clientEmails: v })} placeholder="klien@email.com" /></div>
-        <div className="cx-f"><span>Email fotografer / tim</span><EmailChips value={form.crew} onChange={v => setForm({ ...form, crew: v })} placeholder="fotografer@email.com" suggestions={crewBook} /></div>
-        <label className="cx-f wide ad-check sc-invite"><input type="checkbox" checked={form.invite} disabled={!form.account || !(form.clientEmails.length + form.crew.length)} onChange={e => setForm({ ...form, invite: e.target.checked })} /><span>Kirim undangan Google Calendar ke {form.clientEmails.length + form.crew.length || "semua"} email di atas<small>{!form.account ? "Pilih akun Calendar di bawah dulu." : "Mereka menerima undangan & pengingat dari Google."}</small></span></label>
-        <label className="cx-f"><span>Nama project / properti <b>*</b></span><input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Villa Intragama Puncak" /></label>
-        <label className="cx-f"><span>Tipe properti</span><select value={form.type} onChange={e => setForm({ ...form, type: e.target.value })}>{TYPES.map(t => <option key={t}>{t}</option>)}</select></label>
-        <label className="cx-f"><span>Tanggal <b>*</b></span><input type="date" value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} /></label>
-        <div className="cx-f"><span>Jam &amp; durasi</span><div className="cx-range"><input type="time" value={form.time} onChange={e => setForm({ ...form, time: e.target.value })} aria-label="Jam mulai" /><i>selama</i><div className="cx-unit"><input type="number" min={0.5} max={12} step={0.5} value={form.hours} onChange={e => setForm({ ...form, hours: Number(e.target.value) || 2 })} aria-label="Durasi" /><em>jam</em></div></div></div>
-        <label className="cx-f wide"><span>Lokasi</span><input value={form.location} onChange={e => setForm({ ...form, location: e.target.value })} placeholder="Jl. Raya Puncak No. 12, Bogor (atau link Google Maps)" /></label>
-        <label className="cx-f"><span>Kuota foto edit</span><div className="cx-unit"><input type="number" min={0} max={500} value={form.quota} onChange={e => setForm({ ...form, quota: Number(e.target.value) || 0 })} /><em>foto</em></div></label>
-        <label className="cx-f"><span>Simpan ke Google Calendar</span><select value={form.account} onChange={e => setForm({ ...form, account: e.target.value })}><option value="">Jangan simpan ke Calendar</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.email}</option>)}</select></label>
-        <label className="cx-f wide"><span>Catatan / brief singkat</span><textarea rows={3} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} placeholder="Area: living, kamar, pool. Golden hour untuk eksterior." /></label>
-      </div>
-      <div className="cp-modal-actions"><button className="outline-button" onClick={() => setForm(null)}>Batal</button><button className="primary-button" disabled={busy === "new"} onClick={saveNew}>{busy === "new" ? <Loader2 size={15} className="lg-spin" /> : <Check size={15} />} Jadwalkan</button></div>
-    </div></div>}
+    {newInit && <NewGalleryModal init={newInit} onClose={() => setNewInit(null)} onCreated={() => { setNewInit(null); loadBase(); loadEvents(); }} />}
   </div>;
 }
 
 
 /** Several emails in one field: Enter, comma or space adds one; click a chip to remove it. */
-function EmailChips({ value, onChange, placeholder, suggestions = [] }: { value: string[]; onChange: (v: string[]) => void; placeholder: string; suggestions?: string[] }) {
-  const [draft, setDraft] = useState("");
-  const add = (raw: string) => {
-    const parts = raw.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
-    const bad = parts.filter(x => !isEmail(x));
-    if (bad.length) notify(`Email belum valid: ${bad.join(", ")}`);
-    const next = [...new Set([...value, ...parts.filter(isEmail)])];
-    if (next.length !== value.length) onChange(next);
-    setDraft(bad.join(" "));
-  };
-  const left = suggestions.filter(x => !value.includes(x)).slice(0, 4);
-  return <div className="sc-emails">
-    <div className="cx-chipsel">{value.map(e => <button type="button" key={e} className="active" onClick={() => onChange(value.filter(x => x !== e))} aria-label={`Hapus ${e}`}>{e} <X size={12} /></button>)}
-      <input type="email" value={draft} placeholder={value.length ? "+ email lain" : placeholder} autoComplete="off" onChange={e => { const v = e.target.value; if (/[\s,;]$/.test(v)) add(v); else setDraft(v); }} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (draft.trim()) add(draft); } if (e.key === "Backspace" && !draft && value.length) onChange(value.slice(0, -1)); }} onBlur={() => draft.trim() && add(draft)} onPaste={e => { const t = e.clipboardData.getData("text"); if (/[\s,;]/.test(t.trim())) { e.preventDefault(); add(t); } }} /></div>
-    {left.length > 0 && <div className="sc-suggest">{left.map(x => <button type="button" key={x} onClick={() => onChange([...value, x])}><Plus size={11} /> {x}</button>)}</div>}
-  </div>;
-}

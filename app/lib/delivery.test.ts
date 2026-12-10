@@ -213,6 +213,9 @@ test("discord: Edit + RAW picks are one message; new project thread pings member
   assert.equal(d.mapsLink("https://www.google.com/maps/place/Villa/@-8.5,115.2,17z"), "https://www.google.com/maps/place/Villa/@-8.5,115.2,17z");
   assert.equal(d.mapsLink("https://evil.com/maps.app.goo.gl"), "");
   assert.equal(d.mapsLink("javascript:alert(1)"), "");
+  assert.equal(d.mapsLink("https://share.google/AbC123"), "https://share.google/AbC123");
+  assert.equal(d.mapsLink("https://www.google.com/travel/hotels/entity/abc"), "https://www.google.com/travel/hotels/entity/abc");
+  assert.equal(d.mapsLink("https://share.google.evil.com/x"), "");
   assert.doesNotMatch(d.discordProjectMessage({ ...g, mapsUrl: "https://evil.com" }, links).embeds![0].description, /Maps/);
 });
 

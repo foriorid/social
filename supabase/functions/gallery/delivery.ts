@@ -355,7 +355,7 @@ export const rescheduleWa = (g: Gallery, clientLink: string, cfg: WaTemplates = 
 };
 /** First message in a new project thread. */
 /** A Google Maps link (share link or google.com/maps), else "" — only these are shown or linked. */
-export const mapsLink = (u?: string) => { const v = String(u ?? "").trim(); return /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.[a-z.]+|(www\.)?google\.[a-z.]+\/maps)(\/|\?|$)/i.test(v) && v.length <= 500 && !/[\s()<>]/.test(v) ? v : ""; };
+export const mapsLink = (u?: string) => { const v = String(u ?? "").trim(); return /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs|g\.page|share\.google|maps\.google\.[a-z.]+|(www\.)?google\.[a-z.]+\/(maps|travel|search)|(www\.)?waze\.com|maps\.apple(\.com)?)(\/|\?|$)/i.test(v) && v.length <= 500 && !/[\s()<>]/.test(v) ? v : ""; };
 export function discordProjectMessage(g: Gallery, links: { hub: string; client: string }, ping: string[] | "everyone" = []): DiscordPayload {
   const when = shootLabel(g.shootDate);
   const who = [g.client?.company, g.client?.contact].filter(Boolean).join(" · ");

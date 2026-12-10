@@ -2104,6 +2104,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .cp-row { cursor:pointer; } .cp-row:hover td { background:#faf8ff; } .cp-link { border:0; background:none; padding:0; text-align:left; font:inherit; color:var(--ink); font-weight:600; cursor:pointer; }
 .cp-empty { align-items:flex-start; } .cp-empty h3 { margin:0; } .cp-empty p { margin:0; color:var(--muted); }
 .quick-modal.cp-modal { width:min(720px,100%); text-align:left; padding:24px; }
+.quick-modal.cp-modal { max-height:calc(100dvh - 40px); overflow-y:auto; overscroll-behavior:contain; } .cp-modal > .cp-modal-actions { position:sticky; bottom:-24px; margin-bottom:-24px; padding:12px 0 24px; background:#fff; z-index:2; }
+.cp-form textarea { width:100%; padding:10px 12px; border:1px solid #ddd5f0; border-radius:10px; font:inherit; font-size:14px; } .cp-form select { width:100%; }
 .cp-modal-head { display:flex; gap:14px; align-items:flex-start; margin-bottom:16px; } .cp-modal-head .modal-icon { margin:0; flex:none; } .cp-modal-head h2 { margin:0; font-size:20px; } .cp-modal-head p { margin:4px 0 0; font-size:14px; color:var(--muted); }
 .cp-modal-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; } .cp-modal-actions button { min-width:120px; }
 @media (max-width:1180px) { .cp-layout { grid-template-columns:1fr; } .cp-side { position:static; max-height:none; } .cp-list { flex-direction:row; overflow-x:auto; } .cp-campaign { flex:0 0 280px; } }
