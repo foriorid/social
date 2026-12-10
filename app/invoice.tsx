@@ -10,7 +10,7 @@ import { callServer, readCloud, supabase } from "./lib/cloud";
 import { confirmDialog } from "./lib/confirm";
 import { notify } from "./modules";
 import type { Gallery } from "../supabase/functions/gallery/delivery";
-import { billingOf, customAddons, dpAmount, dueOf, inReview, invoiceDoc, invoiceLines, invoiceNumber, invoiceTotal, isPaid, newInvoice, rp, shootText, SIGNATURE_RE, STAGE_LABEL, type BillingSettings, type ClientInvoice, type InvoiceData, type InvoiceItem, type InvoiceState, type PayStage } from "../supabase/functions/gallery/invoice";
+import { billingOf, customAddons, discountText, dpAmount, invoiceDiscount, invoiceSubtotal, dueOf, inReview, invoiceDoc, invoiceLines, invoiceNumber, invoiceTotal, isPaid, newInvoice, rp, shootText, SIGNATURE_RE, STAGE_LABEL, type BillingSettings, type ClientInvoice, type InvoiceData, type InvoiceItem, type InvoiceState, type PayStage } from "../supabase/functions/gallery/invoice";
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const enDate = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(d) ? new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }) : d);
@@ -90,9 +90,10 @@ export function InvoiceDoc({ doc, shoot }: { doc: ClientInvoice; shoot?: string 
     <div className="inv-doc-bill"><div><small>Bill to:</small><b>{doc.billTo || "—"}</b>{doc.billAddress && <small>{doc.billAddress}</small>}</div><dl><dt>Invoice #</dt><dd>{doc.number}</dd><dt>Date</dt><dd>{enDate(doc.date)}</dd></dl></div>
     <table className="inv-doc-t"><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>
       {doc.location && <tr className="loc"><td colSpan={4}>{doc.location}</td></tr>}
-      {doc.lines.map((l, i) => <tr key={i}><td><b>{l.title}</b>{(l.desc ?? "").split("\n").filter(Boolean).map((x, j) => <span key={j}>{x}</span>)}</td><td>{l.qty}</td><td>{usd(l.price)}</td><td><b>{usd(l.qty * l.price)}</b></td></tr>)}
+      {doc.lines.map((l, i) => <tr key={i}><td><b>{l.title}</b>{(l.desc ?? "").split("\n").filter(Boolean).map((x, j) => <span key={j}>{x}</span>)}</td><td>{l.qty}</td><td>{l.listPrice && <s className="inv-strike">{usd(l.listPrice)}</s>}{usd(l.price)}</td><td>{l.listPrice && <s className="inv-strike">{usd(l.qty * l.listPrice)}</s>}<b>{usd(l.qty * l.price)}</b></td></tr>)}
     </tbody></table>
     <div className="inv-doc-sum">
+      {doc.discountAmount > 0 && <><div className="g"><span>Subtotal</span><span>{usd(doc.subtotal)}</span></div><div className="g disc"><span>{discountText(doc.discount)}</span><span>− {usd(doc.discountAmount)}</span></div></>}
       <div><b>Total</b><b>{usd(doc.total)}</b></div>
       {doc.dp && <div className="g"><span>Down Payment ({doc.dpPct}%){dpPaid ? ` · Paid (${shortDate(dpPaid.decidedAt ?? dpPaid.at)})` : ""}</span><span>{dpPaid ? "− " : ""}{usd(doc.dp.amount)}</span></div>}
       {finalPaid > 0 && <div className="g"><span>Final Payment · Paid ({shortDate(doc.payments.filter(p => p.stage === "final" && p.status === "paid").map(p => p.decidedAt ?? p.at).sort().pop())})</span><span>− {usd(finalPaid)}</span></div>}
@@ -230,7 +231,9 @@ export function InvoiceTab({ rowId, g, link, onGallery }: { rowId: string; g: Ga
         {draft.items.map(i => <div className="inv-item" key={i.id}>
           <div><input value={i.title} placeholder="Interior Photo - Basic Package" onChange={e => setItem(i.id, { title: e.target.value })} /><textarea rows={2} value={i.desc ?? ""} placeholder="10 Edited photos, 5 Extra original photos&#10;1 hour max. photoshoot duration" onChange={e => setItem(i.id, { desc: e.target.value })} /></div>
           <input inputMode="numeric" value={i.qty} onChange={e => setItem(i.id, { qty: Number(e.target.value.replace(/\D/g, "")) || 0 })} />
-          <input inputMode="numeric" value={i.price ? i.price.toLocaleString("id-ID") : ""} placeholder="0" onChange={e => setItem(i.id, { price: Number(e.target.value.replace(/\D/g, "")) || 0 })} />
+          <div><input inputMode="numeric" value={i.price ? i.price.toLocaleString("id-ID") : ""} placeholder="0" onChange={e => setItem(i.id, { price: Number(e.target.value.replace(/\D/g, "")) || 0 })} aria-label="Harga" />
+            <input className="inv-list" inputMode="numeric" value={i.listPrice ? i.listPrice.toLocaleString("id-ID") : ""} placeholder="Harga coret" title="Harga normal, tampil dicoret di invoice" onChange={e => { const v = Number(e.target.value.replace(/\D/g, "")) || 0; setItem(i.id, { listPrice: v || undefined }); }} />
+            {!!i.listPrice && i.listPrice <= i.price && <small className="inv-list-warn">Harus lebih besar dari harga</small>}</div>
           <button className="inv-del" aria-label="Hapus item" onClick={() => setDraft({ ...draft, items: draft.items.filter(x => x.id !== i.id) })}><Trash2 size={15} /></button>
         </div>)}
         {lines.filter(l => l.auto).map(l => <div className="inv-item auto" key={l.id}><div><b>{l.title}</b><small>{l.desc} · otomatis dari add-on klien</small></div><span>1</span><span>{l.price.toLocaleString("id-ID")}</span><span /></div>)}
@@ -238,7 +241,11 @@ export function InvoiceTab({ rowId, g, link, onGallery }: { rowId: string; g: Ga
         {custom > 0 && <p className="inv-warn">Klien memilih add-on <b>bebas pilih</b>. Tambahkan item untuk jumlah foto dan harganya sebelum pelunasan terbit.</p>}
       </div>
       <div className="inv-2"><label>DP (%)<input inputMode="numeric" value={draft.dpPct} disabled={!!s.dp} onChange={e => setDraft({ ...draft, dpPct: Math.min(100, Number(e.target.value.replace(/\D/g, "")) || 0) })} /></label>
-        <div className="inv-totals"><span>Total <b>{rp(total)}</b></span>{Number(draft.dpPct) > 0 && <span>DP <b>{rp(dpAmount(draft, s, g))}</b></span>}</div></div>
+        <label>Diskon<div className="inv-disc"><div className="qb-seg" role="group" aria-label="Jenis diskon">{(["pct", "idr"] as const).map(k => <button key={k} type="button" className={(draft.discount?.type ?? "pct") === k ? "on" : ""} onClick={() => setDraft({ ...draft, discount: { type: k, value: draft.discount?.type === k ? draft.discount.value : 0 } })}>{k === "pct" ? "%" : "Rp"}</button>)}</div>
+          <input inputMode="decimal" aria-label="Nilai diskon" value={draft.discount?.value ? (draft.discount.type === "idr" ? draft.discount.value.toLocaleString("id-ID") : String(draft.discount.value)) : ""} placeholder={(draft.discount?.type ?? "pct") === "pct" ? "mis. 10" : "mis. 200.000"}
+            onChange={e => { const type = draft.discount?.type ?? "pct"; const raw = type === "idr" ? e.target.value.replace(/\D/g, "") : e.target.value.replace(",", ".").replace(/[^\d.]/g, ""); setDraft({ ...draft, discount: raw ? { type, value: type === "pct" ? Math.min(100, Number(raw) || 0) : Number(raw) } : { type, value: 0 } }); }} /></div></label></div>
+      <div className="inv-2"><span />
+        <div className="inv-totals">{invoiceDiscount(draft, g) > 0 && <><span>Subtotal <b>{rp(invoiceSubtotal(draft, g))}</b></span><span>{discountText(draft.discount).replace("Discount", "Diskon")} <b>− {rp(invoiceDiscount(draft, g))}</b></span></>}<span>Total <b>{rp(total)}</b></span>{Number(draft.dpPct) > 0 && <span>DP <b>{rp(dpAmount(draft, s, g))}</b></span>}</div></div>
     </div>
 
     <div className="x-row inv-actions">

@@ -73,3 +73,16 @@ test("client invoice carries only an image data URL as the signature", () => {
   assert.equal(clientInvoice(inv, s, g, billingOf({ ...b, signature: ok }))?.billing.signature, ok);
   assert.equal(clientInvoice(inv, s, g, billingOf({ ...b, signature: "javascript:alert(1)" }))?.billing.signature, "");
 });
+
+test("discount by percent or rupiah lowers the total, DP and doc; list price only when higher", () => {
+  const pct = { ...inv, discount: { type: "pct" as const, value: 10 } };
+  assert.equal(invoiceTotal(pct, g), 1800000);
+  const idr = { ...inv, discount: { type: "idr" as const, value: 300000 }, items: [{ ...inv.items[0], listPrice: 2000000 }, { id: "i2", title: "Transport", qty: 1, price: 300000, listPrice: 100000 }] };
+  assert.equal(invoiceTotal(idr, g), 2000000); // 1.500.000 + 300.000 + add-on 500.000 − 300.000
+  assert.equal(invoiceTotal({ ...inv, discount: { type: "idr", value: 9e9 } }, g), 0);
+  const st = issueStage(pct, empty, g, "dp", now);
+  assert.equal(st.dp?.amount, 900000);
+  const doc = clientInvoice(idr, st, g, b)!;
+  assert.equal(doc.subtotal, 2300000); assert.equal(doc.discountAmount, 300000);
+  assert.equal(doc.lines[0].listPrice, 2000000); assert.equal(doc.lines[1].listPrice, undefined);
+});

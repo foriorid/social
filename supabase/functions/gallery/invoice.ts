@@ -2,13 +2,15 @@
 // add-ons included). Shared by the app, the client's gallery page and the Edge Functions.
 import type { DiscordPayload, Gallery, WaId } from "./delivery.ts";
 
-export type InvoiceItem = { id: string; title: string; desc?: string; qty: number; price: number };
+export type InvoiceItem = { id: string; title: string; desc?: string; qty: number; price: number; /** Harga coret: the normal unit price, shown struck through when above `price`. */ listPrice?: number };
+export type InvoiceDiscount = { type: "pct" | "idr"; value: number };
 /** What the admin edits. */
 export type InvoiceData = {
   number: string; /** YYYY-MM-DD */ date: string; billTo: string; billAddress?: string;
   /** Property name shown above the items, e.g. "Apartment Kemang Village". */ location?: string;
   items: InvoiceItem[]; /** DP percent of the total at the time the DP invoice is issued (0 = no DP). */ dpPct: number;
   /** Hide the final files from the client until the invoice is paid in full. */ lockFinal: boolean;
+  /** Discount on the subtotal of all lines (add-ons included). */ discount?: InvoiceDiscount;
 };
 export type PayStage = "dp" | "final";
 export type PayStatus = "review" | "paid" | "rejected";
@@ -52,7 +54,16 @@ export function invoiceLines(inv: InvoiceData, g: Pick<Gallery, "quotaAddons">):
 }
 /** Add-ons the client took as "bebas pilih": the admin still has to price them as an item. */
 export const customAddons = (g: Pick<Gallery, "quotaAddons">) => (g.quotaAddons ?? []).filter(a => a.custom).length;
-export const invoiceTotal = (inv: InvoiceData, g: Pick<Gallery, "quotaAddons">) => invoiceLines(inv, g).reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0);
+export const invoiceSubtotal = (inv: InvoiceData, g: Pick<Gallery, "quotaAddons">) => invoiceLines(inv, g).reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0);
+/** The discount in rupiah, never more than the subtotal. */
+export function invoiceDiscount(inv: InvoiceData, g: Pick<Gallery, "quotaAddons">): number {
+  const sub = invoiceSubtotal(inv, g), v = Number(inv.discount?.value) || 0;
+  if (!inv.discount || v <= 0 || sub <= 0) return 0;
+  return Math.min(sub, Math.round(inv.discount.type === "pct" ? sub * Math.min(100, v) / 100 : v));
+}
+export const invoiceTotal = (inv: InvoiceData, g: Pick<Gallery, "quotaAddons">) => invoiceSubtotal(inv, g) - invoiceDiscount(inv, g);
+/** "Discount 10%" or "Discount". */
+export const discountText = (d?: InvoiceDiscount) => (d?.type === "pct" ? `Discount ${+(Number(d.value) || 0).toFixed(2)}%` : "Discount");
 export const paidOf = (s: InvoiceState, stage?: PayStage) => s.payments.filter(p => p.status === "paid" && (!stage || p.stage === stage)).reduce((a, p) => a + p.amount, 0);
 /** DP amount: fixed once issued, else the preview from the DP percent. */
 export const dpAmount = (inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">) => s.dp?.amount ?? Math.round(invoiceTotal(inv, g) * (Number(inv.dpPct) || 0) / 100);
@@ -110,7 +121,7 @@ export function markPaid(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "qu
 
 /** What the client's page gets: no receipt paths, only issued stages. */
 export type ClientInvoice = Omit<InvoiceData, "items"> & {
-  lines: { title: string; desc?: string; qty: number; price: number }[]; total: number;
+  lines: { title: string; desc?: string; qty: number; price: number; listPrice?: number }[]; subtotal: number; discountAmount: number; total: number;
   dp: { amount: number; issuedAt: string; paid: boolean } | null; final: { issuedAt: string; due: number; paid: boolean } | null;
   open: PayStage | null; due: number; review: boolean; rejected: string | null;
   payments: { stage: PayStage; amount: number; status: PayStatus; at: string; decidedAt?: string; method: Payment["method"] }[];
@@ -124,7 +135,7 @@ export function invoiceDoc(inv: InvoiceData, s: InvoiceState, g: Gallery, b: Bil
   const open = openStage(inv, s, g), last = [...s.payments].reverse().find(p => p.stage === open);
   const { items: _items, ...head } = inv;
   return {
-    ...head, lines: invoiceLines(inv, g).map(({ title, desc, qty, price }) => ({ title, desc, qty, price })), total: invoiceTotal(inv, g),
+    ...head, lines: invoiceLines(inv, g).map(({ title, desc, qty, price, listPrice }) => ({ title, desc, qty, price, ...(Number(listPrice) > price ? { listPrice: Number(listPrice) } : {}) })), subtotal: invoiceSubtotal(inv, g), discountAmount: invoiceDiscount(inv, g), total: invoiceTotal(inv, g),
     dp: s.dp ? { ...s.dp, paid: isPaid(inv, s, g, "dp") } : null,
     final: s.final ? { ...s.final, due: dueOf(inv, s, g, "final"), paid: isPaid(inv, s, g, "final") } : null,
     open, due: open ? dueOf(inv, s, g, open) : 0, review: !!(open && inReview(s, open)),
