@@ -3758,6 +3758,9 @@ body:has(.qb-pick) .qb-bottom, body:has(.qb-pick) .qb-fab { display:none; } .qb-
 .inv-del { border:0; background:none; color:var(--muted); padding:8px 6px; cursor:pointer; } .inv-del:hover { color:#b42323; }
 .inv-add { align-self:flex-start; border:0; background:none; color:#6d28d9; font-weight:700; font-size:13px; display:inline-flex; gap:4px; align-items:center; cursor:pointer; padding:4px 0; }
 .inv-warn { margin:0; font-size:12.5px; color:#a3570a; background:#fff4e0; border-radius:8px; padding:8px 10px; }
+.inv-disc { display:flex; gap:8px; align-items:center; } .inv-disc .qb-seg { flex:0 0 92px; } .inv-disc input { flex:1; }
+.inv-item .inv-list { font-size:12px; padding:5px 8px; color:var(--muted); } .inv-list-warn { color:#b42323; font-size:11px; }
+.inv-strike { display:block; color:#9a93a8; font-weight:400; font-size:.85em; } .inv-doc-sum .disc span:last-child { color:#16803c; }
 .inv-totals { display:flex; flex-direction:column; justify-content:flex-end; gap:2px; font-size:13px; color:var(--muted); text-align:right; } .inv-totals b { color:var(--ink); font-size:15px; }
 .inv-actions { flex-wrap:wrap; }
 .inv-history h4 { margin:0 0 6px; font-size:13px; } .inv-history > div { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:7px 0; border-top:1px solid var(--line); font-size:12.5px; } .inv-history > div > span:first-child { color:var(--muted); min-width:84px; }
