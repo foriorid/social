@@ -246,7 +246,14 @@ Deno.serve(async req => {
         if (body.action === "discord.thread.link") {
           const link = parseThreadLink(String(body.link ?? ""));
           if (!link) return fail("input", "Itu bukan link Discord. Di Discord: tekan lama thread › Salin Link.");
-          const ch = await discordApi<{ id: string; name: string; type: number }>(bot, `/channels/${link.id}`).catch(e => { throw e instanceof DiscordError && (e.status === 403 || e.status === 404) ? new DiscordError(e.status, "Bot tidak bisa membuka thread itu. Pastikan bot sudah diundang ke server dan boleh melihat channel-nya.") : e; });
+          let ch: { id: string; name: string; type: number };
+          try { ch = await discordApi(bot, `/channels/${link.id}`); }
+          catch (e) {
+            // Discord says 404 for a thread in a server the bot is not in, 403 when it may not see the channel (private category or private thread).
+            if (e instanceof DiscordError && e.status === 404) return fail("input", "Thread tidak ditemukan oleh bot. Pastikan link-nya thread di server tempat bot diundang (tekan lama thread › Salin Link).");
+            if (e instanceof DiscordError && e.status === 403) return fail("input", "Bot belum boleh melihat thread ini. Di Discord: klik kanan channel induk thread › Edit Channel › Permissions › tambahkan bot (atau role-nya) dengan izin View Channel, Read Message History dan Send Messages in Threads. Kalau thread-nya privat, mention bot di dalam thread supaya ikut bergabung.");
+            throw e;
+          }
           if (![10, 11, 12].includes(ch.type)) return fail("input", "Link itu channel, bukan thread. Salin link thread project-nya.");
           thread = { id: ch.id, name: ch.name, guild: link.guild };
         } else {
