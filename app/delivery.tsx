@@ -12,7 +12,8 @@ import { useDetail } from "./lib/hashnav";
 import { activeWorkspace, callServer, readCloud, supabase, switchWorkspace } from "./lib/cloud";
 import { BackButton, notify, useCloud } from "./modules";
 import { useStored } from "./lib/store";
-import { clientGuest, defaultCalendarAccount, pushShoot, shootSyncOf } from "./lib/shootcal";
+import { clientGuest, pushShoot, shootSyncOf } from "./lib/shootcal";
+import { isEmail } from "../supabase/functions/gcal/gcal";
 import { AdminVideos } from "./video-delivery";
 import { InvoiceTab } from "./invoice";
 import { CITIES, cityCode, mapsLink, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
@@ -106,6 +107,8 @@ function DeliveryInner() {
   const canPrice = activeWorkspace()?.role !== "editor";
   const [query, setQuery] = useState(""), [phase, setPhaseFilter] = useState<"" | Phase>("");
   const open = rows.find(r => r.id === openId);
+  // "+ Project / shoot" on the dashboard and bottom bar links to #/photo-delivery/new.
+  useEffect(() => { if (openId === "new") { setCreating(true); setOpenId(null); } }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (row: Row, data: Gallery) => {
     const prev = rows;
@@ -154,7 +157,7 @@ function DeliveryInner() {
     </section>
     {importing && <ImportModal rows={rows} onClose={() => setImporting(false)} onDone={load} />}
     {pricing && <AddonPriceModal onClose={() => setPricing(false)} />}
-    {creating && <NewGalleryModal taken={rows.map(r => r.slug)} onClose={() => setCreating(false)} onCreated={row => { setRows(rs => [row, ...rs]); setCreating(false); setOpenId(row.id); }} />}
+    {creating && <NewGalleryModal onClose={() => setCreating(false)} onCreated={row => { setRows(rs => [row, ...rs]); setCreating(false); setOpenId(row.id); }} />}
   </div>;
 }
 
@@ -224,62 +227,87 @@ function ImportModal({ rows, onClose, onDone }: { rows: Row[]; onClose: () => vo
   </div></div>;
 }
 
-function NewGalleryModal({ taken, onClose, onCreated }: { taken: string[]; onClose: () => void; onCreated: (row: Row) => void }) {
-  const [form, setForm] = useState({ title: "", company: "", contact: "", whatsapp: "", email: "", selectionLimit: "", rawSelectionLimit: "", previewFolderUrl: "", shootDate: "", kind: "PH" as ProjectKind, city: "", mapsUrl: "" });
+export const PROPERTY_TYPES = ["Villa", "Rumah", "Apartemen", "Hotel", "Kantor", "Restoran / Cafe", "Kost", "Lainnya"];
+/** Prefill for the new-project form, e.g. a date clicked on the calendar or an existing Google Calendar event. */
+export type NewProjectInit = { title?: string; shootDate?: string; hours?: number; mapsUrl?: string; notes?: string; account?: string };
+
+/** The one "Project baru" form, used from Projects, the dashboard, the bottom bar and Jadwal Shoot. */
+export function NewGalleryModal({ init = {}, onClose, onCreated }: { init?: NewProjectInit; onClose: () => void; onCreated: (row: Row) => void }) {
+  const [form, setForm] = useState({ title: init.title ?? "", company: "", contact: "", whatsapp: "", email: "", selectionLimit: "", rawSelectionLimit: "", previewFolderUrl: "", shootDate: init.shootDate ?? "", hours: init.hours ?? 2, kind: "PH" as ProjectKind, city: "", mapsUrl: init.mapsUrl ?? "", type: "", notes: init.notes ?? "" });
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [cloud] = useCloud(), [thread, setThread] = useState(true);
   const bot = !!cloud.keys.discord_bot, tname = threadName(form);
-  const [calAcct, setCalAcct] = useState(""), [toCal, setToCal] = useState(true);
-  useEffect(() => { defaultCalendarAccount().then(setCalAcct).catch(() => {}); }, []);
+  const [accounts, setAccounts] = useState<{ id: string; email: string; is_default: boolean }[]>([]), [calAcct, setCalAcct] = useState(init.account ?? "");
+  const [crew, setCrew] = useState<string[]>([]), [crewBook, setCrewBook] = useStored<string[]>("crewEmails", []);
+  useEffect(() => {
+    supabase.from("gcal_accounts").select("id, email, is_default").eq("workspace_id", readCloud().workspaceId ?? "").order("created_at").then(({ data }) => {
+      const list = data ?? []; setAccounts(list);
+      if (init.account === undefined) setCalAcct((list.find(a => a.is_default) ?? list[0])?.id ?? "");
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const invitee = clientGuest({ client: { email: form.email } } as Gallery)[0];
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [k]: e.target.value }));
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setForm(f => ({ ...f, [k]: e.target.value }));
   const create = async () => {
-    if (!form.title.trim()) return setError("Isi judul galeri.");
+    if (!form.title.trim()) return setError("Isi judul project.");
+    if (form.mapsUrl.trim() && !mapsLink(form.mapsUrl)) return setError("Link lokasi belum dikenali. Di Google Maps: pilih lokasi › Bagikan › Salin link.");
     setBusy(true); setError("");
     try {
-      const id = crypto.randomUUID();
-      let g = newGallery({ id, slug: uniqueSlug(slugify(form.title), taken), title: form.title.trim(), client: { company: form.company, contact: form.contact, whatsapp: form.whatsapp, email: form.email }, selectionLimit: Number(form.selectionLimit), rawSelectionLimit: Number(form.rawSelectionLimit), previewFolderUrl: form.previewFolderUrl.trim() });
-      if (form.shootDate) g = { ...g, shootDate: form.shootDate, plan: { source: "manual" } };
-      g = { ...g, kind: form.kind, ...(form.city.trim() ? { city: form.city.trim() } : {}), ...(mapsLink(form.mapsUrl) ? { mapsUrl: mapsLink(form.mapsUrl) } : {}) };
-      let warning = "";
-      if (g.previewFolderUrl) { try { g = withFolder(g, "preview", g.previewFolderUrl, await listSectioned(g.previewFolderUrl)); } catch (e) { warning = e instanceof Error ? e.message : String(e); } }
-      const { data, error } = await supabase.from("galleries").insert({ id, slug: g.slug, data: g, workspace_id: readCloud().workspaceId }).select("id, slug, data, updated_at").single();
-      if (error) throw new Error(error.message);
-      let row = data as Row;
+      const { data: slugs } = await supabase.from("galleries").select("slug");
+      const taken = (slugs ?? []).map(r => r.slug as string);
+      const plan = form.type || form.notes.trim() ? { propertyType: form.type || undefined, details: form.notes.trim() || undefined } : {};
+      let id = "", g: Gallery | null = null, warning = "", row: Row | null = null;
+      for (let attempt = 0; attempt < 4 && !row; attempt++) {
+        id = crypto.randomUUID();
+        g = newGallery({ id, slug: uniqueSlug(slugify(form.title), taken), title: form.title.trim(), client: { company: form.company, contact: form.contact, whatsapp: form.whatsapp, email: form.email }, selectionLimit: Number(form.selectionLimit), rawSelectionLimit: Number(form.rawSelectionLimit), previewFolderUrl: form.previewFolderUrl.trim() });
+        if (form.shootDate || plan.propertyType || plan.details) g = { ...g, ...(form.shootDate ? { shootDate: form.shootDate } : {}), plan: { source: "manual", ...plan } };
+        g = { ...g, kind: form.kind, ...(form.city.trim() ? { city: form.city.trim() } : {}), ...(mapsLink(form.mapsUrl) ? { mapsUrl: mapsLink(form.mapsUrl) } : {}) };
+        if (attempt === 0 && g.previewFolderUrl) { try { g = withFolder(g, "preview", g.previewFolderUrl, await listSectioned(g.previewFolderUrl)); } catch (e) { warning = e instanceof Error ? e.message : String(e); } }
+        const { data, error } = await supabase.from("galleries").insert({ id, slug: g.slug, data: g, workspace_id: readCloud().workspaceId }).select("id, slug, data, updated_at").single();
+        if (!error) row = data as Row;
+        else if (/duplicate/i.test(error.message)) taken.push(g.slug); // permalink used by another workspace: try the next suffix
+        else throw new Error(error.message);
+      }
+      if (!row || !g) throw new Error("Gagal membuat permalink unik. Coba lagi.");
       if (bot && thread && tname) {
         try { const { discord } = await callServer<{ discord: DiscordThread }>("discord.thread.create", { rowId: id }); row = { ...row, data: { ...row.data, discord } }; }
         catch (e) { warning ||= `thread Discord belum dibuat (${e instanceof Error ? e.message : e}) — coba lagi dari halaman project`; }
       }
+      if (crew.length) setCrewBook(b => [...new Set([...crew, ...b])].slice(0, 20));
       let calWarn = "";
-      if (calAcct && toCal && g.shootDate) { try { await pushShoot(row, calAcct, { guests: clientGuest(row.data) }); } catch (e) { calWarn = ` Belum masuk Google Calendar (${e instanceof Error ? e.message : e}) — coba lagi dari Jadwal Shoot.`; } }
-      notify((warning ? `Galeri dibuat, tapi foto belum termuat: ${warning}` : `Galeri dibuat${g.previewPhotos.length ? ` dengan ${g.previewPhotos.length} foto` : ""}.`) + calWarn);
+      if (calAcct && g.shootDate) { try { await pushShoot(row, calAcct, { hours: form.hours, guests: [...new Set([...clientGuest(row.data), ...crew])] }); } catch (e) { calWarn = ` Belum masuk Google Calendar (${e instanceof Error ? e.message : e}) — coba lagi dari Jadwal Shoot.`; } }
+      notify((warning ? `Project dibuat, tapi foto belum termuat: ${warning}` : `Project dibuat${g.previewPhotos.length ? ` dengan ${g.previewPhotos.length} foto` : ""}.`) + calWarn);
       onCreated(row);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
-  return <div className="modal-backdrop" onClick={onClose}><div className="quick-modal cp-modal" role="dialog" aria-label="Galeri baru" onClick={e => e.stopPropagation()}>
+  return <div className="modal-backdrop" onClick={onClose}><div className="quick-modal cp-modal" role="dialog" aria-label="Project baru" onClick={e => e.stopPropagation()}>
     <button className="modal-close" onClick={onClose} aria-label="Tutup"><X size={18} /></button>
-    <div className="cp-modal-head"><span className="modal-icon"><Images size={21} /></span><div><h2>Project baru</h2><p>Klien membuka link galeri, memilih foto, lalu me-review hasil edit. Foto tetap di Google Drive.</p></div></div>
+    <div className="cp-modal-head"><span className="modal-icon"><Images size={21} /></span><div><h2>Project baru</h2><p>Jadi project di Projects, jadwal di Jadwal Shoot{accounts.length ? " dan Google Calendar" : ""}. Klien membuka link galeri, memilih foto, lalu me-review hasil edit.</p></div></div>
     <div className="cp-form">
-      <div className="settings-field full"><label htmlFor="g-title">Judul galeri *</label><input id="g-title" value={form.title} onChange={set("title")} placeholder="mis. Villa Ubud" /></div>
+      <div className="settings-field full"><label htmlFor="g-title">Judul project / properti *</label><input id="g-title" autoFocus value={form.title} onChange={set("title")} placeholder="mis. Villa Ubud" /></div>
       <div className="settings-field"><label htmlFor="g-company">Perusahaan klien</label><input id="g-company" value={form.company} onChange={set("company")} /></div>
       <div className="settings-field"><label htmlFor="g-contact">Nama PIC</label><input id="g-contact" value={form.contact} onChange={set("contact")} /></div>
-      <div className="settings-field"><label htmlFor="g-wa">WhatsApp</label><input id="g-wa" value={form.whatsapp} onChange={set("whatsapp")} placeholder="+62 …" /></div>
-      <div className="settings-field"><label htmlFor="g-email">Email</label><input id="g-email" value={form.email} onChange={set("email")} /></div>
-      <div className="settings-field full"><label htmlFor="g-shoot">Jadwal shoot (opsional)</label><input id="g-shoot" type="datetime-local" value={form.shootDate} onChange={set("shootDate")} /><small className="dl-hint">Muncul di Jadwal Shoot dan dashboard. Rencana dari Photo Planner mengisi ini otomatis.</small></div>
-      {calAcct && form.shootDate && <label className="settings-field full dl-thread-opt"><span><input type="checkbox" checked={toCal} onChange={e => setToCal(e.target.checked)} /> <b>Masukkan ke Google Calendar</b></span>
-        <small className="dl-hint">{invitee ? <>Undangan dikirim ke <code>{invitee}</code></> : "Isi email klien agar klien ikut diundang."}</small></label>}
+      <div className="settings-field"><label htmlFor="g-wa">WhatsApp</label><input id="g-wa" value={form.whatsapp} inputMode="tel" onChange={set("whatsapp")} placeholder="+62 …" /></div>
+      <div className="settings-field"><label htmlFor="g-email">Email klien</label><input id="g-email" type="email" value={form.email} onChange={set("email")} /></div>
+      <div className="settings-field"><label htmlFor="g-shoot">Jadwal shoot</label><input id="g-shoot" type="datetime-local" value={form.shootDate} onChange={set("shootDate")} /></div>
+      <div className="settings-field"><label htmlFor="g-hours">Durasi (jam)</label><input id="g-hours" type="number" min={0.5} max={12} step={0.5} value={form.hours} onChange={e => setForm(f => ({ ...f, hours: Number(e.target.value) || 2 }))} /></div>
+      {accounts.length > 0 && form.shootDate && <>
+        <div className="settings-field"><label htmlFor="g-cal">Simpan ke Google Calendar</label><select id="g-cal" value={calAcct} onChange={e => setCalAcct(e.target.value)}><option value="">Jangan simpan ke Calendar</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.email}</option>)}</select>
+          <small className="dl-hint">{!calAcct ? "Tidak dibuat event." : invitee ? <>Undangan dikirim ke <code>{invitee}</code>{crew.length ? ` + ${crew.length} tim` : ""}</> : "Isi email klien agar klien ikut diundang."}</small></div>
+        <div className="settings-field"><label>Email fotografer / tim</label><EmailChips value={crew} onChange={setCrew} placeholder="fotografer@email.com" suggestions={crewBook} /></div>
+      </>}
       <KindCity kind={form.kind} city={form.city} maps={form.mapsUrl} onKind={kind => setForm(f => ({ ...f, kind }))} onCity={city => setForm(f => ({ ...f, city }))} onMaps={mapsUrl => setForm(f => ({ ...f, mapsUrl }))} />
       {bot && <label className="settings-field full dl-thread-opt"><span><input type="checkbox" checked={thread} onChange={e => setThread(e.target.checked)} /> <b>Buat thread Discord otomatis</b></span>
         <small className="dl-hint">{tname ? <>Nama thread: <code>{tname}</code></> : "Isi jadwal shoot dulu — thread dibuat di channel bulan shoot."}</small></label>}
       <div className="settings-field"><label htmlFor="g-limit">Kuota foto Edit</label><input id="g-limit" type="number" min="0" value={form.selectionLimit} onChange={set("selectionLimit")} placeholder="mis. 30 (0 = tanpa batas)" /></div>
       <div className="settings-field"><label htmlFor="g-raw">Kuota foto RAW</label><input id="g-raw" type="number" min="0" value={form.rawSelectionLimit} onChange={set("rawSelectionLimit")} placeholder="0 = tanpa tahap RAW" /></div>
-      <div className="settings-field full"><label htmlFor="g-folder">Folder Google Drive — foto preview</label><input id="g-folder" value={form.previewFolderUrl} onChange={set("previewFolderUrl")} placeholder="https://drive.google.com/drive/folders/…" /><small className="dl-hint">Bagikan folder sebagai “Siapa saja yang memiliki link”. Sub-folder (mis. “Kamar 1”, “Lobby”) tampil sebagai bagian. Bisa juga diisi nanti.</small></div>
+      <div className="settings-field"><label htmlFor="g-type">Tipe properti</label><select id="g-type" value={form.type} onChange={set("type")}><option value="">—</option>{PROPERTY_TYPES.map(t => <option key={t}>{t}</option>)}</select></div>
+      <div className="settings-field"><label htmlFor="g-folder">Folder Google Drive — preview</label><input id="g-folder" value={form.previewFolderUrl} onChange={set("previewFolderUrl")} placeholder="https://drive.google.com/drive/folders/…" /><small className="dl-hint">Bagikan sebagai “Siapa saja yang memiliki link”. Bisa diisi nanti.</small></div>
+      <div className="settings-field full"><label htmlFor="g-notes">Catatan / brief singkat</label><textarea id="g-notes" rows={3} value={form.notes} onChange={set("notes")} placeholder="Area: living, kamar, pool. Golden hour untuk eksterior." /></div>
     </div>
     {error && <p className="x-error">{error}</p>}
-    <div className="cp-modal-actions"><button className="outline-button" onClick={onClose}>Batal</button><button className="primary-button" onClick={create} disabled={busy}>{busy ? "Membuat…" : "Buat galeri"}</button></div>
+    <div className="cp-modal-actions"><button className="outline-button" onClick={onClose}>Batal</button><button className="primary-button" onClick={create} disabled={busy}>{busy ? "Membuat…" : "Buat project"}</button></div>
   </div></div>;
 }
-
 
 const FOLDERS: Record<FolderType, { label: string; hint: string; key: "previewFolderUrl" | "draftFolderUrl" | "revisionFolderUrl" | "finalFolderUrl" }> = {
   preview: { label: "Foto preview", key: "previewFolderUrl", hint: "Foto yang dipilih klien. Sub-folder (sampai 3 tingkat) tampil sebagai bagian. Memuat ulang tidak menghapus pilihan dan catatan klien." },
@@ -320,7 +348,7 @@ function KindCity({ kind, city, maps, onKind, onCity, onMaps }: { kind: ProjectK
   return <>
     <div className="settings-field"><label>Jenis project</label><div className="f-chips dl-kinds">{PROJECT_KINDS.map(k => <button type="button" key={k} className={kind === k ? "active" : ""} onClick={() => onKind(k)} title={KIND_LABEL[k]}>{k}</button>)}</div><small className="dl-hint">{KIND_LABEL[kind]}</small></div>
     <div className="settings-field"><label htmlFor="g-city">Kota shoot</label><input id="g-city" list="dl-cities" value={city} onChange={e => onCity(e.target.value)} placeholder="mis. Bogor" /><datalist id="dl-cities">{CITIES.map(c => <option key={c} value={c} />)}</datalist><small className="dl-hint">{city.trim() ? <>Kode kota: <b>{cityCode(city)}</b></> : "Kode 3 huruf dibuat otomatis (Bogor → BGR)."}</small></div>
-    <div className="settings-field full"><label htmlFor="g-maps">Lokasi Google Maps</label><input id="g-maps" value={maps} onChange={e => onMaps(e.target.value)} placeholder="https://maps.app.goo.gl/…" /><small className="dl-hint">{maps.trim() && !mapsLink(maps) ? "Bukan link Google Maps — di Maps: pilih lokasi → Bagikan → Salin link." : "Tampil di notif Discord, halaman klien, dan Google Calendar."}</small></div>
+    <div className="settings-field full"><label htmlFor="g-maps">Lokasi Google Maps</label><input id="g-maps" value={maps} onChange={e => onMaps(e.target.value)} placeholder="https://maps.app.goo.gl/…" /><small className="dl-hint">{maps.trim() && !mapsLink(maps) ? "Link belum dikenali — di Google Maps: pilih lokasi → Bagikan → Salin link." : "Tampil di notif Discord, halaman klien, dan Google Calendar."}</small></div>
   </>;
 }
 
@@ -356,6 +384,7 @@ function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; 
   const moved = !!form.shootDate && form.shootDate !== (g.shootDate?.slice(0, 16) ?? "");
   const f = (k: keyof typeof form, label: string, type = "text") => <div className="settings-field"><label htmlFor={`e-${k}`}>{label}</label><input id={`e-${k}`} type={type} value={form[k]} onChange={e => setForm(x => ({ ...x, [k]: e.target.value }))} /></div>;
   const save = async () => {
+    if (form.mapsUrl.trim() && !mapsLink(form.mapsUrl)) return notify("Link lokasi belum dikenali, jadi belum disimpan. Di Google Maps: pilih lokasi › Bagikan › Salin link.");
     setBusy(true);
     const next: Gallery = { ...g, title: form.title.trim() || g.title, slug: slugify(form.slug || form.title), client: { company: form.company, contact: form.contact, whatsapp: form.whatsapp, email: form.email }, selectionLimit: Math.max(0, Number(form.selectionLimit) || 0), rawSelectionLimit: Math.max(0, Number(form.rawSelectionLimit) || 0), selectByDate: form.selectByDate, feedbackByDate: form.feedbackByDate, downloadExpiry: form.downloadExpiry, shootDate: form.shootDate || undefined, kind: form.kind as ProjectKind, city: form.city.trim() || undefined, mapsUrl: mapsLink(form.mapsUrl) || undefined };
     const name = g.discord && threadName(next);
@@ -703,4 +732,23 @@ function AddonPriceModal({ onClose }: { onClose: () => void }) {
       <button className="primary-button" onClick={save}><Check size={15} /> Simpan</button>
     </div>
   </div></div>;
+}
+
+/** Email input that turns each address into a removable chip. */
+export function EmailChips({ value, onChange, placeholder, suggestions = [] }: { value: string[]; onChange: (v: string[]) => void; placeholder: string; suggestions?: string[] }) {
+  const [draft, setDraft] = useState("");
+  const add = (raw: string) => {
+    const parts = raw.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+    const bad = parts.filter(x => !isEmail(x));
+    if (bad.length) notify(`Email belum valid: ${bad.join(", ")}`);
+    const next = [...new Set([...value, ...parts.filter(isEmail)])];
+    if (next.length !== value.length) onChange(next);
+    setDraft(bad.join(" "));
+  };
+  const left = suggestions.filter(x => !value.includes(x)).slice(0, 4);
+  return <div className="sc-emails">
+    <div className="cx-chipsel">{value.map(e => <button type="button" key={e} className="active" onClick={() => onChange(value.filter(x => x !== e))} aria-label={`Hapus ${e}`}>{e} <X size={12} /></button>)}
+      <input type="email" value={draft} placeholder={value.length ? "+ email lain" : placeholder} autoComplete="off" onChange={e => { const v = e.target.value; if (/[\s,;]$/.test(v)) add(v); else setDraft(v); }} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (draft.trim()) add(draft); } if (e.key === "Backspace" && !draft && value.length) onChange(value.slice(0, -1)); }} onBlur={() => draft.trim() && add(draft)} onPaste={e => { const t = e.clipboardData.getData("text"); if (/[\s,;]/.test(t.trim())) { e.preventDefault(); add(t); } }} /></div>
+    {left.length > 0 && <div className="sc-suggest">{left.map(x => <button type="button" key={x} onClick={() => onChange([...value, x])}><Plus size={11} /> {x}</button>)}</div>}
+  </div>;
 }
