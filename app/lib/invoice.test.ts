@@ -87,20 +87,24 @@ test("discount by percent or rupiah lowers the total, DP and doc; list price onl
   assert.equal(doc.lines[0].listPrice, 2000000); assert.equal(doc.lines[1].listPrice, undefined);
 });
 
-test("midtrans: order id round-trips, paid statuses, sandbox hosts, repeated notifications recorded once", async () => {
+test("doku: invoice number round-trips, signature matches DOKU's recipe, repeated notifications recorded once", async () => {
   const m = await import("../../supabase/functions/gallery/invoice.ts");
-  const row = "0b6f1c2e-3a4d-4e5f-8a9b-0c1d2e3f4a5b", id = m.midtransOrder(row, "final", new Date("2026-12-11T00:00:00Z"));
-  assert.ok(id.length <= 50);
-  assert.deepEqual(m.parseMidtransOrder(id), { rowId: row, stage: "final" });
-  assert.equal(m.parseMidtransOrder("payment_notif_test_G123"), null);
-  assert.equal(m.midtransPaid({ transaction_status: "settlement" }), true);
-  assert.equal(m.midtransPaid({ transaction_status: "capture", fraud_status: "challenge" }), false);
-  assert.equal(m.midtransPaid({ transaction_status: "pending" }), false);
-  assert.equal(m.midtransHosts("SB-Mid-server-abc").api, "https://api.sandbox.midtrans.com");
-  assert.equal(m.midtransHosts("Mid-server-abc").snap, "https://app.midtrans.com");
+  const row = "0b6f1c2e-3a4d-4e5f-8a9b-0c1d2e3f4a5b", id = m.dokuOrder(row, "final", new Date("2026-12-11T00:00:00Z"));
+  assert.ok(id.length <= 30 && /^[0-9A-Za-z]+$/.test(id));
+  assert.deepEqual(m.parseDokuOrder(id), { prefix: "0b6f1c2e3a4d", stage: "final" });
+  assert.deepEqual(m.parseDokuOrder(m.dokuOrder(row, "dp", new Date()))?.stage, "dp");
+  assert.equal(m.parseDokuOrder("INV-20210231-0001"), null);
+  assert.equal(m.dokuHost(true), "https://api-sandbox.doku.com");
+  // Same inputs through Node's own HMAC/SHA-256, built the way DOKU documents it.
+  const { createHash, createHmac } = await import("node:crypto");
+  const body = '{"order":{"amount":20000}}', h = { clientId: "BRN-0001-1", requestId: "r1", timestamp: "2026-12-11T00:00:00Z", target: "/checkout/v1/payment" };
+  const digest = createHash("sha256").update(body).digest("base64");
+  const want = "HMACSHA256=" + createHmac("sha256", "SK-secret").update(`Client-Id:BRN-0001-1\nRequest-Id:r1\nRequest-Timestamp:2026-12-11T00:00:00Z\nRequest-Target:/checkout/v1/payment\nDigest:${digest}`).digest("base64");
+  assert.equal(await m.dokuSign({ ...h, body }, "SK-secret"), want);
+  assert.equal(await m.dokuSign(h, "SK-secret"), "HMACSHA256=" + createHmac("sha256", "SK-secret").update("Client-Id:BRN-0001-1\nRequest-Id:r1\nRequest-Timestamp:2026-12-11T00:00:00Z\nRequest-Target:/checkout/v1/payment").digest("base64"));
   const s = { dp: { amount: 500000, issuedAt: "x" }, payments: [] } as never;
   const r = m.onlinePaid(s, "dp", id, 500000, new Date())!;
-  assert.deepEqual([r.payment.method, r.payment.status, r.payment.amount], ["midtrans", "paid", 500000]);
+  assert.deepEqual([r.payment.method, r.payment.status, r.payment.amount], ["doku", "paid", 500000]);
   assert.equal(m.onlinePaid(r.state, "dp", id, 500000, new Date()), null);
   assert.throws(() => m.onlinePaid(s, "final", id, 1, new Date()), /belum terbit/);
 });

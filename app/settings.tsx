@@ -13,6 +13,7 @@ import { useTheme, type ThemeChoice } from "./lib/theme";
 import { costIdr, rupiah } from "./lib/logic";
 import { useCallLog, useSettings, useStored } from "./lib/store";
 import { BillingSettingsForm } from "./invoice";
+import { DOKU_SANDBOX_KEY } from "../supabase/functions/gallery/invoice";
 import { NotificationsTab } from "./notif-settings";
 import { BackupTab } from "./backup-settings";
 import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions } from "../supabase/functions/gallery/delivery";
@@ -108,7 +109,7 @@ function WorkspaceTab({ go }: { go: (t: Tab) => void }) {
       <h3 className="sx-h">AI &amp; biaya</h3>
       <button className="sx-sum" onClick={() => go("AI & Models")}><span><small>Bulan ini</small><b>{rupiah(usage.idr)}</b><em>{usage.calls} panggilan</em></span><span><small>Batas per bulan</small><b>{settings.budgetIdr ? rupiah(settings.budgetIdr) : "Tanpa batas"}</b><em>{settings.budgetIdr ? `terpakai ${percent}%` : "—"}</em></span></button>
       <h3 className="sx-h">Integrasi</h3>
-      <div className="sx-list">{[["Anthropic (Claude)", "Semua fitur AI", !!keys.anthropic, "AI & Models"], ["Google Drive", "Asset Library", !!keys.google, "Integrasi"], ["Google Calendar", "Jadwal Shoot", !!(keys.google_client_id && keys.google_client_secret), "Integrasi"], ["Meta / Instagram", "Auto DM, Bedah Akun", !!(keys.meta_token && keys.ig_user_id), "Integrasi"], ["WhatsApp (Fonnte)", "Kirim WA ke klien", !!keys.fonnte, "Integrasi"], ["Midtrans", "Pembayaran online klien", !!keys.midtrans_server, "Integrasi"]].map(([t, s, on, to]) =>
+      <div className="sx-list">{[["Anthropic (Claude)", "Semua fitur AI", !!keys.anthropic, "AI & Models"], ["Google Drive", "Asset Library", !!keys.google, "Integrasi"], ["Google Calendar", "Jadwal Shoot", !!(keys.google_client_id && keys.google_client_secret), "Integrasi"], ["Meta / Instagram", "Auto DM, Bedah Akun", !!(keys.meta_token && keys.ig_user_id), "Integrasi"], ["WhatsApp (Fonnte)", "Kirim WA ke klien", !!keys.fonnte, "Integrasi"], ["DOKU", "Pembayaran online klien", !!keys.doku_client && !!keys.doku_secret, "Integrasi"]].map(([t, s, on, to]) =>
         <button key={t as string} className="sx-row" onClick={() => go(to as Tab)}><span className="sx-x"><b>{t as string}</b><small>{s as string}</small></span><Ok on={on as boolean} /></button>)}</div>
     </>}
   </>;
@@ -224,8 +225,10 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
       <Group icon={<MessageCircle size={17} />} title="WhatsApp (Fonnte)" sub="Kirim pesan ke klien sekali klik" status={<Ok on={!!k.fonnte} />}>
         <KeyField id="fonnte" label="TOKEN FONNTE" server="fonnte" placeholder="Token device dari fonnte.com" local="" setLocal={() => {}} hint="Daftar di fonnte.com › Device › tambah nomor › scan QR dari WhatsApp di HP › salin Token. Setelah tersimpan, tombol Kirim WA di project dan di notif Discord langsung mengirim pesan ke klien (preview, draft, final) dari nomor itu, tanpa membuka WhatsApp." />
       </Group>
-      <Group icon={<Receipt size={17} />} title="Pembayaran online (Midtrans)" sub="QRIS, VA bank, e-wallet & kartu di halaman klien" status={<Ok on={!!k.midtrans_server} />}>
-        <KeyField id="midtrans" label="SERVER KEY MIDTRANS" server="midtrans_server" placeholder="Mid-server-… atau SB-Mid-server-…" local="" setLocal={() => {}} hint={<>Dashboard Midtrans › Settings › Access Keys › salin <b>Server Key</b>. Key yang diawali SB- memakai mode Sandbox (uji coba, tanpa uang sungguhan). Lalu di Settings › Payment › Notification URL isi:<br /><code>https://ojfezodyjvlzexxqbgak.supabase.co/functions/v1/gallery</code><br />Setelah itu klien melihat tombol “Bayar online” di invoice, dan pembayaran yang berhasil langsung tercatat lunas.</>} />
+      <Group icon={<Receipt size={17} />} title="Pembayaran online (DOKU)" sub="QRIS, VA bank, e-wallet & kartu di halaman klien" status={<Ok on={!!k.doku_client && !!k.doku_secret} />}>
+        <KeyField id="doku-client" label="CLIENT ID DOKU" server="doku_client" placeholder="BRN-…" local="" setLocal={() => {}} hint="DOKU Dashboard › Integration › API Keys › salin Client ID." />
+        <KeyField id="doku-secret" label="SECRET KEY DOKU" server="doku_secret" placeholder="SK-…" local="" setLocal={() => {}} hint={<>Dari halaman yang sama, salin <b>Secret Key</b>. Lalu di DOKU Dashboard › Integration › Notification, isi <b>Notification URL</b> untuk DOKU Checkout dengan:<br /><code>https://ojfezodyjvlzexxqbgak.supabase.co/functions/v1/gallery</code><br />Setelah itu klien melihat tombol “Bayar online” di invoice, dan pembayaran yang berhasil langsung tercatat lunas.</>} />
+        <DokuMode />
       </Group>
       <Group icon={<Receipt size={17} />} title="Invoice & Pembayaran" sub="Kop invoice, rekening, nomor invoice, konfirmasi dari Discord">
         <BillingSettingsForm />
@@ -307,4 +310,10 @@ function DiscordTest() {
     setBusy(true);
     try { await callServer("discord.test"); notify("Pesan tes terkirim — cek channel Discord Anda."); } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }}><Bell size={15} /> {busy ? "Mengirim…" : "Kirim pesan tes"}</button></div>;
+}
+
+/** Sandbox keys only work against DOKU's sandbox API, so the mode must match the account the keys came from. */
+function DokuMode() {
+  const [sandbox, setSandbox] = useStored(DOKU_SANDBOX_KEY, false);
+  return <div className="settings-option-row"><div><b>Mode sandbox (uji coba)</b><small>Nyalakan kalau Client ID dan Secret Key diambil dari akun sandbox DOKU (sandbox.doku.com). Matikan untuk akun production.</small></div><Toggle checked={sandbox} onChange={setSandbox} /></div>;
 }
