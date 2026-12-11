@@ -227,7 +227,7 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
       </Group>
       <Group icon={<Receipt size={17} />} title="Pembayaran online (DOKU)" sub="QRIS, VA bank, e-wallet & kartu di halaman klien" status={<Ok on={!!k.doku_client && !!k.doku_secret} />}>
         <KeyField id="doku-client" label="CLIENT ID DOKU" server="doku_client" placeholder="BRN-…" local="" setLocal={() => {}} hint="Kode BRN-… di bawah nama bisnis (pojok kiri atas dashboard.doku.com) — klik ikon salin di sebelahnya." />
-        <KeyField id="doku-secret" label="SECRET KEY DOKU" server="doku_secret" placeholder="SK-…" local="" setLocal={() => {}} hint={<>Dari halaman yang sama, salin <b>Secret Key</b>. Lalu isi <b>Notification URL</b> untuk DOKU Checkout di dashboard DOKU dengan:<br /><code>https://ojfezodyjvlzexxqbgak.supabase.co/functions/v1/gallery</code><br />Setelah itu klien melihat tombol “Bayar online” di invoice, dan pembayaran yang berhasil langsung tercatat lunas.</>} />
+        <KeyField id="doku-secret" label="SECRET KEY DOKU" server="doku_secret" placeholder="SK-…" local="" setLocal={() => {}} hint={<>Dashboard DOKU › Integrations › Checkout (atau Settings) › salin <b>Secret Key</b>. Notification URL tidak perlu diatur di dashboard DOKU: sistem mengirimkannya otomatis di setiap transaksi. Setelah tersimpan, klien melihat tombol “Bayar online” di invoice, dan pembayaran yang berhasil langsung tercatat lunas.</>} />
         <DokuMode />
       </Group>
       <Group icon={<Receipt size={17} />} title="Invoice & Pembayaran" sub="Kop invoice, rekening, nomor invoice, konfirmasi dari Discord">

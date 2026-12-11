@@ -140,6 +140,8 @@ Deno.serve(async req => {
       const res = await dokuCall(d, "/checkout/v1/payment", {
         order: { amount, invoice_number: dokuOrder(row.id, stage, new Date()), callback_url: back, callback_url_result: back, auto_redirect: true, line_items: [{ id: stage, name: `${stage === "dp" ? "DP" : "Pelunasan"} ${inv!.data.number}`.slice(0, 50), price: amount, quantity: 1 }] },
         payment: { payment_due_date: 1440 },
+        // Per-transaction notification URL, so nothing has to be set in the DOKU dashboard.
+        additional_info: { override_notification_url: `${SB}/functions/v1/gallery` },
         customer: { name: String(c.contact || c.company || "Klien").slice(0, 50), ...(c.email ? { email: c.email } : {}), ...(c.whatsapp ? { phone: String(c.whatsapp).replace(/[^\d]/g, "").replace(/^0/, "62").slice(0, 16) } : {}) }
       });
       const url = res.data?.response?.payment?.url;
