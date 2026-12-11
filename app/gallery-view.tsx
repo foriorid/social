@@ -308,7 +308,7 @@ function InvoiceCard({ inv, shoot, pay, notify }: { inv: ClientInvoice; shoot: s
     catch (e) { notify(e instanceof Error ? e.message : String(e)); }
     setBusy(false); if (file.current) file.current.value = "";
   };
-  // Midtrans' page (QRIS, VA, e-wallet, card); it returns here and the payment shows once Midtrans confirms it.
+  // DOKU's checkout page (QRIS, VA, e-wallet, card); it returns here and the payment shows once DOKU confirms it.
   const payOnline = async () => {
     setBusy(true);
     try { const { data, error } = await supabase.functions.invoke("gallery", { body: { slug: slugFromLocation(), action: "pay-online" } }); if (error || !data?.url) throw new Error((await (error as { context?: Response })?.context?.json().catch(() => null))?.error ?? "Halaman pembayaran gagal dibuka. Coba lagi."); window.location.href = data.url; }

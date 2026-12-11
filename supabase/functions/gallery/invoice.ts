@@ -17,7 +17,7 @@ export type InvoiceData = {
 export type PayStage = "dp" | "final";
 export type PayStatus = "review" | "paid" | "rejected";
 export type Payment = {
-  id: string; stage: PayStage; amount: number; method: "manual" | "midtrans" | "admin"; status: PayStatus; at: string;
+  id: string; stage: PayStage; amount: number; method: "manual" | "doku" | "admin"; status: PayStatus; at: string;
   /** Storage path of the transfer receipt (never sent to the client). */ proof?: string; proofName?: string;
   decidedAt?: string; by?: string; reason?: string;
 };
@@ -122,22 +122,32 @@ export function markPaid(inv: InvoiceData, s: InvoiceState, g: Billed, stage: Pa
   return { state: { ...s, payments: [...s.payments, payment] }, payment };
 }
 
-/* ---------- Midtrans (Snap): the client pays online, Midtrans calls back, the payment is recorded as paid ---------- */
-/** Order id that carries the project and stage: <row id without dashes>-<dp|final>-<time base36> (Midtrans allows 50 chars). */
-export const midtransOrder = (rowId: string, stage: PayStage, now: Date) => `${rowId.replace(/-/g, "")}-${stage}-${now.getTime().toString(36)}`;
-export function parseMidtransOrder(id: string): { rowId: string; stage: PayStage } | null {
-  const m = /^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})-(dp|final)-[0-9a-z]{1,12}$/.exec(String(id ?? ""));
-  return m ? { rowId: `${m[1]}-${m[2]}-${m[3]}-${m[4]}-${m[5]}`, stage: m[6] as PayStage } : null;
+/* ---------- DOKU Checkout: the client pays online, DOKU calls back, the payment is recorded as paid ---------- */
+/** app_state key: true while the workspace uses DOKU's sandbox (test) account. */
+export const DOKU_SANDBOX_KEY = "dokuSandbox";
+/**
+ * Invoice number DOKU shows and sends back: <first 12 hex of the project id><D|F><time base36>.
+ * Letters and digits only, 21 chars: DOKU allows 30 when card payments are on, no symbols for some channels.
+ */
+export const dokuOrder = (rowId: string, stage: PayStage, now: Date) => `${rowId.replace(/-/g, "").slice(0, 12)}${stage === "dp" ? "D" : "F"}${now.getTime().toString(36)}`;
+export function parseDokuOrder(id: string): { prefix: string; stage: PayStage } | null {
+  const m = /^([0-9a-f]{12})([DF])[0-9a-z]{6,10}$/.exec(String(id ?? ""));
+  return m ? { prefix: m[1], stage: m[2] === "D" ? "dp" : "final" } : null;
 }
-/** Sandbox server keys start with "SB-"; the same key decides which Midtrans hosts are used. */
-export const midtransHosts = (serverKey: string) => serverKey.startsWith("SB-") ? { snap: "https://app.sandbox.midtrans.com", api: "https://api.sandbox.midtrans.com" } : { snap: "https://app.midtrans.com", api: "https://api.midtrans.com" };
-/** Midtrans' word for money received (card payments must also pass the fraud check). */
-export const midtransPaid = (st: { transaction_status?: string; fraud_status?: string }) => st.transaction_status === "settlement" || (st.transaction_status === "capture" && (st.fraud_status ?? "accept") === "accept");
-/** Records an online payment; null when this order was already recorded (Midtrans repeats notifications). */
+export const dokuHost = (sandbox: boolean) => sandbox ? "https://api-sandbox.doku.com" : "https://api.doku.com";
+/** DOKU's request/notification signature (HMAC-SHA256 over the headers; Digest only when there is a body). */
+export async function dokuSign(h: { clientId: string; requestId: string; timestamp: string; target: string; body?: string }, secretKey: string) {
+  const enc = new TextEncoder(), b64 = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b)));
+  const lines = [`Client-Id:${h.clientId}`, `Request-Id:${h.requestId}`, `Request-Timestamp:${h.timestamp}`, `Request-Target:${h.target}`];
+  if (h.body) lines.push(`Digest:${b64(await crypto.subtle.digest("SHA-256", enc.encode(h.body)))}`);
+  const key = await crypto.subtle.importKey("raw", enc.encode(secretKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return `HMACSHA256=${b64(await crypto.subtle.sign("HMAC", key, enc.encode(lines.join("\n"))))}`;
+}
+/** Records an online payment; null when this order was already recorded (DOKU can repeat notifications). */
 export function onlinePaid(s: InvoiceState, stage: PayStage, orderId: string, amount: number, now: Date): { state: InvoiceState; payment: Payment } | null {
   if (s.payments.some(p => p.id === orderId)) return null;
   if (!(stage === "dp" ? s.dp : s.final)) throw new InvoiceError("input", "Tagihan ini belum terbit.");
-  const at = now.toISOString(), payment: Payment = { id: orderId, stage, amount: Math.round(amount), method: "midtrans", status: "paid", at, decidedAt: at, by: "Midtrans" };
+  const at = now.toISOString(), payment: Payment = { id: orderId, stage, amount: Math.round(amount), method: "doku", status: "paid", at, decidedAt: at, by: "DOKU" };
   return { state: { ...s, payments: [...s.payments, payment] }, payment };
 }
 
@@ -146,7 +156,7 @@ export type ClientInvoice = Omit<InvoiceData, "items"> & {
   lines: { title: string; desc?: string; qty: number; price: number; listPrice?: number }[]; subtotal: number; discountAmount: number; total: number;
   dp: { amount: number; issuedAt: string; paid: boolean } | null; final: { issuedAt: string; due: number; paid: boolean } | null;
   open: PayStage | null; due: number; review: boolean; rejected: string | null;
-  /** The workspace takes online payments (Midtrans); set by the gallery function. */ online?: boolean;
+  /** The workspace takes online payments (DOKU); set by the gallery function. */ online?: boolean;
   payments: { stage: PayStage; amount: number; status: PayStatus; at: string; decidedAt?: string; method: Payment["method"] }[];
   billing: Pick<BillingSettings, "company" | "address" | "contact" | "bank" | "account" | "accountName" | "terms" | "signature">;
 };
