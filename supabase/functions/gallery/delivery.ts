@@ -36,6 +36,70 @@ export function addonValue(packages: AddonPackage[]): { perPhoto: number; savePc
   return per.map(x => ({ perPhoto: Math.round(x), savePct: top > 0 ? Math.floor((1 - x / top) * 100) : 0, best: packages.length > 1 && lowCount === 1 && x === low && x < top }));
 }
 
+/* ---------- Edit turnaround: standard working days per package size, plus paid priority options ---------- */
+/** A package size: up to `photos` edited photos take `minDays`–`maxDays` working days. */
+export type EditTier = { name: string; photos: number; minDays: number; maxDays: number };
+/** A paid priority option: done `days` working days after it is taken (0 = same day). prices[i] is for tiers[i]; null = not offered there. */
+export type RushOption = { id: string; name: string; desc: string; days: number; prices: (number | null)[] };
+export type Turnaround = { tiers: EditTier[]; rush: RushOption[]; holidays: string[] };
+/** app_state key (Projects › Durasi edit). */
+export const TURNAROUND_KEY = "editTurnaround";
+export const TURNAROUND: Turnaround = {
+  tiers: [{ name: "Basic", photos: 10, minDays: 5, maxDays: 7 }, { name: "Pro", photos: 15, minDays: 7, maxDays: 10 }, { name: "Max", photos: 25, minDays: 7, maxDays: 10 }, { name: "Ultra", photos: 40, minDays: 7, maxDays: 10 }],
+  // No prices until the owner sets them: an option without a price is not offered.
+  rush: [
+    { id: "sameday", name: "Same day edit", desc: "Selesai di hari yang sama", days: 0, prices: [null, null, null, null] },
+    { id: "nextday", name: "Next day edit", desc: "Selesai 1×24 jam", days: 1, prices: [null, null, null, null] },
+    { id: "express", name: "Express", desc: "Selesai dalam 2 hari kerja", days: 2, prices: [null, null, null, null] }
+  ],
+  holidays: []
+};
+const whole = (v: unknown, max: number) => { const n = Math.round(Number(v)); return n >= 0 && n <= max ? n : null; };
+/** A saved turnaround setting made safe; anything missing falls back to the defaults. */
+export function normalizeTurnaround(raw: unknown): Turnaround {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Partial<Turnaround>;
+  const tiers = (Array.isArray(r.tiers) ? r.tiers : []).flatMap(t => {
+    const photos = whole(t?.photos, 1000), minDays = whole(t?.minDays, 60), maxDays = whole(t?.maxDays, 60);
+    return photos && minDays !== null && maxDays !== null ? [{ name: String(t.name ?? "").trim().slice(0, 40) || `${photos} foto`, photos, minDays: Math.min(minDays, maxDays), maxDays: Math.max(minDays, maxDays) }] : [];
+  }).slice(0, 8);
+  if (!tiers.length) return TURNAROUND;
+  const order = tiers.map((t, i) => [t, i] as const).sort((a, b) => a[0].photos - b[0].photos);
+  const rush = (Array.isArray(r.rush) ? r.rush : TURNAROUND.rush).flatMap(o => {
+    const days = whole(o?.days, 30), id = String(o?.id ?? "").replace(/[^\w-]/g, "").slice(0, 30);
+    if (days === null || !id) return [];
+    const prices = Array.isArray(o.prices) ? o.prices : [];
+    return [{ id, name: String(o.name ?? "").trim().slice(0, 40) || id, desc: String(o.desc ?? "").trim().slice(0, 80), days, prices: order.map(([, i]) => { const p = prices[i] == null || prices[i] === "" as unknown ? null : whole(prices[i], 1e10); return p ? p : null; }) }];
+  }).slice(0, 6);
+  const holidays = [...new Set((Array.isArray(r.holidays) ? r.holidays : []).map(String).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort().slice(0, 200);
+  return { tiers: order.map(([t]) => t), rush, holidays };
+}
+/** The package size for this many edited photos: the smallest that covers them, else the largest. */
+export const tierFor = (t: Turnaround, count: number) => { const i = t.tiers.findIndex(x => count <= x.photos); return i < 0 ? t.tiers.length - 1 : i; };
+/** Jakarta calendar date of a moment. */
+export const jakartaDate = (iso: string) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Asia/Jakarta" });
+/** The date `n` working days after `ymd`, skipping Saturdays, Sundays and holidays. n = 0: that day, or the next working day. */
+export function addWorkdays(ymd: string, n: number, holidays: string[] = []): string {
+  const off = new Set(holidays), d = new Date(`${ymd}T00:00:00Z`);
+  const working = () => d.getUTCDay() % 6 !== 0 && !off.has(d.toISOString().slice(0, 10));
+  if (n <= 0) { while (!working()) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); }
+  for (let left = n; left > 0;) { d.setUTCDate(d.getUTCDate() + 1); if (working()) left--; }
+  return d.toISOString().slice(0, 10);
+}
+/** When the client finished choosing (Edit, and RAW when the package has RAW), or null. */
+export const selectionDoneAt = (g: Pick<Gallery, "rawSelectionLimit" | "previewSubmittedAt" | "rawSubmittedAt">) => (Number(g.rawSelectionLimit) || 0) > 0 ? g.rawSubmittedAt : g.previewSubmittedAt;
+/** Priority can be taken until the edits are out, and dropped only before editing starts. */
+export const rushOpen = (g: Pick<Gallery, "phase" | "rawSelectionLimit" | "previewSubmittedAt" | "rawSubmittedAt">, cancel = false) =>
+  !!selectionDoneAt(g) && (cancel ? ["Preview", "Client Selection"] : ["Preview", "Client Selection", "Editing Progress"]).includes(g.phase);
+/** The edit timeline for the client: standard range from submit, the priority options for their package size, and the one taken. */
+export function editEstimate(g: Gallery, t: Turnaround, now = new Date()) {
+  const done = selectionDoneAt(g);
+  if (!done || !t.tiers.length) return null;
+  const count = g.previewPhotos.filter(p => p.selected).length, tier = t.tiers[tierFor(t, count)], start = jakartaDate(done);
+  const today = jakartaDate(now.toISOString());
+  const offers = t.rush.flatMap(o => { const price = o.prices[tierFor(t, count)]; return price ? [{ id: o.id, name: o.name, desc: o.desc, days: o.days, price, due: addWorkdays(today < start ? start : today, o.days, t.holidays) }] : []; });
+  return { count, tier, start, from: addWorkdays(start, tier.minDays, t.holidays), to: addWorkdays(start, tier.maxDays, t.holidays), offers, rush: g.rush ?? null };
+}
+
 export type Photo = { id: string; name: string; section: string | null; thumbnailUrl: string; url: string; selected?: boolean; rawSelected?: boolean; note?: string };
 export type Revision = { id: string; text: string; photoNotes: { name: string; note: string }[]; status: "Open" | "Resolved"; createdAt: string };
 export type Addon = { id: string; photos: number | null; price: number | null; custom?: boolean; at: string };
@@ -73,7 +137,9 @@ export type Gallery = {
   /** The project's Discord thread; notifications go there through the bot. */ discord?: DiscordThread;
   /** When the client was sent each stage's WhatsApp message through the gateway (ISO time). */ waSent?: Partial<Record<WaStage, string>>;
   /** Set when the DP is paid and the shoot date is known (Jadwal Shoot shows it as confirmed). */ shootConfirmedAt?: string;
+  /** Paid priority edit the client took after choosing; `due` is the Jakarta date it is promised for. */ rush?: Rush | null;
 };
+export type Rush = { id: string; name: string; days: number; price: number; at: string; due: string };
 export const PROJECT_KINDS = ["PH", "VID", "FULL", "DRO"] as const;
 export type ProjectKind = (typeof PROJECT_KINDS)[number];
 export const KIND_LABEL: Record<ProjectKind, string> = { PH: "Foto", VID: "Video", FULL: "Foto + Video", DRO: "Drone" };
@@ -195,6 +261,7 @@ export type ClientAction =
   | { action: "photo"; photoId: string; selected?: boolean; rawSelected?: boolean; note?: string }
   | { action: "draft-note" | "revision-note"; photoId: string; note: string }
   | { action: "addon"; photos?: number; custom?: boolean }
+  | { action: "rush"; id: string | null }
   | { action: "submit" | "submit-raw" | "approve" }
   | { action: "revision"; text?: string }
   | { action: "video-note"; videoId: string; text: string; t?: number | null }
@@ -204,7 +271,7 @@ export type ClientAction =
 export class DeliveryError extends Error { code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
 
 /** Applies one action from the client's gallery page. Throws DeliveryError when the rules forbid it. */
-export function applyClientAction(g: Gallery, a: ClientAction, makeId: () => string, now = new Date(), packages: AddonPackage[] = ADDON_PACKAGES): Gallery {
+export function applyClientAction(g: Gallery, a: ClientAction, makeId: () => string, now = new Date(), packages: AddonPackage[] = ADDON_PACKAGES, turnaround: Turnaround = TURNAROUND): Gallery {
   const at = now.toISOString();
   switch (a.action) {
     case "photo": {
@@ -234,6 +301,18 @@ export function applyClientAction(g: Gallery, a: ClientAction, makeId: () => str
       const pkg = packages.find(p => p.photos === Number(a.photos));
       if (!pkg) throw new DeliveryError("input", "Paket tidak valid.");
       return { ...g, selectionLimit: (Number(g.selectionLimit) || 0) + pkg.photos, quotaAddons: [...(g.quotaAddons ?? []), { id: makeId(), photos: pkg.photos, price: pkg.price, at }] };
+    }
+    case "rush": {
+      if (!a.id) {
+        if (!g.rush) return g;
+        if (!rushOpen(g, true)) throw new DeliveryError("locked", "Editing sudah berjalan. Hubungi admin untuk membatalkan prioritas.");
+        return { ...g, rush: null };
+      }
+      if (!rushOpen(g)) throw new DeliveryError("locked", selectionDoneAt(g) ? "Prioritas edit sudah tidak bisa diambil di tahap ini." : "Kirim pilihan foto dulu.");
+      if (g.rush && !rushOpen(g, true)) throw new DeliveryError("locked", "Editing sudah berjalan. Hubungi admin untuk mengganti prioritas.");
+      const o = editEstimate(g, turnaround, now)?.offers.find(x => x.id === a.id);
+      if (!o) throw new DeliveryError("input", "Pilihan prioritas tidak tersedia untuk paket ini.");
+      return { ...g, rush: { id: o.id, name: o.name, days: o.days, price: o.price, at, due: o.due } };
     }
     case "submit":
       // With a RAW quota the client stays in Preview for the RAW step; otherwise selection is done.
@@ -471,6 +550,12 @@ export function discordMessage(before: Gallery, after: Gallery, a: ClientAction,
       if (!ad?.custom) lines.push(`Kuota sekarang ${limit} foto.`);
       break;
     }
+    case "rush":
+      color = 0xef4444;
+      if (!after.rush) { if (!before.rush) return null; head = "⏱️ Klien membatalkan prioritas edit"; lines.push(`**${before.rush.name}** dibatalkan, kembali ke durasi standar.`); break; }
+      head = "⏱️ Klien mengambil prioritas edit";
+      lines.push(`**${after.rush.name}** · tagihan tambahan **${rp(after.rush.price)}** (dibayar di akhir).`, `Target selesai: **${new Date(`${after.rush.due}T00:00:00Z`).toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })}**.`);
+      break;
     case "approve": head = "✅ Klien menyetujui hasil edit foto"; color = 0x16a36a; lines.push("Siapkan dan pasang foto final."); break;
     case "revision": {
       const r = after.revisions[after.revisions.length - 1]; head = "✏️ Klien minta revisi foto"; color = 0xf59e0b;
@@ -612,11 +697,12 @@ export function fillWa(tpl: string, vars: Record<string, string | null | undefin
 /* ---------- team Discord notifications on/off (Settings › Notifikasi, Owner/Admin) ---------- */
 /** app_state key: { [id]: false } for each switched-off message. Missing = sent (the behaviour before this setting existed). */
 export const DISCORD_EVENTS_KEY = "discordEvents";
-export type DcId = "client_submit" | "client_addon" | "client_revision" | "client_approve" | "video_revision" | "video_approve"
+export type DcId = "client_submit" | "client_addon" | "client_rush" | "client_revision" | "client_approve" | "video_revision" | "video_approve"
   | "phase_editing" | "phase_preview" | "phase_draft" | "phase_revision" | "phase_final" | "inv_issued" | "inv_proof" | "inv_paid" | "inv_rejected" | "project_new" | "resched";
 export const DISCORD_EVENTS: { id: DcId; group: string; name: string; when: string }[] = [
   { id: "client_submit", group: "Aksi klien di galeri", name: "Klien mengirim pilihan foto", when: "saat klien menekan Kirim pilihan (Edit / RAW)" },
   { id: "client_addon", group: "Aksi klien di galeri", name: "Klien menambah kuota foto", when: "saat klien membeli paket tambahan foto edit" },
+  { id: "client_rush", group: "Aksi klien di galeri", name: "Klien mengambil prioritas edit", when: "saat klien memilih / membatalkan Same day, Next day atau Express" },
   { id: "client_revision", group: "Aksi klien di galeri", name: "Klien minta revisi foto", when: "saat klien mengirim catatan revisi" },
   { id: "client_approve", group: "Aksi klien di galeri", name: "Klien menyetujui hasil edit", when: "saat klien approve foto draft" },
   { id: "video_revision", group: "Aksi klien di galeri", name: "Klien minta revisi video", when: "saat klien mengirim catatan revisi video" },
@@ -637,4 +723,4 @@ export const DISCORD_EVENTS: { id: DcId; group: string; name: string; when: stri
 export const discordOn = (raw: unknown, id: DcId) => !(raw && typeof raw === "object" && (raw as Record<string, unknown>)[id] === false);
 /** The switch for a client action in the gallery (null = that action posts nothing). */
 export const clientActionDc = (action: string): DcId | null =>
-  ({ submit: "client_submit", "submit-raw": "client_submit", addon: "client_addon", revision: "client_revision", approve: "client_approve", "video-revision": "video_revision", "video-approve": "video_approve" } as Record<string, DcId>)[action] ?? null;
+  ({ submit: "client_submit", "submit-raw": "client_submit", addon: "client_addon", rush: "client_rush", revision: "client_revision", approve: "client_approve", "video-revision": "video_revision", "video-approve": "video_approve" } as Record<string, DcId>)[action] ?? null;

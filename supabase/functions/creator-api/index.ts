@@ -19,7 +19,7 @@ const auth = createClient(Deno.env.get("SUPABASE_URL")!, JSON.parse(Deno.env.get
 // Admin client for invitations only (creates the invited account and its sign-in link; sends no email).
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}").default ?? "";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-const NAMES = ["anthropic", "google", "meta_token", "ig_user_id", "meta_app_secret", "google_client_id", "google_client_secret", "discord_webhook", "discord_bot", "discord_public_key", "fonnte"] as const;
+const NAMES = ["anthropic", "google", "meta_token", "ig_user_id", "meta_app_secret", "google_client_id", "google_client_secret", "discord_webhook", "discord_bot", "discord_public_key", "fonnte", "midtrans_server"] as const;
 /** Discord channel webhook (Settings › Integrasi): only real Discord webhook URLs are accepted. */
 const DISCORD = /^https:\/\/(?:canary\.|ptb\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d{5,}\/[\w-]{20,}$/;
 /** Discord REST call as the workspace's bot; throws with Discord's own message when it refuses. */
@@ -109,6 +109,7 @@ Deno.serve(async req => {
         if (name === "discord_bot" && value && !/^[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}$/.test(value)) return fail("input", "Itu bukan token bot Discord. Salin dari Discord Developer Portal › Bot › Reset Token.");
         if (name === "discord_public_key" && value && !/^[0-9a-f]{64}$/i.test(value)) return fail("input", "Public Key Discord berupa 64 karakter (0-9, a-f). Salin dari Developer Portal › General Information.");
         if (name === "fonnte" && value && !/^\S{8,200}$/.test(value)) return fail("input", "Itu bukan token Fonnte. Salin dari fonnte.com › Device › Token.");
+        if (name === "midtrans_server" && value && !/^(SB-)?Mid-server-[\w-]{10,}$/.test(value)) return fail("input", "Itu bukan Server Key Midtrans. Salin dari dashboard Midtrans › Settings › Access Keys (diawali Mid-server- atau SB-Mid-server-).");
         if (name === "discord_webhook" && value && !DISCORD.test(value)) return fail("input", "Itu bukan URL webhook Discord. Salin dari Discord: Pengaturan Server › Integrasi › Webhook › Salin URL Webhook.");
         await sql`select private.set_secret(${user}::uuid, ${name}, ${value})`;
         return json({ ok: true });
@@ -207,7 +208,7 @@ Deno.serve(async req => {
         const op: TeamOp = body.action === "invoice.issue" ? { op: "issue", stage } : body.action === "invoice.mark" ? { op: "mark", stage } : { op: "decide", paymentId: String(body.paymentId ?? ""), ok: body.ok === true, reason: String(body.reason ?? "") };
         if (op.op !== "decide" && !["dp", "final"].includes(stage)) return fail("input", "Tahap tidak dikenal.");
         const deps = { sql, secret, app: hubBase };
-        const r = await teamInvoiceOp(deps, ws, rowId, op, memberName(who.user));
+        const r = (await teamInvoiceOp(deps, ws, rowId, op, memberName(who.user)))!; // null only for repeated online payments
         await later(announce(deps, ws, rowId, r.g, r.number, r.event));
         return json({ state: r.state, gallery: r.g });
       }

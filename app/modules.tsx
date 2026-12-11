@@ -79,7 +79,7 @@ export function AccountPanel() {
 }
 
 /** A key field: saved encrypted on the server when signed in, otherwise kept in this browser. */
-export function KeyField({ id, label, hint, placeholder, server, local, setLocal }: { id: string; label: string; hint: React.ReactNode; placeholder: string; server: "anthropic" | "google" | "meta_token" | "ig_user_id" | "meta_app_secret" | "google_client_id" | "google_client_secret" | "discord_webhook" | "discord_bot" | "discord_public_key" | "fonnte"; local: string; setLocal: (v: string) => void }) {
+export function KeyField({ id, label, hint, placeholder, server, local, setLocal }: { id: string; label: string; hint: React.ReactNode; placeholder: string; server: "anthropic" | "google" | "meta_token" | "ig_user_id" | "meta_app_secret" | "google_client_id" | "google_client_secret" | "discord_webhook" | "discord_bot" | "discord_public_key" | "fonnte" | "midtrans_server"; local: string; setLocal: (v: string) => void }) {
   const [cloud] = useCloud();
   const [draft, setDraft] = useState(""), [show, setShow] = useState(false);
   const ai = useAI();

@@ -303,3 +303,37 @@ test("revision WhatsApp goes out once per revision round", () => {
   assert.equal(waDue({ ...sent, revisions: [...sent.revisions, { ...g.revisions[0], id: "r2", createdAt: "2026-12-03T00:00:00Z" }] }, "revision"), true);
   assert.equal(waDue({ ...g, waSent: { draft: "2026-12-02T00:00:00Z" } }, "draft"), false);
 });
+
+test("edit turnaround: working days, package by photo count, priority taken and billed", async () => {
+  const d = await import("../../supabase/functions/gallery/delivery.ts");
+  const { invoiceLines } = await import("../../supabase/functions/gallery/invoice.ts");
+  // Fri 11 Dec 2026; 25 Dec is a holiday.
+  assert.equal(d.addWorkdays("2026-12-11", 1), "2026-12-14");
+  assert.equal(d.addWorkdays("2026-12-12", 0), "2026-12-14");
+  assert.equal(d.addWorkdays("2026-12-11", 0), "2026-12-11");
+  assert.equal(d.addWorkdays("2026-12-21", 5, ["2026-12-25"]), "2026-12-29");
+  const t = d.normalizeTurnaround({ ...d.TURNAROUND, rush: d.TURNAROUND.rush.map(o => ({ ...o, prices: o.id === "sameday" ? [300000, 400000, null, null] : o.id === "nextday" ? [200000, 250000, 300000, null] : [100000, 150000, 200000, 250000] })), holidays: ["2026-12-25", "bad"] });
+  assert.deepEqual(t.holidays, ["2026-12-25"]);
+  assert.equal(t.tiers[d.tierFor(t, 12)].name, "Pro");
+  assert.equal(t.tiers[d.tierFor(t, 99)].name, "Ultra");
+  // Nothing before the client has sent their picks.
+  const g0 = { ...base({ selectionLimit: 0 }), previewPhotos: base().previewPhotos.map(p => ({ ...p, selected: true })) };
+  assert.equal(d.editEstimate(g0, t), null);
+  assert.throws(() => d.applyClientAction(g0, { action: "rush", id: "express" }, id, new Date(), undefined, t), /Kirim pilihan/);
+  const g = { ...g0, previewSubmittedAt: "2026-12-11T03:00:00Z", phase: "Client Selection" as const };
+  const now = new Date("2026-12-11T04:00:00Z"), est = d.editEstimate(g, t, now)!;
+  assert.deepEqual([est.count, est.tier.name, est.from, est.to], [3, "Basic", "2026-12-18", "2026-12-22"]);
+  assert.deepEqual(est.offers.map(o => [o.id, o.price, o.due]), [["sameday", 300000, "2026-12-11"], ["nextday", 200000, "2026-12-14"], ["express", 100000, "2026-12-15"]]);
+  // Ultra has no next day.
+  const big = d.editEstimate({ ...g, previewPhotos: Array.from({ length: 30 }, (_, i) => ({ ...g.previewPhotos[0], id: `p${i}`, selected: true })) }, t, now)!;
+  assert.deepEqual(big.offers.map(o => o.id), ["express"]);
+  const r = d.applyClientAction(g, { action: "rush", id: "nextday" }, id, now, undefined, t);
+  assert.deepEqual(r.rush && [r.rush.name, r.rush.price, r.rush.due], ["Next day edit", 200000, "2026-12-14"]);
+  assert.deepEqual(invoiceLines({ items: [] } as never, r).map(l => [l.title, l.price]), [["Priority Edit", 200000]]);
+  assert.throws(() => d.applyClientAction(g, { action: "rush", id: "nope" }, id, now, undefined, t), /tidak tersedia/);
+  // Once editing has started it can't be dropped; after the edits are out it can't be taken.
+  assert.equal(d.applyClientAction(r, { action: "rush", id: null }, id, now, undefined, t).rush, null);
+  assert.throws(() => d.applyClientAction({ ...r, phase: "Editing Progress" }, { action: "rush", id: null }, id, now, undefined, t), /Editing sudah berjalan/);
+  assert.throws(() => d.applyClientAction({ ...g, phase: "Client Review" }, { action: "rush", id: "express" }, id, now, undefined, t), /tidak bisa diambil/);
+  assert.equal(clientActionDc("rush"), "client_rush");
+});

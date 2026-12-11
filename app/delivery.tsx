@@ -5,7 +5,7 @@
 import { confirmDialog } from "./lib/confirm";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpDown, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FolderOpen, Heart, History, Images, LayoutGrid, Link2, List, Mail, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Tag, Trash2, User, X, Film } from "lucide-react";
+import { ArrowUpDown, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FolderOpen, Heart, History, Images, LayoutGrid, Link2, List, Mail, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Tag, Trash2, User, X, Film, Zap } from "lucide-react";
 import { listDriveFolder } from "./assets";
 import { driveFolderId } from "./lib/flow";
 import { useDetail } from "./lib/hashnav";
@@ -16,7 +16,7 @@ import { clientGuest, pushShoot, shootSyncOf } from "./lib/shootcal";
 import { isEmail } from "../supabase/functions/gcal/gcal";
 import { AdminVideos } from "./video-delivery";
 import { InvoiceTab } from "./invoice";
-import { CITIES, cityCode, mapsLink, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
+import { CITIES, cityCode, mapsLink, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, editEstimate, normalizeTurnaround, TURNAROUND, TURNAROUND_KEY, type Turnaround, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; slug: string; data: Gallery; updated_at: string };
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -103,7 +103,7 @@ function DeliveryInner() {
   const [openId, setOpenId] = useDetail("Photo Delivery");
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [pricing, setPricing] = useState(false);
+  const [pricing, setPricing] = useState(false), [timing, setTiming] = useState(false);
   const canPrice = activeWorkspace()?.role !== "editor";
   const [query, setQuery] = useState(""), [phase, setPhaseFilter] = useState<"" | Phase>("");
   const open = rows.find(r => r.id === openId);
@@ -141,6 +141,7 @@ function DeliveryInner() {
         <div className="f-chips">{(["", ...PHASES] as const).map(p => <button key={p || "all"} className={phase === p ? "active" : ""} onClick={() => setPhaseFilter(p)}>{p ? PHASE_SHORT[p] : "Semua"}</button>)}</div>
         <button className="outline-button" onClick={load} aria-label="Muat ulang"><RefreshCw size={15} /></button>
         {canPrice && <button className="outline-button" onClick={() => setPricing(true)}><Tag size={15} /> Harga add-on</button>}
+        {canPrice && <button className="outline-button" onClick={() => setTiming(true)}><Clock size={15} /> Durasi edit</button>}
         <button className="outline-button" onClick={() => setImporting(true)}><Download size={15} /> Impor dari Workspace lama</button>
         <button className="primary-button" onClick={() => setCreating(true)}><Plus size={15} /> Galeri baru</button>
       </div>
@@ -151,12 +152,13 @@ function DeliveryInner() {
         return <button key={r.id} className="dl-card" onClick={() => setOpenId(r.id)}>
           <span className="dl-cover"><Images size={26} />{cover && <img src={cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.style.display = "none"; }} />}<em className={`dl-phase ${PHASE_CLASS[g.phase]}`}>{PHASE_SHORT[g.phase]}</em></span>
           <span className="dl-card-body"><b>{g.title}</b><small>{[g.client?.company, g.client?.contact].filter(Boolean).join(" · ") || "Tanpa klien"}</small>
-            <span className="dl-card-meta"><span><Images size={13} /> {g.previewPhotos.length} foto</span><span><Heart size={13} /> {picked}{g.selectionLimit ? ` / ${g.selectionLimit}` : ""} dipilih</span>{g.revisions.some(x => x.status === "Open") && <span className="dl-warn"><MessageSquare size={13} /> revisi</span>}</span>{(() => { const vs = videoSummary(g); return vs && <span className={`vd-cardchip ${vs.tone}`}><Film size={12} /> {vs.text}</span>; })()}</span>
+            <span className="dl-card-meta">{g.rush && <span className="dl-rush"><Zap size={13} /> {g.rush.name}</span>}<span><Images size={13} /> {g.previewPhotos.length} foto</span><span><Heart size={13} /> {picked}{g.selectionLimit ? ` / ${g.selectionLimit}` : ""} dipilih</span>{g.revisions.some(x => x.status === "Open") && <span className="dl-warn"><MessageSquare size={13} /> revisi</span>}</span>{(() => { const vs = videoSummary(g); return vs && <span className={`vd-cardchip ${vs.tone}`}><Film size={12} /> {vs.text}</span>; })()}</span>
         </button>; })}</div>
       {state === "ready" && rows.length > 0 && !shown.length && <p className="x-empty">Tidak ada galeri yang cocok.</p>}
     </section>
     {importing && <ImportModal rows={rows} onClose={() => setImporting(false)} onDone={load} />}
     {pricing && <AddonPriceModal onClose={() => setPricing(false)} />}
+    {timing && <TurnaroundModal onClose={() => setTiming(false)} />}
     {creating && <NewGalleryModal onClose={() => setCreating(false)} onCreated={row => { setRows(rs => [row, ...rs]); setCreating(false); setOpenId(row.id); }} />}
   </div>;
 }
@@ -474,7 +476,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
   const copy = () => copyText(link, "Link klien disalin.");
   const waStage: WaStage = g.phase === "Done" ? "final" : g.phase === "Revision" && g.revisionPhotos.length ? "revision" : g.phase === "Client Review" || g.phase === "Revision" ? "draft" : "preview";
   // Loading a stage's photos WhatsApps the client automatically (server, once per stage); this opens WhatsApp to send or resend by hand.
-  const [waCfg] = useStored<unknown>(WA_TEMPLATES_KEY, {});
+  const [waCfg] = useStored<unknown>(WA_TEMPLATES_KEY, {}), [turnCfg] = useStored<unknown>(TURNAROUND_KEY, TURNAROUND);
   const sendWA = () => waNumber(g) ? window.open(waLink(g, link, waStage, waTemplates(waCfg))!, "_blank", "noopener") : notify("Nomor WhatsApp klien belum diisi. Isi lewat Edit detail.");
   const tellDiscord = (stage: string, base: Gallery = g) => callServer<{ wa?: string }>("discord.phase", { rowId: row.id, stage })
     .then(r => { if (!r?.wa) return; notify(r.wa); if (r.wa.startsWith("📲")) onSave({ ...base, waSent: { ...base.waSent, [stage]: new Date().toISOString() } }); })
@@ -533,6 +535,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
     { at: g.createdAt, text: g.importedFrom ? "Galeri dibuat (disalin dari Workspace lama)" : "Galeri dibuat", icon: <Plus size={14} /> },
     { at: g.previewSubmittedAt, text: `Klien mengirim pilihan Edit (${picked.length} foto)`, icon: <Heart size={14} /> },
     { at: g.rawSubmittedAt, text: `Klien mengirim pilihan RAW (${raw.length} foto)`, icon: <Heart size={14} /> },
+    { at: g.rush?.at, text: g.rush ? `Klien mengambil prioritas ${g.rush.name} (target ${fmtDate(g.rush.due)})` : "", icon: <Zap size={14} /> },
     ...(g.quotaAddons ?? []).map(a => ({ at: a.at, text: a.custom ? "Klien memilih paket bebas pilih" : `Klien menambah kuota +${a.photos} foto`, icon: <Plus size={14} /> })),
     ...g.revisions.map(r => ({ at: r.createdAt, text: `Klien minta revisi${r.photoNotes.length ? ` (${r.photoNotes.length} catatan foto)` : ""}`, icon: <MessageSquare size={14} /> })),
     { at: g.draftApprovedAt, text: "Klien menyetujui hasil edit", icon: <Check size={14} /> },
@@ -685,6 +688,8 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
           <div className="dl-side-head"><h3>Link Galeri</h3><a className="dl-icon" href={link} target="_blank" rel="noreferrer" aria-label="Buka halaman klien"><ExternalLink size={16} /></a></div>
           <div className="dl-linkbox"><input readOnly value={link} aria-label="Link galeri klien" onFocus={e => e.currentTarget.select()} /><button onClick={copy} aria-label="Salin link"><Copy size={15} /></button></div>
         </section>
+        {(() => { const est = editEstimate(g, normalizeTurnaround(turnCfg)); return est && ["Preview", "Client Selection", "Editing Progress"].includes(g.phase) && <section className="panel dl-card-side"><div className="dl-side-head"><h3>Target edit</h3></div>
+          {est.rush ? <p className="dl-rush-due"><Zap size={14} /> <b>{est.rush.name}</b> · selesai {fmtDate(est.rush.due)} · Rp {est.rush.price.toLocaleString("id-ID")}</p> : <p className="muted">{est.count} foto · {est.tier.name}: {fmtDate(est.from)}{est.from !== est.to ? ` – ${fmtDate(est.to)}` : ""}</p>}</section>; })()}
         {(g.quotaAddons?.length ?? 0) > 0 && <section className="panel dl-card-side"><div className="dl-side-head"><h3>Tambahan kuota</h3></div><ul className="dl-addons">{g.quotaAddons!.map(a => <li key={a.id}><span>{fmtDate(a.at)}</span><b>{a.custom ? "Bebas pilih" : `+${a.photos} foto`}</b><em>{a.price ? `Rp ${a.price.toLocaleString("id-ID")}` : "Konfirmasi"}</em></li>)}</ul></section>}
       </aside>
     </div>
@@ -729,6 +734,64 @@ function AddonPriceModal({ onClose }: { onClose: () => void }) {
     {error && <p className="x-error">{error}</p>}
     <div className="cp-modal-actions">
       <button className="outline-button" onClick={() => { setRows(ADDON_PACKAGES.map(p => ({ photos: String(p.photos), price: String(p.price) }))); setError(""); }}><RotateCcw size={15} /> Harga awal</button>
+      <button className="primary-button" onClick={save}><Check size={15} /> Simpan</button>
+    </div>
+  </div></div>;
+}
+
+/** Projects › Durasi edit: standard working days per package size, priority prices per size, and holidays (per workspace). */
+function TurnaroundModal({ onClose }: { onClose: () => void }) {
+  const [saved, setSaved] = useStored<unknown>(TURNAROUND_KEY, TURNAROUND);
+  const start = normalizeTurnaround(saved), str = (n: number | null) => (n == null ? "" : String(n));
+  const [tiers, setTiers] = useState(() => start.tiers.map(t => ({ name: t.name, photos: str(t.photos), minDays: str(t.minDays), maxDays: str(t.maxDays) })));
+  const [rush, setRush] = useState(() => start.rush.map(o => ({ ...o, days: str(o.days), prices: start.tiers.map((_, i) => str(o.prices[i] ?? null)) })));
+  const [holidays, setHolidays] = useState(start.holidays), [day, setDay] = useState(""), [error, setError] = useState("");
+  const num = (v: string) => v.replace(/\D/g, "");
+  const setTier = (i: number, k: keyof (typeof tiers)[number], v: string) => setTiers(x => x.map((t, j) => (j === i ? { ...t, [k]: k === "name" ? v : num(v) } : t)));
+  const setOpt = (i: number, patch: Partial<(typeof rush)[number]>) => setRush(x => x.map((o, j) => (j === i ? { ...o, ...patch } : o)));
+  const dropTier = (i: number) => { setTiers(x => x.filter((_, j) => j !== i)); setRush(x => x.map(o => ({ ...o, prices: o.prices.filter((_, j) => j !== i) }))); };
+  const addTier = () => { setTiers(x => [...x, { name: "", photos: "", minDays: "", maxDays: "" }]); setRush(x => x.map(o => ({ ...o, prices: [...o.prices, ""] }))); };
+  const save = () => {
+    if (!tiers.length) return setError("Isi minimal satu paket.");
+    if (tiers.some(t => !(Number(t.photos) > 0) || t.minDays === "" || t.maxDays === "")) return setError("Lengkapi jumlah foto dan durasi tiap paket.");
+    if (new Set(tiers.map(t => Number(t.photos))).size !== tiers.length) return setError("Ada jumlah foto yang sama dua kali.");
+    if (tiers.some(t => Number(t.minDays) > Number(t.maxDays))) return setError("Durasi minimal tidak boleh lebih dari maksimal.");
+    if (rush.some(o => o.days === "")) return setError("Isi durasi tiap opsi prioritas.");
+    const next: Turnaround = { tiers: tiers.map(t => ({ name: t.name, photos: Number(t.photos), minDays: Number(t.minDays), maxDays: Number(t.maxDays) })), rush: rush.map(o => ({ ...o, days: Number(o.days), prices: o.prices.map(p => (p ? Number(p) : null)) })), holidays };
+    setSaved(normalizeTurnaround(next)); notify("Durasi edit disimpan. Galeri klien langsung memakai pengaturan baru."); onClose();
+  };
+  const rp = (v: string) => (v ? `Rp${Number(v).toLocaleString("id-ID")}` : "Tidak tersedia");
+  return <div className="modal-backdrop" onClick={onClose}><div className="quick-modal cp-modal dl-addon-modal dl-eta-modal" role="dialog" aria-label="Durasi edit" onClick={e => e.stopPropagation()}>
+    <button className="modal-close" onClick={onClose} aria-label="Tutup"><X size={18} /></button>
+    <div className="cp-modal-head"><span className="modal-icon"><Clock size={21} /></span><div><h2>Durasi edit & prioritas</h2><p>Tampil ke klien setelah mereka mengirim pilihan foto. Dihitung dalam hari kerja sejak pilihan dikirim, tanpa Sabtu, Minggu dan hari libur di bawah.</p></div></div>
+    <h3 className="dl-eta-h">Durasi standar per paket</h3>
+    <div className="dl-addon-rows">
+      <div className="dl-eta-row dl-addon-th"><span>Paket</span><span>Sampai</span><span>Hari kerja</span><span /></div>
+      {tiers.map((t, i) => <div className="dl-eta-row" key={i}>
+        <input aria-label={`Nama paket ${i + 1}`} value={t.name} onChange={e => setTier(i, "name", e.target.value)} placeholder="Basic" />
+        <label><input inputMode="numeric" aria-label={`Jumlah foto paket ${i + 1}`} value={t.photos} onChange={e => setTier(i, "photos", e.target.value)} placeholder="10" /><em>foto</em></label>
+        <label><input inputMode="numeric" aria-label={`Durasi minimal paket ${i + 1}`} value={t.minDays} onChange={e => setTier(i, "minDays", e.target.value)} placeholder="5" /><em>–</em><input inputMode="numeric" aria-label={`Durasi maksimal paket ${i + 1}`} value={t.maxDays} onChange={e => setTier(i, "maxDays", e.target.value)} placeholder="7" /></label>
+        <button type="button" className="icon-button" aria-label={`Hapus paket ${i + 1}`} onClick={() => dropTier(i)}><Trash2 size={15} /></button>
+      </div>)}
+      {tiers.length < 8 && <button type="button" className="outline-button dl-addon-add" onClick={addTier}><Plus size={15} /> Tambah paket</button>}
+    </div>
+    <p className="dl-addon-note">Paket dipilih dari jumlah foto edit yang dipilih klien (termasuk add-on): paket terkecil yang mencukupi.</p>
+    <h3 className="dl-eta-h">Prioritas edit (berbayar)</h3>
+    {rush.map((o, i) => <div className="dl-eta-opt" key={o.id}>
+      <div className="dl-eta-opthead">
+        <input aria-label="Nama opsi" value={o.name} onChange={e => setOpt(i, { name: e.target.value })} />
+        <label><input inputMode="numeric" aria-label={`Durasi ${o.name}`} value={o.days} onChange={e => setOpt(i, { days: num(e.target.value) })} /><em>hari kerja</em></label>
+        <input aria-label={`Keterangan ${o.name}`} value={o.desc} onChange={e => setOpt(i, { desc: e.target.value })} placeholder="Keterangan untuk klien" />
+      </div>
+      <div className="dl-eta-prices">{tiers.map((t, j) => <label key={j}><span>{t.name || `Paket ${j + 1}`}</span><input inputMode="numeric" value={o.prices[j] ?? ""} onChange={e => setOpt(i, { prices: o.prices.map((p, k) => (k === j ? num(e.target.value) : p)) })} placeholder="Kosong" /><small>{rp(o.prices[j] ?? "")}</small></label>)}</div>
+    </div>)}
+    <p className="dl-addon-note">0 hari kerja = selesai di hari yang sama. Kosongkan harga untuk paket yang tidak mendapat opsi itu. Harga masuk ke invoice pelunasan.</p>
+    <h3 className="dl-eta-h">Hari libur</h3>
+    <div className="dl-eta-hol"><input type="date" value={day} onChange={e => setDay(e.target.value)} aria-label="Tanggal libur" /><button type="button" className="outline-button" disabled={!day} onClick={() => { setHolidays(h => [...new Set([...h, day])].sort()); setDay(""); }}><Plus size={15} /> Tambah</button></div>
+    <div className="cx-chipsel dl-eta-days">{holidays.length ? holidays.map(d => <button type="button" key={d} className="active" onClick={() => setHolidays(h => h.filter(x => x !== d))} aria-label={`Hapus ${d}`}>{fmtDate(d)} <X size={12} /></button>) : <small className="muted">Belum ada. Sabtu dan Minggu sudah otomatis dilewati.</small>}</div>
+    {error && <p className="x-error">{error}</p>}
+    <div className="cp-modal-actions">
+      <button className="outline-button" onClick={() => { const d = TURNAROUND; setTiers(d.tiers.map(t => ({ name: t.name, photos: str(t.photos), minDays: str(t.minDays), maxDays: str(t.maxDays) }))); setRush(d.rush.map(o => ({ ...o, days: str(o.days), prices: o.prices.map(str) }))); setError(""); }}><RotateCcw size={15} /> Pengaturan awal</button>
       <button className="primary-button" onClick={save}><Check size={15} /> Simpan</button>
     </div>
   </div></div>;

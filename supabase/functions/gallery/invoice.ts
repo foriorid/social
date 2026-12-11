@@ -1,6 +1,8 @@
 // Project invoices: a DP stage (before the shoot) and a final stage (issued when the client approves the edits,
 // add-ons included). Shared by the app, the client's gallery page and the Edge Functions.
 import type { DiscordPayload, Gallery, WaId } from "./delivery.ts";
+/** What on a project changes the bill: the client's add-ons and priority edit. */
+type Billed = Pick<Gallery, "quotaAddons" | "rush">;
 
 export type InvoiceItem = { id: string; title: string; desc?: string; qty: number; price: number; /** Harga coret: the normal unit price, shown struck through when above `price`. */ listPrice?: number };
 export type InvoiceDiscount = { type: "pct" | "idr"; value: number };
@@ -48,42 +50,43 @@ export function newInvoice(g: Gallery, b: BillingSettings, today: string, makeId
 }
 
 /** Invoice lines: the admin's items, then each priced add-on the client took in the gallery. */
-export function invoiceLines(inv: InvoiceData, g: Pick<Gallery, "quotaAddons">): (InvoiceItem & { auto?: boolean })[] {
+export function invoiceLines(inv: InvoiceData, g: Billed): (InvoiceItem & { auto?: boolean })[] {
   const addons = (g.quotaAddons ?? []).filter(a => !a.custom && a.price).map(a => ({ id: a.id, title: "Additional Edited Photos", desc: `+${a.photos} edited photos (client add-on)`, qty: 1, price: Number(a.price), auto: true }));
+  if (g.rush?.price) addons.push({ id: `rush-${g.rush.id}`, title: "Priority Edit", desc: `${g.rush.name} (client add-on)`, qty: 1, price: Number(g.rush.price), auto: true });
   return [...inv.items, ...addons];
 }
 /** Add-ons the client took as "bebas pilih": the admin still has to price them as an item. */
-export const customAddons = (g: Pick<Gallery, "quotaAddons">) => (g.quotaAddons ?? []).filter(a => a.custom).length;
-export const invoiceSubtotal = (inv: InvoiceData, g: Pick<Gallery, "quotaAddons">) => invoiceLines(inv, g).reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0);
+export const customAddons = (g: Billed) => (g.quotaAddons ?? []).filter(a => a.custom).length;
+export const invoiceSubtotal = (inv: InvoiceData, g: Billed) => invoiceLines(inv, g).reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0);
 /** The discount in rupiah, never more than the subtotal. */
-export function invoiceDiscount(inv: InvoiceData, g: Pick<Gallery, "quotaAddons">): number {
+export function invoiceDiscount(inv: InvoiceData, g: Billed): number {
   const sub = invoiceSubtotal(inv, g), v = Number(inv.discount?.value) || 0;
   if (!inv.discount || v <= 0 || sub <= 0) return 0;
   return Math.min(sub, Math.round(inv.discount.type === "pct" ? sub * Math.min(100, v) / 100 : v));
 }
-export const invoiceTotal = (inv: InvoiceData, g: Pick<Gallery, "quotaAddons">) => invoiceSubtotal(inv, g) - invoiceDiscount(inv, g);
+export const invoiceTotal = (inv: InvoiceData, g: Billed) => invoiceSubtotal(inv, g) - invoiceDiscount(inv, g);
 /** "Discount 10%" or "Discount". */
 export const discountText = (d?: InvoiceDiscount) => (d?.type === "pct" ? `Discount ${+(Number(d.value) || 0).toFixed(2)}%` : "Discount");
 export const paidOf = (s: InvoiceState, stage?: PayStage) => s.payments.filter(p => p.status === "paid" && (!stage || p.stage === stage)).reduce((a, p) => a + p.amount, 0);
 /** DP amount: fixed once issued, else the preview from the DP percent. */
-export const dpAmount = (inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">) => s.dp?.amount ?? Math.round(invoiceTotal(inv, g) * (Number(inv.dpPct) || 0) / 100);
+export const dpAmount = (inv: InvoiceData, s: InvoiceState, g: Billed) => s.dp?.amount ?? Math.round(invoiceTotal(inv, g) * (Number(inv.dpPct) || 0) / 100);
 /** What the client still owes for a stage (the final stage owes everything not yet paid). */
-export function dueOf(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage): number {
+export function dueOf(inv: InvoiceData, s: InvoiceState, g: Billed, stage: PayStage): number {
   return Math.max(0, stage === "dp" ? (s.dp ? s.dp.amount - paidOf(s, "dp") : 0) : invoiceTotal(inv, g) - paidOf(s));
 }
-export const isPaid = (inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage) => (stage === "dp" ? !!s.dp : !!s.final) && dueOf(inv, s, g, stage) === 0;
+export const isPaid = (inv: InvoiceData, s: InvoiceState, g: Billed, stage: PayStage) => (stage === "dp" ? !!s.dp : !!s.final) && dueOf(inv, s, g, stage) === 0;
 export const inReview = (s: InvoiceState, stage: PayStage) => s.payments.find(p => p.stage === stage && p.status === "review");
 /** The stage the client should pay now, if any. */
-export function openStage(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">): PayStage | null {
+export function openStage(inv: InvoiceData, s: InvoiceState, g: Billed): PayStage | null {
   if (s.final && !isPaid(inv, s, g, "final")) return "final";
   if (s.dp && !isPaid(inv, s, g, "dp")) return "dp";
   return null;
 }
 /** The final files stay hidden once an invoice stage is issued (with the lock on) until the final stage is paid. */
-export const finalLocked = (inv: InvoiceData | null | undefined, s: InvoiceState | null | undefined, g: Pick<Gallery, "quotaAddons">) =>
+export const finalLocked = (inv: InvoiceData | null | undefined, s: InvoiceState | null | undefined, g: Billed) =>
   !!inv?.lockFinal && !!s && !!(s.dp || s.final) && !(s.final && isPaid(inv, s, g, "final"));
 
-export function issueStage(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage, now: Date): InvoiceState {
+export function issueStage(inv: InvoiceData, s: InvoiceState, g: Billed, stage: PayStage, now: Date): InvoiceState {
   if (!invoiceLines(inv, g).length || invoiceTotal(inv, g) <= 0) throw new InvoiceError("input", "Isi item invoice dan harganya dulu.");
   if (stage === "dp") {
     if (s.dp) throw new InvoiceError("input", "Invoice DP sudah terbit.");
@@ -95,7 +98,7 @@ export function issueStage(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "
   return { ...s, final: { issuedAt: now.toISOString() } };
 }
 /** The client uploaded a receipt for the stage they are paying now. */
-export function addProof(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage, proof: { id: string; path: string; name: string }, now: Date): { state: InvoiceState; payment: Payment } {
+export function addProof(inv: InvoiceData, s: InvoiceState, g: Billed, stage: PayStage, proof: { id: string; path: string; name: string }, now: Date): { state: InvoiceState; payment: Payment } {
   if (openStage(inv, s, g) !== stage) throw new InvoiceError("input", "Tagihan ini tidak sedang menunggu pembayaran.");
   if (inReview(s, stage)) throw new InvoiceError("input", "Bukti transfer sebelumnya masih dicek admin.");
   const payment: Payment = { id: proof.id, stage, amount: dueOf(inv, s, g, stage), method: "manual", status: "review", at: now.toISOString(), proof: proof.path, proofName: proof.name.slice(0, 120) };
@@ -110,7 +113,7 @@ export function decidePayment(s: InvoiceState, paymentId: string, ok: boolean, b
   return { state: { ...s, payments: s.payments.map(x => (x.id === paymentId ? payment : x)) }, payment };
 }
 /** Admin records a payment received some other way (cash, transfer seen in the bank without a receipt). */
-export function markPaid(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage, by: string, id: string, now: Date): { state: InvoiceState; payment: Payment } {
+export function markPaid(inv: InvoiceData, s: InvoiceState, g: Billed, stage: PayStage, by: string, id: string, now: Date): { state: InvoiceState; payment: Payment } {
   const amount = dueOf(inv, s, g, stage);
   if (!(stage === "dp" ? s.dp : s.final) || amount <= 0) throw new InvoiceError("input", "Tidak ada tagihan yang belum dibayar di tahap ini.");
   const review = inReview(s, stage);
@@ -119,11 +122,31 @@ export function markPaid(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "qu
   return { state: { ...s, payments: [...s.payments, payment] }, payment };
 }
 
+/* ---------- Midtrans (Snap): the client pays online, Midtrans calls back, the payment is recorded as paid ---------- */
+/** Order id that carries the project and stage: <row id without dashes>-<dp|final>-<time base36> (Midtrans allows 50 chars). */
+export const midtransOrder = (rowId: string, stage: PayStage, now: Date) => `${rowId.replace(/-/g, "")}-${stage}-${now.getTime().toString(36)}`;
+export function parseMidtransOrder(id: string): { rowId: string; stage: PayStage } | null {
+  const m = /^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})-(dp|final)-[0-9a-z]{1,12}$/.exec(String(id ?? ""));
+  return m ? { rowId: `${m[1]}-${m[2]}-${m[3]}-${m[4]}-${m[5]}`, stage: m[6] as PayStage } : null;
+}
+/** Sandbox server keys start with "SB-"; the same key decides which Midtrans hosts are used. */
+export const midtransHosts = (serverKey: string) => serverKey.startsWith("SB-") ? { snap: "https://app.sandbox.midtrans.com", api: "https://api.sandbox.midtrans.com" } : { snap: "https://app.midtrans.com", api: "https://api.midtrans.com" };
+/** Midtrans' word for money received (card payments must also pass the fraud check). */
+export const midtransPaid = (st: { transaction_status?: string; fraud_status?: string }) => st.transaction_status === "settlement" || (st.transaction_status === "capture" && (st.fraud_status ?? "accept") === "accept");
+/** Records an online payment; null when this order was already recorded (Midtrans repeats notifications). */
+export function onlinePaid(s: InvoiceState, stage: PayStage, orderId: string, amount: number, now: Date): { state: InvoiceState; payment: Payment } | null {
+  if (s.payments.some(p => p.id === orderId)) return null;
+  if (!(stage === "dp" ? s.dp : s.final)) throw new InvoiceError("input", "Tagihan ini belum terbit.");
+  const at = now.toISOString(), payment: Payment = { id: orderId, stage, amount: Math.round(amount), method: "midtrans", status: "paid", at, decidedAt: at, by: "Midtrans" };
+  return { state: { ...s, payments: [...s.payments, payment] }, payment };
+}
+
 /** What the client's page gets: no receipt paths, only issued stages. */
 export type ClientInvoice = Omit<InvoiceData, "items"> & {
   lines: { title: string; desc?: string; qty: number; price: number; listPrice?: number }[]; subtotal: number; discountAmount: number; total: number;
   dp: { amount: number; issuedAt: string; paid: boolean } | null; final: { issuedAt: string; due: number; paid: boolean } | null;
   open: PayStage | null; due: number; review: boolean; rejected: string | null;
+  /** The workspace takes online payments (Midtrans); set by the gallery function. */ online?: boolean;
   payments: { stage: PayStage; amount: number; status: PayStatus; at: string; decidedAt?: string; method: Payment["method"] }[];
   billing: Pick<BillingSettings, "company" | "address" | "contact" | "bank" | "account" | "accountName" | "terms" | "signature">;
 };
