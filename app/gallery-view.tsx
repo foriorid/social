@@ -4,13 +4,13 @@
 // pick Edit (and RAW) photos with notes → wait for editing → review / ask revision → download finals.
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { addToCalendar } from "../supabase/functions/gcal/gcal";
-import { ExternalLink, Building2, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, FileText, Globe, Heart, Images, Loader2, Lock, MapPin, MessageSquare, Phone, Plus, Send, Sparkles, Upload, X } from "lucide-react";
+import { ExternalLink, Building2, Zap, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, FileText, Globe, Heart, Images, Loader2, Lock, MapPin, MessageSquare, Phone, Plus, Send, Sparkles, Upload, X } from "lucide-react";
 import { supabase } from "./lib/cloud";
 import { PhaseTracker, PHASE_CLASS, fmtDate } from "./delivery";
 import { ClientVideos } from "./video-delivery";
 import { InvoiceViewer, usePdf } from "./invoice";
 import { rp, shootText, STAGE_LABEL, type ClientInvoice } from "../supabase/functions/gallery/invoice";
-import { ADDON_PACKAGES, addonValue, mapsLink, isVideoOnly, normalizeAddons, videoSummary, PHASE_SHORT, groupBySection, type ClientAction, type Gallery, type Photo } from "../supabase/functions/gallery/delivery";
+import { ADDON_PACKAGES, addonValue, editEstimate, normalizeTurnaround, rushOpen, mapsLink, isVideoOnly, normalizeAddons, videoSummary, PHASE_SHORT, groupBySection, type ClientAction, type Gallery, type Photo } from "../supabase/functions/gallery/delivery";
 
 const FORIOR = { website: "www.forior.id", phone: "081542048268", tagline: "Interior Photo Services" };
 const rupiah = (n: number) => "Rp " + n.toLocaleString("id-ID");
@@ -23,7 +23,7 @@ function SafeImg({ src, alt, className }: { src: string; alt: string; className?
 }
 
 /** The gallery as the server sends it: add-on prices and, once issued, the invoice. */
-type ClientGallery = Gallery & { addonPackages?: unknown; invoice?: ClientInvoice | null };
+type ClientGallery = Gallery & { addonPackages?: unknown; turnaround?: unknown; invoice?: ClientInvoice | null };
 async function call(slug: string, body: Record<string, unknown>): Promise<ClientGallery> {
   const { data, error } = await supabase.functions.invoke("gallery", { body: { slug, ...body } });
   if (error) {
@@ -126,9 +126,9 @@ export function PublicGallery({ g, act, pay, notify }: { g: ClientGallery; act: 
         {grid(g.previewPhotos, p => <PickCard key={p.id} photo={p} mode="raw" locked={rawSubmitted} atLimit={rawAtLimit} act={act} onOpen={() => setLb({ photos: g.previewPhotos, index: g.previewPhotos.indexOf(p), mode: "raw" })} />)}
       </>}
 
-      {((phase === "Preview" && step === "done") || phase === "Client Selection") && <><Done title={phase === "Preview" ? "Terima kasih! Semua pilihan Anda sudah kami terima" : "Terima kasih! Pilihan Anda sudah kami terima"} text="Foto pilihan Anda akan masuk ke proses editing. Kami akan memberi tahu Anda ketika hasil editan siap direview. Berikut ringkasan pilihan Anda:" />{history}</>}
+      {((phase === "Preview" && step === "done") || phase === "Client Selection") && <><Done title={phase === "Preview" ? "Terima kasih! Semua pilihan Anda sudah kami terima" : "Terima kasih! Pilihan Anda sudah kami terima"} text="Foto pilihan Anda akan masuk ke proses editing. Kami akan memberi tahu Anda ketika hasil editan siap direview. Berikut ringkasan pilihan Anda:" /><EditTimeline g={g} act={act} notify={notify} />{history}</>}
 
-      {phase === "Editing Progress" && <><Wait tone="gv-amber" icon={<Sparkles size={26} />} title="Foto Anda sedang diedit" text="Editor kami sedang mengerjakan foto pilihan Anda. Anda akan diberi tahu ketika hasil editan siap direview." />{history}</>}
+      {phase === "Editing Progress" && <><Wait tone="gv-amber" icon={<Sparkles size={26} />} title="Foto Anda sedang diedit" text="Editor kami sedang mengerjakan foto pilihan Anda. Anda akan diberi tahu ketika hasil editan siap direview." /><EditTimeline g={g} act={act} notify={notify} />{history}</>}
 
       {(phase === "Client Review" || (phase === "Revision" && g.revisionPhotos.length > 0)) && <>
         <Info tone={phase === "Revision" ? "gv-info-orange" : "gv-info-blue"} icon={<Sparkles size={18} />} title={phase === "Revision" ? "Hasil revisi siap direview" : "Hasil editan siap direview"}>Jika sudah sesuai, klik <b>Setujui</b>. Jika ada yang ingin diubah, isi catatan pada foto terkait lalu klik <b>{phase === "Revision" ? "Minta Revisi Lagi" : "Minta Revisi"}</b>.</Info>
@@ -174,6 +174,30 @@ export function PublicGallery({ g, act, pay, notify }: { g: ClientGallery; act: 
     {modal === "approve" && <Dialog onClose={() => setModal("")} title={`Setujui hasil ${phase === "Revision" ? "revisi" : "editan"}?`}><p>Dengan menyetujui, Anda mengonfirmasi hasilnya sudah sesuai. Kami akan menyiapkan foto final resolusi tinggi.</p><div className="cp-modal-actions"><button className="outline-button" onClick={() => setModal("")}>Batal</button><button className="primary-button" disabled={busy} onClick={() => run(() => act({ action: "approve" }), "Disetujui — terima kasih!")}>Ya, setujui</button></div></Dialog>}
     {modal === "revision" && <Dialog onClose={() => setModal("")} title="Minta revisi"><p>{reviewNoted > 0 && <>Anda memberi catatan pada <b>{reviewNoted}</b> foto. </>}Tambahkan catatan umum (opsional), lalu kirim.</p><textarea className="gv-textarea" rows={4} value={revText} onChange={e => setRevText(e.target.value)} placeholder="mis. cerahkan ruang tamu, tone lebih hangat untuk foto rooftop…" /><div className="cp-modal-actions"><button className="outline-button" onClick={() => setModal("")}>Batal</button><button className="primary-button" disabled={busy || (!revText.trim() && !reviewNoted)} onClick={() => run(async () => { const ok = await act({ action: "revision", text: revText }); if (ok) setRevText(""); return ok; }, "Permintaan revisi terkirim.")}>Kirim permintaan</button></div></Dialog>}
   </main>;
+}
+
+const dayText = (ymd: string) => new Date(`${ymd}T00:00:00Z`).toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** How long editing takes for the photos picked, counted in working days from the submit, and the paid priority options. */
+function EditTimeline({ g, act, notify }: { g: ClientGallery; act: (a: ClientAction) => Promise<boolean>; notify: (m: string) => void }) {
+  const [ask, setAsk] = useState<{ id: string | null; name: string; price?: number; due?: string } | null>(null), [busy, setBusy] = useState(false);
+  const t = normalizeTurnaround(g.turnaround), est = editEstimate(g, t);
+  if (!est) return null;
+  const canTake = rushOpen(g), canChange = !est.rush || rushOpen(g, true), offers = canTake && canChange ? est.offers.filter(o => o.id !== est.rush?.id) : [];
+  const go = async () => { setBusy(true); const ok = await act({ action: "rush", id: ask!.id }); setBusy(false); if (ok) { notify(ask!.id ? `${ask!.name} aktif.` : "Prioritas dibatalkan."); setAsk(null); } };
+  return <section className="gv-card gv-eta">
+    <h3 className="gv-h3"><Clock size={16} /> Estimasi waktu edit</h3>
+    {est.rush ? <div className="gv-eta-main gv-eta-rush"><Zap size={18} /><div><small>Prioritas · {est.rush.name}</small><b>Selesai {dayText(est.rush.due)}</b><p>Tagihan tambahan {rupiah(est.rush.price)}, dibayar bersama pelunasan.{rushOpen(g, true) && <> <button className="gv-link" onClick={() => setAsk({ id: null, name: est.rush!.name })}>Batalkan</button></>}</p></div></div>
+      : <div className="gv-eta-main"><CalendarDays size={18} /><div><small>{est.count} foto edit · standar {est.tier.minDays === est.tier.maxDays ? est.tier.minDays : `${est.tier.minDays}–${est.tier.maxDays}`} hari kerja</small><b>Perkiraan selesai {dayText(est.from)}{est.from !== est.to && <> – {dayText(est.to)}</>}</b></div></div>}
+    <p className="gv-note">Dihitung sejak pilihan foto dikirim ({dayText(est.start)}), tidak termasuk Sabtu, Minggu dan hari libur.</p>
+    {offers.length > 0 && <>
+      <h4 className="gv-eta-h">{est.rush ? "Ganti prioritas" : "Butuh lebih cepat? Ambil prioritas edit"}</h4>
+      <div className="gv-packages">{offers.map(o => <button key={o.id} onClick={() => setAsk({ id: o.id, name: o.name, price: o.price, due: o.due })}><span className="gv-pk-l"><b><Zap size={14} /> {o.name}</b><small>{o.desc ? `${o.desc} · ` : ""}selesai {dayText(o.due)}</small></span><span>+{rupiah(o.price)}</span></button>)}</div>
+    </>}
+    {ask && <Dialog onClose={() => !busy && setAsk(null)} title={ask.id ? `Ambil ${ask.name}?` : "Batalkan prioritas edit?"}>
+      <p>{ask.id ? <>Foto Anda dikerjakan lebih dulu dan selesai <b>{dayText(ask.due!)}</b>. Tagihan tambahan <b>{rupiah(ask.price!)}</b> masuk ke invoice pelunasan.</> : <>Pengerjaan kembali ke durasi standar dan tagihan {ask.name} dihapus dari invoice.</>}</p>
+      <div className="cp-modal-actions"><button className="outline-button" disabled={busy} onClick={() => setAsk(null)}>Batal</button><button className="primary-button" disabled={busy} onClick={go}>{busy ? "Memproses…" : ask.id ? "Ya, ambil" : "Ya, batalkan"}</button></div>
+    </Dialog>}
+  </section>;
 }
 
 function Dialog({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {

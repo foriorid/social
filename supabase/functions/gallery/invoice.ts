@@ -1,6 +1,8 @@
 // Project invoices: a DP stage (before the shoot) and a final stage (issued when the client approves the edits,
 // add-ons included). Shared by the app, the client's gallery page and the Edge Functions.
 import type { DiscordPayload, Gallery, WaId } from "./delivery.ts";
+/** What on a project changes the bill: the client's add-ons and priority edit. */
+type Billed = Pick<Gallery, "quotaAddons" | "rush">;
 
 export type InvoiceItem = { id: string; title: string; desc?: string; qty: number; price: number; /** Harga coret: the normal unit price, shown struck through when above `price`. */ listPrice?: number };
 export type InvoiceDiscount = { type: "pct" | "idr"; value: number };
@@ -48,42 +50,43 @@ export function newInvoice(g: Gallery, b: BillingSettings, today: string, makeId
 }
 
 /** Invoice lines: the admin's items, then each priced add-on the client took in the gallery. */
-export function invoiceLines(inv: InvoiceData, g: Pick<Gallery, "quotaAddons">): (InvoiceItem & { auto?: boolean })[] {
+export function invoiceLines(inv: InvoiceData, g: Billed): (InvoiceItem & { auto?: boolean })[] {
   const addons = (g.quotaAddons ?? []).filter(a => !a.custom && a.price).map(a => ({ id: a.id, title: "Additional Edited Photos", desc: `+${a.photos} edited photos (client add-on)`, qty: 1, price: Number(a.price), auto: true }));
+  if (g.rush?.price) addons.push({ id: `rush-${g.rush.id}`, title: "Priority Edit", desc: `${g.rush.name} (client add-on)`, qty: 1, price: Number(g.rush.price), auto: true });
   return [...inv.items, ...addons];
 }
 /** Add-ons the client took as "bebas pilih": the admin still has to price them as an item. */
-export const customAddons = (g: Pick<Gallery, "quotaAddons">) => (g.quotaAddons ?? []).filter(a => a.custom).length;
-export const invoiceSubtotal = (inv: InvoiceData, g: Pick<Gallery, "quotaAddons">) => invoiceLines(inv, g).reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0);
+export const customAddons = (g: Billed) => (g.quotaAddons ?? []).filter(a => a.custom).length;
+export const invoiceSubtotal = (inv: InvoiceData, g: Billed) => invoiceLines(inv, g).reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0);
 /** The discount in rupiah, never more than the subtotal. */
-export function invoiceDiscount(inv: InvoiceData, g: Pick<Gallery, "quotaAddons">): number {
+export function invoiceDiscount(inv: InvoiceData, g: Billed): number {
   const sub = invoiceSubtotal(inv, g), v = Number(inv.discount?.value) || 0;
   if (!inv.discount || v <= 0 || sub <= 0) return 0;
   return Math.min(sub, Math.round(inv.discount.type === "pct" ? sub * Math.min(100, v) / 100 : v));
 }
-export const invoiceTotal = (inv: InvoiceData, g: Pick<Gallery, "quotaAddons">) => invoiceSubtotal(inv, g) - invoiceDiscount(inv, g);
+export const invoiceTotal = (inv: InvoiceData, g: Billed) => invoiceSubtotal(inv, g) - invoiceDiscount(inv, g);
 /** "Discount 10%" or "Discount". */
 export const discountText = (d?: InvoiceDiscount) => (d?.type === "pct" ? `Discount ${+(Number(d.value) || 0).toFixed(2)}%` : "Discount");
 export const paidOf = (s: InvoiceState, stage?: PayStage) => s.payments.filter(p => p.status === "paid" && (!stage || p.stage === stage)).reduce((a, p) => a + p.amount, 0);
 /** DP amount: fixed once issued, else the preview from the DP percent. */
-export const dpAmount = (inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">) => s.dp?.amount ?? Math.round(invoiceTotal(inv, g) * (Number(inv.dpPct) || 0) / 100);
+export const dpAmount = (inv: InvoiceData, s: InvoiceState, g: Billed) => s.dp?.amount ?? Math.round(invoiceTotal(inv, g) * (Number(inv.dpPct) || 0) / 100);
 /** What the client still owes for a stage (the final stage owes everything not yet paid). */
-export function dueOf(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage): number {
+export function dueOf(inv: InvoiceData, s: InvoiceState, g: Billed, stage: PayStage): number {
   return Math.max(0, stage === "dp" ? (s.dp ? s.dp.amount - paidOf(s, "dp") : 0) : invoiceTotal(inv, g) - paidOf(s));
 }
-export const isPaid = (inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage) => (stage === "dp" ? !!s.dp : !!s.final) && dueOf(inv, s, g, stage) === 0;
+export const isPaid = (inv: InvoiceData, s: InvoiceState, g: Billed, stage: PayStage) => (stage === "dp" ? !!s.dp : !!s.final) && dueOf(inv, s, g, stage) === 0;
 export const inReview = (s: InvoiceState, stage: PayStage) => s.payments.find(p => p.stage === stage && p.status === "review");
 /** The stage the client should pay now, if any. */
-export function openStage(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">): PayStage | null {
+export function openStage(inv: InvoiceData, s: InvoiceState, g: Billed): PayStage | null {
   if (s.final && !isPaid(inv, s, g, "final")) return "final";
   if (s.dp && !isPaid(inv, s, g, "dp")) return "dp";
   return null;
 }
 /** The final files stay hidden once an invoice stage is issued (with the lock on) until the final stage is paid. */
-export const finalLocked = (inv: InvoiceData | null | undefined, s: InvoiceState | null | undefined, g: Pick<Gallery, "quotaAddons">) =>
+export const finalLocked = (inv: InvoiceData | null | undefined, s: InvoiceState | null | undefined, g: Billed) =>
   !!inv?.lockFinal && !!s && !!(s.dp || s.final) && !(s.final && isPaid(inv, s, g, "final"));
 
-export function issueStage(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage, now: Date): InvoiceState {
+export function issueStage(inv: InvoiceData, s: InvoiceState, g: Billed, stage: PayStage, now: Date): InvoiceState {
   if (!invoiceLines(inv, g).length || invoiceTotal(inv, g) <= 0) throw new InvoiceError("input", "Isi item invoice dan harganya dulu.");
   if (stage === "dp") {
     if (s.dp) throw new InvoiceError("input", "Invoice DP sudah terbit.");
@@ -95,7 +98,7 @@ export function issueStage(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "
   return { ...s, final: { issuedAt: now.toISOString() } };
 }
 /** The client uploaded a receipt for the stage they are paying now. */
-export function addProof(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage, proof: { id: string; path: string; name: string }, now: Date): { state: InvoiceState; payment: Payment } {
+export function addProof(inv: InvoiceData, s: InvoiceState, g: Billed, stage: PayStage, proof: { id: string; path: string; name: string }, now: Date): { state: InvoiceState; payment: Payment } {
   if (openStage(inv, s, g) !== stage) throw new InvoiceError("input", "Tagihan ini tidak sedang menunggu pembayaran.");
   if (inReview(s, stage)) throw new InvoiceError("input", "Bukti transfer sebelumnya masih dicek admin.");
   const payment: Payment = { id: proof.id, stage, amount: dueOf(inv, s, g, stage), method: "manual", status: "review", at: now.toISOString(), proof: proof.path, proofName: proof.name.slice(0, 120) };
@@ -110,7 +113,7 @@ export function decidePayment(s: InvoiceState, paymentId: string, ok: boolean, b
   return { state: { ...s, payments: s.payments.map(x => (x.id === paymentId ? payment : x)) }, payment };
 }
 /** Admin records a payment received some other way (cash, transfer seen in the bank without a receipt). */
-export function markPaid(inv: InvoiceData, s: InvoiceState, g: Pick<Gallery, "quotaAddons">, stage: PayStage, by: string, id: string, now: Date): { state: InvoiceState; payment: Payment } {
+export function markPaid(inv: InvoiceData, s: InvoiceState, g: Billed, stage: PayStage, by: string, id: string, now: Date): { state: InvoiceState; payment: Payment } {
   const amount = dueOf(inv, s, g, stage);
   if (!(stage === "dp" ? s.dp : s.final) || amount <= 0) throw new InvoiceError("input", "Tidak ada tagihan yang belum dibayar di tahap ini.");
   const review = inReview(s, stage);

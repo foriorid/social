@@ -3,7 +3,7 @@
 // verify_jwt is off for this function; every change goes through applyClientAction or the invoice rules.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.9";
-import { ADDON_KEY, applyClientAction, clientActionDc, discordOn, DISCORD_EVENTS_KEY, type DcId, DeliveryError, discordMessage, forClient, normalizeAddons, sendDiscord, type ClientAction, type DiscordPayload, type Gallery } from "./delivery.ts";
+import { ADDON_KEY, applyClientAction, normalizeTurnaround, TURNAROUND_KEY, clientActionDc, discordOn, DISCORD_EVENTS_KEY, type DcId, DeliveryError, discordMessage, forClient, normalizeAddons, sendDiscord, type ClientAction, type DiscordPayload, type Gallery } from "./delivery.ts";
 import { announce } from "./invoice-server.ts";
 import { addProof, billingOf, clientInvoice, dueOf, finalLocked, InvoiceError, invoiceTotal, issueStage, lockFinals, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
 
@@ -16,6 +16,8 @@ const SB = Deno.env.get("SUPABASE_URL")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}").default ?? "";
 /** The workspace's add-on price list (falls back to the defaults). */
 const packagesFor = async (q: Q, ws: string) => { const [r] = await q`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${ADDON_KEY} limit 1`; return normalizeAddons(r?.value); };
+/** The workspace's edit durations, priority prices and holidays (falls back to the defaults). */
+const turnaroundFor = async (q: Q, ws: string) => { const [r] = await q`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${TURNAROUND_KEY} limit 1`; return normalizeTurnaround(r?.value); };
 const APP = Deno.env.get("APP_ORIGIN") ?? "https://app.forior.id";
 const linksOf = (rowId: string, g: Gallery) => ({ hub: `${APP}/#/photo-delivery/${rowId}`, client: `${APP}/gallery/${g.slug}/` });
 /** A workspace key saved by its first owner (Settings › Integrasi). */
@@ -42,11 +44,11 @@ const invoiceOf = async (q: Q, rowId: string, lock = false): Promise<Inv> => {
   return r?.data?.items ? { data: r.data as InvoiceData, state: { ...(r.state as InvoiceState), payments: (r.state as InvoiceState)?.payments ?? [] } } : null;
 };
 /** What the client's page receives: final files hidden while the invoice is unpaid, plus the invoice itself. */
-async function view(q: Q, ws: string, rowId: string, g: Gallery, inv: Inv, packages?: unknown) {
+async function view(q: Q, ws: string, rowId: string, g: Gallery, inv: Inv, packages?: unknown, turnaround?: unknown) {
   const [b] = inv ? await q`select data from public.billing_settings where workspace_id = ${ws}::uuid` : [null];
-  return { ...forClient(lockFinals(g, finalLocked(inv?.data, inv?.state, g))), addonPackages: packages ?? await packagesFor(q, ws), invoice: inv ? clientInvoice(inv.data, inv.state, g, billingOf(b?.data)) : null };
+  return { ...forClient(lockFinals(g, finalLocked(inv?.data, inv?.state, g))), addonPackages: packages ?? await packagesFor(q, ws), turnaround: turnaround ?? await turnaroundFor(q, ws), invoice: inv ? clientInvoice(inv.data, inv.state, g, billingOf(b?.data)) : null };
 }
-const ACTIONS = new Set(["photo", "draft-note", "revision-note", "addon", "submit", "submit-raw", "approve", "revision", "video-note", "video-note-del", "video-revision", "video-approve"]);
+const ACTIONS = new Set(["photo", "draft-note", "revision-note", "addon", "rush", "submit", "submit-raw", "approve", "revision", "video-note", "video-note-del", "video-revision", "video-approve"]);
 const PROOF_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "application/pdf": "pdf" };
 
 Deno.serve(async req => {
@@ -92,8 +94,8 @@ Deno.serve(async req => {
     const updated = await sql.begin(async tx => {
       const [row] = await tx`select id, data, workspace_id from public.galleries where slug = ${slug} for update`;
       if (!row) throw new DeliveryError("not_found", "Galeri tidak ditemukan.");
-      const packages = await packagesFor(tx as unknown as Q, row.workspace_id);
-      const next = applyClientAction(row.data as Gallery, { ...body, action } as ClientAction, () => crypto.randomUUID(), new Date(), packages);
+      const [packages, turnaround] = await Promise.all([packagesFor(tx as unknown as Q, row.workspace_id), turnaroundFor(tx as unknown as Q, row.workspace_id)]);
+      const next = applyClientAction(row.data as Gallery, { ...body, action } as ClientAction, () => crypto.randomUUID(), new Date(), packages, turnaround);
       await tx`update public.galleries set data = ${tx.json(next as never)}, updated_at = now() where id = ${row.id}`;
       let inv = await invoiceOf(tx as unknown as Q, row.id, action === "approve"), issued = false;
       // Approving the edits issues the final invoice (add-ons included).
@@ -101,7 +103,7 @@ Deno.serve(async req => {
         inv = { ...inv, state: issueStage(inv.data, inv.state, next, "final", new Date()) }; issued = true;
         await tx`update public.invoices set state = ${tx.json(inv.state as never)}, updated_at = now() where gallery_id = ${row.id}`;
       }
-      return { next, packages, before: row.data as Gallery, ws: row.workspace_id as string, rowId: row.id as string, inv, issued };
+      return { next, packages, turnaround, before: row.data as Gallery, ws: row.workspace_id as string, rowId: row.id as string, inv, issued };
     });
     // After the commit: tell the team on Discord (and the client on WhatsApp for a new invoice) without making the client wait.
     const { next, ws, rowId, inv } = updated;
@@ -110,7 +112,7 @@ Deno.serve(async req => {
       updated.issued && inv ? tellInvoice(ws, rowId, next, inv.data.number, { kind: "issued", stage: "final", amount: dueOf(inv.data, inv.state, next, "final") }) : null
     ]);
     await later(job);
-    return json(await view(sql, ws, rowId, next, inv, updated.packages));
+    return json(await view(sql, ws, rowId, next, inv, updated.packages, updated.turnaround));
   } catch (e) {
     if (e instanceof DeliveryError || e instanceof InvoiceError) return fail(e.code, e.message, e.code === "not_found" ? 404 : e.code === "server" ? 500 : 400);
     console.error(e);
