@@ -325,10 +325,15 @@ function InvoiceCard({ inv, shoot, pay, notify }: { inv: ClientInvoice; shoot: s
     <div className="gv-inv-actions">
       <button className="outline-button" onClick={() => setViewing(true)}><FileText size={15} /> Lihat invoice</button>
       <button className="outline-button" disabled={saving} onClick={savePdf}><Download size={15} /> {saving ? "Membuat PDF…" : "Unduh PDF"}</button>
-      {open && inv.online && <button className="primary-button" disabled={busy} onClick={payOnline}><CreditCard size={15} /> {busy ? "Membuka…" : `Bayar online ${rp(inv.due)}`}</button>}
-      {open && !inv.review && <button className={inv.online ? "outline-button" : "primary-button"} disabled={busy} onClick={() => file.current?.click()}><Upload size={15} /> {busy ? "Mengunggah…" : "Saya sudah transfer · Unggah bukti"}</button>}
+      {open && !inv.review && <button className={`gv-inv-wide ${inv.online ? "outline-button" : "primary-button"}`} disabled={busy} onClick={() => file.current?.click()}><Upload size={15} /> {busy ? "Mengunggah…" : "Saya sudah transfer · Unggah bukti"}</button>}
       <input ref={file} type="file" hidden accept="image/jpeg,image/png,image/webp,image/heic,application/pdf" onChange={e => upload(e.target.files?.[0])} />
     </div>
+    {open && inv.online && !inv.review && <div className="gv-inv-online">
+      <span className="gv-inv-or">atau bayar online</span>
+      <p>Pembayaran diverifikasi otomatis, tidak perlu kirim bukti.</p>
+      <button className="primary-button" disabled={busy} onClick={payOnline}><CreditCard size={15} /> {busy ? "Membuka…" : `Bayar online ${rp(inv.due)}`}</button>
+      <small>Virtual Account · Kartu Kredit</small>
+    </div>}
     {viewing && <InvoiceViewer doc={inv} shoot={shoot} onClose={() => setViewing(false)} onError={notify} />}
   </section>;
 }
