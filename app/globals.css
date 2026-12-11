@@ -3818,6 +3818,9 @@ body:has(.qb-pick) .qb-bottom, body:has(.qb-pick) .qb-fab { display:none; } .qb-
 .gv-inv-bank button { display:inline-flex; gap:4px; align-items:center; border:1px solid #d6ccf5; background:#fff; color:#6d28d9; border-radius:8px; padding:4px 10px; font-weight:700; font-size:12px; cursor:pointer; }
 .gv-inv-note { margin:0; font-size:13px; background:#fff8ec; color:#7a3f06; border-radius:10px; padding:9px 12px; display:flex; gap:6px; align-items:flex-start; } .gv-inv-note.no { background:#fde4e4; color:#8f1d1d; }
 .gv-inv-actions { display:flex; flex-wrap:wrap; gap:8px; } .gv-inv-actions .primary-button { flex:1 1 220px; justify-content:center; }
+.gv-inv-actions > button { flex:1 1 140px; justify-content:center; } .gv-inv-actions .gv-inv-wide { flex-basis:100%; }
+.gv-inv-online { display:flex; flex-direction:column; gap:8px; text-align:center; } .gv-inv-online p { margin:0; font-size:13px; color:var(--muted); } .gv-inv-online small { font-size:12px; color:var(--muted); } .gv-inv-online .primary-button { justify-content:center; }
+.gv-inv-or { display:flex; align-items:center; gap:10px; font-size:11.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); } .gv-inv-or::before, .gv-inv-or::after { content:""; flex:1; height:1px; background:var(--line); }
 .gv-locked .gv-done-icon { background:#efe8fd; color:#6d28d9; }
 .gv-lockgrid { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; width:100%; max-width:520px; margin-top:8px; } .gv-lockgrid img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; filter:blur(7px) grayscale(.3); }
 .sc-confirmed { display:inline-flex; align-items:center; gap:3px; font-style:normal; font-size:11.5px; font-weight:700; color:#13804f; background:#e3f7e9; border-radius:999px; padding:2px 8px; }
