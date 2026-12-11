@@ -4,8 +4,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.9";
 import { ADDON_KEY, applyClientAction, normalizeTurnaround, TURNAROUND_KEY, clientActionDc, discordOn, DISCORD_EVENTS_KEY, type DcId, DeliveryError, discordMessage, forClient, normalizeAddons, sendDiscord, type ClientAction, type DiscordPayload, type Gallery } from "./delivery.ts";
-import { announce } from "./invoice-server.ts";
-import { addProof, billingOf, clientInvoice, dueOf, finalLocked, InvoiceError, invoiceTotal, issueStage, lockFinals, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
+import { announce, teamInvoiceOp } from "./invoice-server.ts";
+import { addProof, billingOf, clientInvoice, dueOf, midtransHosts, midtransOrder, midtransPaid, openStage, parseMidtransOrder, finalLocked, InvoiceError, invoiceTotal, issueStage, lockFinals, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -46,7 +46,27 @@ const invoiceOf = async (q: Q, rowId: string, lock = false): Promise<Inv> => {
 /** What the client's page receives: final files hidden while the invoice is unpaid, plus the invoice itself. */
 async function view(q: Q, ws: string, rowId: string, g: Gallery, inv: Inv, packages?: unknown, turnaround?: unknown) {
   const [b] = inv ? await q`select data from public.billing_settings where workspace_id = ${ws}::uuid` : [null];
-  return { ...forClient(lockFinals(g, finalLocked(inv?.data, inv?.state, g))), addonPackages: packages ?? await packagesFor(q, ws), turnaround: turnaround ?? await turnaroundFor(q, ws), invoice: inv ? clientInvoice(inv.data, inv.state, g, billingOf(b?.data)) : null };
+  return { ...forClient(lockFinals(g, finalLocked(inv?.data, inv?.state, g))), addonPackages: packages ?? await packagesFor(q, ws), turnaround: turnaround ?? await turnaroundFor(q, ws), invoice: inv ? { ...clientInvoice(inv.data, inv.state, g, billingOf(b?.data)), online: !!(openStage(inv.data, inv.state, g) && await secret(ws, "midtrans_server")) } : null };
+}
+const sha512 = async (text: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-512", new TextEncoder().encode(text)))].map(b => b.toString(16).padStart(2, "0")).join("");
+const basic = (key: string) => `Basic ${btoa(`${key}:`)}`;
+/**
+ * Midtrans payment notification (Settings › Integrasi › Midtrans shows this URL). The body is only a hint:
+ * its signature must match the workspace's server key, and the status is then read back from Midtrans itself.
+ */
+async function midtransNotify(body: Record<string, unknown>) {
+  const orderId = String(body.order_id ?? ""), o = parseMidtransOrder(orderId);
+  if (!o) return json({ ok: true, ignored: "order" }); // e.g. the dashboard's test notification
+  const [row] = await sql`select workspace_id from public.galleries where id = ${o.rowId}::uuid`;
+  const key = row ? await secret(row.workspace_id, "midtrans_server") : null;
+  if (!row || !key) return json({ ok: true, ignored: "project" });
+  if (await sha512(`${orderId}${body.status_code ?? ""}${body.gross_amount ?? ""}${key}`) !== String(body.signature_key ?? "")) return fail("signature", "Signature tidak cocok.", 401);
+  const st = await fetch(`${midtransHosts(key).api}/v2/${orderId}/status`, { headers: { Authorization: basic(key), Accept: "application/json" } }).then(r => r.json()).catch(() => null);
+  if (!st || st.order_id !== orderId) return fail("upstream", "Status Midtrans tidak terbaca.", 502);
+  if (!midtransPaid(st)) return json({ ok: true, status: st.transaction_status });
+  const r = await teamInvoiceOp({ sql, secret, app: APP }, row.workspace_id, o.rowId, { op: "online", stage: o.stage, orderId, amount: Number(st.gross_amount) }, "Midtrans");
+  if (r) await later(tellInvoice(row.workspace_id, o.rowId, r.g, r.number, r.event));
+  return json({ ok: true, recorded: !!r });
 }
 const ACTIONS = new Set(["photo", "draft-note", "revision-note", "addon", "rush", "submit", "submit-raw", "approve", "revision", "video-note", "video-note-del", "video-revision", "video-approve"]);
 const PROOF_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "application/pdf": "pdf" };
@@ -56,6 +76,9 @@ Deno.serve(async req => {
   if (req.method !== "POST") return fail("method", "Gunakan POST.", 405);
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return fail("input", "Body harus JSON."); }
+  if (typeof body.order_id === "string" && typeof body.signature_key === "string") {
+    try { return await midtransNotify(body); } catch (e) { console.error("midtrans", e); return fail("server", "Gagal memproses notifikasi.", 500); }
+  }
   const slug = String(body.slug ?? "").toLowerCase();
   if (!/^[a-z0-9-]{1,90}$/.test(slug)) return fail("not_found", "Galeri tidak ditemukan.", 404);
   const action = String(body.action ?? "get");
@@ -88,6 +111,25 @@ Deno.serve(async req => {
       const job = tellInvoice(done.ws, done.rowId, done.g, done.inv.data.number, { kind: "proof", stage, amount: done.payment.amount, rowId: done.rowId, paymentId: done.payment.id, proofUrl: signed?.signedURL ? `${SB}/storage/v1${signed.signedURL}` : undefined, bank: billingOf(b?.data).bank });
       await later(job);
       return json(await view(sql, done.ws, done.rowId, done.g, done.inv));
+    }
+    if (action === "pay-online") {
+      // Midtrans Snap: a payment page for exactly what is due now; the notification above records it.
+      const [row] = await sql`select id, data, workspace_id from public.galleries where slug = ${slug}`;
+      if (!row) return fail("not_found", "Galeri tidak ditemukan.", 404);
+      const g = row.data as Gallery, inv = await invoiceOf(sql, row.id), key = await secret(row.workspace_id, "midtrans_server");
+      if (!key) return fail("input", "Pembayaran online belum tersedia. Silakan transfer manual.");
+      const stage = inv && openStage(inv.data, inv.state, g), amount = stage ? dueOf(inv!.data, inv!.state, g, stage) : 0;
+      if (!stage || amount <= 0) return fail("input", "Tidak ada tagihan yang perlu dibayar.");
+      const orderId = midtransOrder(row.id, stage, new Date()), c = g.client ?? {};
+      const res = await fetch(`${midtransHosts(key).snap}/snap/v1/transactions`, { method: "POST", headers: { Authorization: basic(key), "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({
+        transaction_details: { order_id: orderId, gross_amount: Math.round(amount) },
+        item_details: [{ id: stage, price: Math.round(amount), quantity: 1, name: `${stage === "dp" ? "DP" : "Pelunasan"} ${inv!.data.number}`.slice(0, 50) }],
+        customer_details: { first_name: String(c.contact || c.company || "Klien").slice(0, 50), ...(c.email ? { email: c.email } : {}), ...(c.whatsapp ? { phone: String(c.whatsapp).replace(/[^\d+]/g, "").slice(0, 19) } : {}) },
+        callbacks: { finish: `${APP}/gallery/${g.slug}/` }
+      }) });
+      const snap = await res.json().catch(() => ({}));
+      if (!res.ok || !snap.redirect_url) { console.error("midtrans snap", res.status, JSON.stringify(snap).slice(0, 300)); return fail("upstream", "Halaman pembayaran gagal dibuat. Coba lagi atau transfer manual.", 502); }
+      return json({ url: snap.redirect_url });
     }
     if (!ACTIONS.has(action)) return fail("input", "Aksi tidak dikenal.");
     // Row lock so two quick taps on different photos never overwrite each other.

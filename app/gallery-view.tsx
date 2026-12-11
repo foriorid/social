@@ -4,7 +4,7 @@
 // pick Edit (and RAW) photos with notes → wait for editing → review / ask revision → download finals.
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { addToCalendar } from "../supabase/functions/gcal/gcal";
-import { ExternalLink, Building2, Zap, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, FileText, Globe, Heart, Images, Loader2, Lock, MapPin, MessageSquare, Phone, Plus, Send, Sparkles, Upload, X } from "lucide-react";
+import { ExternalLink, Building2, CreditCard, Zap, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, FileText, Globe, Heart, Images, Loader2, Lock, MapPin, MessageSquare, Phone, Plus, Send, Sparkles, Upload, X } from "lucide-react";
 import { supabase } from "./lib/cloud";
 import { PhaseTracker, PHASE_CLASS, fmtDate } from "./delivery";
 import { ClientVideos } from "./video-delivery";
@@ -308,6 +308,12 @@ function InvoiceCard({ inv, shoot, pay, notify }: { inv: ClientInvoice; shoot: s
     catch (e) { notify(e instanceof Error ? e.message : String(e)); }
     setBusy(false); if (file.current) file.current.value = "";
   };
+  // Midtrans' page (QRIS, VA, e-wallet, card); it returns here and the payment shows once Midtrans confirms it.
+  const payOnline = async () => {
+    setBusy(true);
+    try { const { data, error } = await supabase.functions.invoke("gallery", { body: { slug: slugFromLocation(), action: "pay-online" } }); if (error || !data?.url) throw new Error((await (error as { context?: Response })?.context?.json().catch(() => null))?.error ?? "Halaman pembayaran gagal dibuka. Coba lagi."); window.location.href = data.url; }
+    catch (e) { notify(e instanceof Error ? e.message : String(e)); setBusy(false); }
+  };
   return <section className={`gv-card gv-inv ${open ? "due" : ""}`}>
     <div className="gv-inv-h"><span><FileText size={17} /> <b>Invoice {inv.number}</b></span><em className={status[0]}>{status[1]}</em></div>
     {open && <>
@@ -319,7 +325,8 @@ function InvoiceCard({ inv, shoot, pay, notify }: { inv: ClientInvoice; shoot: s
     <div className="gv-inv-actions">
       <button className="outline-button" onClick={() => setViewing(true)}><FileText size={15} /> Lihat invoice</button>
       <button className="outline-button" disabled={saving} onClick={savePdf}><Download size={15} /> {saving ? "Membuat PDF…" : "Unduh PDF"}</button>
-      {open && !inv.review && <button className="primary-button" disabled={busy} onClick={() => file.current?.click()}><Upload size={15} /> {busy ? "Mengunggah…" : "Saya sudah transfer · Unggah bukti"}</button>}
+      {open && inv.online && <button className="primary-button" disabled={busy} onClick={payOnline}><CreditCard size={15} /> {busy ? "Membuka…" : `Bayar online ${rp(inv.due)}`}</button>}
+      {open && !inv.review && <button className={inv.online ? "outline-button" : "primary-button"} disabled={busy} onClick={() => file.current?.click()}><Upload size={15} /> {busy ? "Mengunggah…" : "Saya sudah transfer · Unggah bukti"}</button>}
       <input ref={file} type="file" hidden accept="image/jpeg,image/png,image/webp,image/heic,application/pdf" onChange={e => upload(e.target.files?.[0])} />
     </div>
     {viewing && <InvoiceViewer doc={inv} shoot={shoot} onClose={() => setViewing(false)} onError={notify} />}

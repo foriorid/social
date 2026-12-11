@@ -2,10 +2,10 @@
 // shared by creator-api (the app) and discord-interact (buttons in the project's thread). Callers check the role.
 import type postgres from "npm:postgres@3.4.9";
 import { discordOn, DISCORD_EVENTS_KEY, fillWa, fonnteSend, sendDiscord, waBaseVars, waCustom, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, type Gallery, type WaTemplates } from "./delivery.ts";
-import { decidePayment, dueOf, invoiceDiscord, InvoiceError, invoiceWa, invoiceWaId, invoiceWaVars, issueStage, markPaid, shootText, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
+import { decidePayment, dueOf, invoiceDiscord, InvoiceError, invoiceWa, invoiceWaId, invoiceWaVars, issueStage, markPaid, onlinePaid, shootText, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
 
 type Sql = ReturnType<typeof postgres>;
-export type TeamOp = { op: "issue"; stage: PayStage } | { op: "decide"; paymentId: string; ok: boolean; reason?: string } | { op: "mark"; stage: PayStage };
+export type TeamOp = { op: "issue"; stage: PayStage } | { op: "decide"; paymentId: string; ok: boolean; reason?: string } | { op: "mark"; stage: PayStage } | { op: "online"; stage: PayStage; orderId: string; amount: number };
 export type Deps = { sql: Sql; secret: (ws: string, name: string) => Promise<string | null>; app: string };
 
 /** Applies the change in one transaction; a confirmed DP also confirms the shoot date. Returns the event to announce. */
@@ -23,7 +23,8 @@ export async function teamInvoiceOp(d: Deps, ws: string, rowId: string, op: Team
       state = issueStage(inv, s, g, op.stage, now);
       event = { kind: "issued", stage: op.stage, amount: dueOf(inv, state, g, op.stage), by };
     } else {
-      const r = op.op === "decide" ? decidePayment(s, op.paymentId, op.ok, by, op.reason ?? "", now) : markPaid(inv, s, g, op.stage, by, crypto.randomUUID(), now);
+      const r = op.op === "decide" ? decidePayment(s, op.paymentId, op.ok, by, op.reason ?? "", now) : op.op === "online" ? onlinePaid(s, op.stage, op.orderId, op.amount, now) : markPaid(inv, s, g, op.stage, by, crypto.randomUUID(), now);
+      if (!r) return null; // a repeated online notification: already recorded
       state = r.state;
       if (r.payment.status === "paid") {
         let shoot: string | null = null;

@@ -53,7 +53,7 @@ async function payment(i: Record<string, any>, key: string, ok: boolean, rowId: 
   if (!approvers.includes(String(u.id))) return reply("Hanya Owner/Admin yang terdaftar di Settings › Integrasi › Invoice & Pembayaran yang bisa memproses pembayaran. Buka project di app.", true);
   if (!ok && reason === null) return json({ type: 9, data: { custom_id: `payr:${rowId}:${paymentId}`, title: "Tolak bukti transfer", components: [{ type: 1, components: [{ type: 4, custom_id: "reason", label: "Alasan (dikirim ke klien lewat WhatsApp)", style: 2, required: false, max_length: 300, placeholder: "mis. nominal belum sesuai / transfer belum masuk" }] }] } });
   const deps = { sql, secret, app: APP };
-  const r = await teamInvoiceOp(deps, ws, rowId, { op: "decide", paymentId, ok, reason: reason ?? "" }, by);
+  const r = (await teamInvoiceOp(deps, ws, rowId, { op: "decide", paymentId, ok, reason: reason ?? "" }, by))!;
   await later(announce(deps, ws, rowId, r.g, r.number, r.event));
   return decided(i, ok ? `→ ✅ Dikonfirmasi lunas oleh **${by}**` : `→ ❌ Ditolak oleh **${by}**${reason ? `: ${reason}` : ""}`);
 }

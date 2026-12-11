@@ -86,3 +86,21 @@ test("discount by percent or rupiah lowers the total, DP and doc; list price onl
   assert.equal(doc.subtotal, 2300000); assert.equal(doc.discountAmount, 300000);
   assert.equal(doc.lines[0].listPrice, 2000000); assert.equal(doc.lines[1].listPrice, undefined);
 });
+
+test("midtrans: order id round-trips, paid statuses, sandbox hosts, repeated notifications recorded once", async () => {
+  const m = await import("../../supabase/functions/gallery/invoice.ts");
+  const row = "0b6f1c2e-3a4d-4e5f-8a9b-0c1d2e3f4a5b", id = m.midtransOrder(row, "final", new Date("2026-12-11T00:00:00Z"));
+  assert.ok(id.length <= 50);
+  assert.deepEqual(m.parseMidtransOrder(id), { rowId: row, stage: "final" });
+  assert.equal(m.parseMidtransOrder("payment_notif_test_G123"), null);
+  assert.equal(m.midtransPaid({ transaction_status: "settlement" }), true);
+  assert.equal(m.midtransPaid({ transaction_status: "capture", fraud_status: "challenge" }), false);
+  assert.equal(m.midtransPaid({ transaction_status: "pending" }), false);
+  assert.equal(m.midtransHosts("SB-Mid-server-abc").api, "https://api.sandbox.midtrans.com");
+  assert.equal(m.midtransHosts("Mid-server-abc").snap, "https://app.midtrans.com");
+  const s = { dp: { amount: 500000, issuedAt: "x" }, payments: [] } as never;
+  const r = m.onlinePaid(s, "dp", id, 500000, new Date())!;
+  assert.deepEqual([r.payment.method, r.payment.status, r.payment.amount], ["midtrans", "paid", 500000]);
+  assert.equal(m.onlinePaid(r.state, "dp", id, 500000, new Date()), null);
+  assert.throws(() => m.onlinePaid(s, "final", id, 1, new Date()), /belum terbit/);
+});

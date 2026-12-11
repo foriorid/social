@@ -122,11 +122,31 @@ export function markPaid(inv: InvoiceData, s: InvoiceState, g: Billed, stage: Pa
   return { state: { ...s, payments: [...s.payments, payment] }, payment };
 }
 
+/* ---------- Midtrans (Snap): the client pays online, Midtrans calls back, the payment is recorded as paid ---------- */
+/** Order id that carries the project and stage: <row id without dashes>-<dp|final>-<time base36> (Midtrans allows 50 chars). */
+export const midtransOrder = (rowId: string, stage: PayStage, now: Date) => `${rowId.replace(/-/g, "")}-${stage}-${now.getTime().toString(36)}`;
+export function parseMidtransOrder(id: string): { rowId: string; stage: PayStage } | null {
+  const m = /^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})-(dp|final)-[0-9a-z]{1,12}$/.exec(String(id ?? ""));
+  return m ? { rowId: `${m[1]}-${m[2]}-${m[3]}-${m[4]}-${m[5]}`, stage: m[6] as PayStage } : null;
+}
+/** Sandbox server keys start with "SB-"; the same key decides which Midtrans hosts are used. */
+export const midtransHosts = (serverKey: string) => serverKey.startsWith("SB-") ? { snap: "https://app.sandbox.midtrans.com", api: "https://api.sandbox.midtrans.com" } : { snap: "https://app.midtrans.com", api: "https://api.midtrans.com" };
+/** Midtrans' word for money received (card payments must also pass the fraud check). */
+export const midtransPaid = (st: { transaction_status?: string; fraud_status?: string }) => st.transaction_status === "settlement" || (st.transaction_status === "capture" && (st.fraud_status ?? "accept") === "accept");
+/** Records an online payment; null when this order was already recorded (Midtrans repeats notifications). */
+export function onlinePaid(s: InvoiceState, stage: PayStage, orderId: string, amount: number, now: Date): { state: InvoiceState; payment: Payment } | null {
+  if (s.payments.some(p => p.id === orderId)) return null;
+  if (!(stage === "dp" ? s.dp : s.final)) throw new InvoiceError("input", "Tagihan ini belum terbit.");
+  const at = now.toISOString(), payment: Payment = { id: orderId, stage, amount: Math.round(amount), method: "midtrans", status: "paid", at, decidedAt: at, by: "Midtrans" };
+  return { state: { ...s, payments: [...s.payments, payment] }, payment };
+}
+
 /** What the client's page gets: no receipt paths, only issued stages. */
 export type ClientInvoice = Omit<InvoiceData, "items"> & {
   lines: { title: string; desc?: string; qty: number; price: number; listPrice?: number }[]; subtotal: number; discountAmount: number; total: number;
   dp: { amount: number; issuedAt: string; paid: boolean } | null; final: { issuedAt: string; due: number; paid: boolean } | null;
   open: PayStage | null; due: number; review: boolean; rejected: string | null;
+  /** The workspace takes online payments (Midtrans); set by the gallery function. */ online?: boolean;
   payments: { stage: PayStage; amount: number; status: PayStatus; at: string; decidedAt?: string; method: Payment["method"] }[];
   billing: Pick<BillingSettings, "company" | "address" | "contact" | "bank" | "account" | "accountName" | "terms" | "signature">;
 };
