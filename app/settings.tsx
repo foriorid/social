@@ -13,7 +13,7 @@ import { useTheme, type ThemeChoice } from "./lib/theme";
 import { costIdr, rupiah } from "./lib/logic";
 import { useCallLog, useSettings, useStored } from "./lib/store";
 import { BillingSettingsForm } from "./invoice";
-import { DOKU_SANDBOX_KEY } from "../supabase/functions/gallery/invoice";
+import { DOKU_OFF_KEY, DOKU_SANDBOX_KEY } from "../supabase/functions/gallery/invoice";
 import { NotificationsTab } from "./notif-settings";
 import { BackupTab } from "./backup-settings";
 import { DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions } from "../supabase/functions/gallery/delivery";
@@ -314,6 +314,6 @@ function DiscordTest() {
 
 /** Sandbox keys only work against DOKU's sandbox API, so the mode must match the account the keys came from. */
 function DokuMode() {
-  const [sandbox, setSandbox] = useStored(DOKU_SANDBOX_KEY, false);
-  return <div className="settings-option-row"><div><b>Mode sandbox (uji coba)</b><small>Nyalakan kalau Client ID dan Secret Key diambil dari akun sandbox DOKU (sandbox.doku.com). Matikan untuk akun production.</small></div><Toggle checked={sandbox} onChange={setSandbox} /></div>;
+  const [sandbox, setSandbox] = useStored(DOKU_SANDBOX_KEY, false), [off, setOff] = useStored(DOKU_OFF_KEY, false);
+  return <><div className="settings-option-row"><div><b>Tampilkan tombol “Bayar online” ke klien</b><small>Matikan selama pembayaran online belum bisa dipakai. Key tetap tersimpan; klien hanya melihat opsi transfer manual.</small></div><Toggle checked={!off} onChange={v => setOff(!v)} /></div><div className="settings-option-row"><div><b>Mode sandbox (uji coba)</b><small>Nyalakan kalau Client ID dan Secret Key diambil dari akun sandbox DOKU (sandbox.doku.com). Matikan untuk akun production.</small></div><Toggle checked={sandbox} onChange={setSandbox} /></div></>;
 }

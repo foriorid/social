@@ -5,7 +5,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.9";
 import { ADDON_KEY, applyClientAction, normalizeTurnaround, TURNAROUND_KEY, clientActionDc, discordOn, DISCORD_EVENTS_KEY, type DcId, DeliveryError, discordMessage, forClient, normalizeAddons, sendDiscord, type ClientAction, type DiscordPayload, type Gallery } from "./delivery.ts";
 import { announce, teamInvoiceOp } from "./invoice-server.ts";
-import { addProof, billingOf, clientInvoice, dueOf, DOKU_SANDBOX_KEY, dokuHost, dokuOrder, dokuSign, openStage, parseDokuOrder, finalLocked, InvoiceError, invoiceTotal, issueStage, lockFinals, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
+import { addProof, billingOf, clientInvoice, dueOf, DOKU_OFF_KEY, DOKU_SANDBOX_KEY, dokuHost, dokuOrder, dokuSign, openStage, parseDokuOrder, finalLocked, InvoiceError, invoiceTotal, issueStage, lockFinals, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -46,9 +46,13 @@ const invoiceOf = async (q: Q, rowId: string, lock = false): Promise<Inv> => {
 /** What the client's page receives: final files hidden while the invoice is unpaid, plus the invoice itself. */
 async function view(q: Q, ws: string, rowId: string, g: Gallery, inv: Inv, packages?: unknown, turnaround?: unknown) {
   const [b] = inv ? await q`select data from public.billing_settings where workspace_id = ${ws}::uuid` : [null];
-  return { ...forClient(lockFinals(g, finalLocked(inv?.data, inv?.state, g))), addonPackages: packages ?? await packagesFor(q, ws), turnaround: turnaround ?? await turnaroundFor(q, ws), invoice: inv ? { ...clientInvoice(inv.data, inv.state, g, billingOf(b?.data)), online: !!(openStage(inv.data, inv.state, g) && await secret(ws, "doku_secret")) } : null };
+  return { ...forClient(lockFinals(g, finalLocked(inv?.data, inv?.state, g))), addonPackages: packages ?? await packagesFor(q, ws), turnaround: turnaround ?? await turnaroundFor(q, ws), invoice: inv ? { ...clientInvoice(inv.data, inv.state, g, billingOf(b?.data)), online: !!(openStage(inv.data, inv.state, g) && await secret(ws, "doku_secret") && !await dokuOff(ws)) } : null };
 }
 /** The workspace's DOKU account: Client ID + Secret Key (Settings › Integrasi), sandbox or production. */
+async function dokuOff(ws: string) {
+  const [r] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DOKU_OFF_KEY} limit 1`;
+  return r?.value === true;
+}
 async function dokuOf(ws: string) {
   const [clientId, key, [mode]] = await Promise.all([secret(ws, "doku_client"), secret(ws, "doku_secret"), sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${DOKU_SANDBOX_KEY} limit 1`]);
   return clientId && key ? { clientId, key, host: dokuHost(mode?.value === true) } : null;
@@ -133,7 +137,7 @@ Deno.serve(async req => {
       const [row] = await sql`select id, data, workspace_id from public.galleries where slug = ${slug}`;
       if (!row) return fail("not_found", "Galeri tidak ditemukan.", 404);
       const g = row.data as Gallery, inv = await invoiceOf(sql, row.id), d = await dokuOf(row.workspace_id);
-      if (!d) return fail("input", "Pembayaran online belum tersedia. Silakan transfer manual.");
+      if (!d || await dokuOff(row.workspace_id)) return fail("input", "Pembayaran online belum tersedia. Silakan transfer manual.");
       const stage = inv && openStage(inv.data, inv.state, g), amount = Math.round(stage ? dueOf(inv!.data, inv!.state, g, stage) : 0);
       if (!stage || amount <= 0) return fail("input", "Tidak ada tagihan yang perlu dibayar.");
       const c = g.client ?? {}, back = `${APP}/gallery/${g.slug}/`;
