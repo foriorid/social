@@ -125,6 +125,8 @@ export function markPaid(inv: InvoiceData, s: InvoiceState, g: Billed, stage: Pa
 /* ---------- DOKU Checkout: the client pays online, DOKU calls back, the payment is recorded as paid ---------- */
 /** app_state key: true while the workspace uses DOKU's sandbox (test) account. */
 export const DOKU_SANDBOX_KEY = "dokuSandbox";
+/** Workspace switch that hides "Bayar online" while keys stay saved (notifications still process). */
+export const DOKU_OFF_KEY = "dokuOff";
 /**
  * Invoice number DOKU shows and sends back: <first 12 hex of the project id><D|F><time base36>.
  * Letters and digits only, 21 chars: DOKU allows 30 when card payments are on, no symbols for some channels.
