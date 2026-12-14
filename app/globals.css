@@ -4034,3 +4034,6 @@ html[data-theme="dark"] .nt-tag { background:#221d31; border-color:#2c2640; colo
 html[data-theme="dark"] .nt-pick small, html[data-theme="dark"] .nt-note, html[data-theme="dark"] .nt-hint, html[data-theme="dark"] .nt-me small, html[data-theme="dark"] .nt-head small, html[data-theme="dark"] .nt-edit-head small { color:#a89fbb; }
 html[data-theme="dark"] .nt-status, html[data-theme="dark"] .nt-label, html[data-theme="dark"] .nt-col label, html[data-theme="dark"] .nt-me label { color:#c9c0da; }
 .nt-dc-grid { columns:3 280px; column-gap:16px; } .nt-dc-grid>div { break-inside:avoid; }
+
+.update-bar { position:fixed; left:50%; bottom:16px; transform:translateX(-50%); z-index:1000; display:flex; align-items:center; gap:10px; max-width:calc(100% - 32px); padding:10px 12px 10px 16px; border-radius:12px; background:#1e1436; color:#fff; font-size:13.5px; box-shadow:0 8px 24px rgba(0,0,0,.2); }
+.update-bar button { flex:none; border:0; border-radius:8px; padding:7px 12px; background:#8b5cf6; color:#fff; font:inherit; font-weight:700; cursor:pointer; }
