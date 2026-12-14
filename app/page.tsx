@@ -317,6 +317,7 @@ function AppShell() {
   const [planTarget,setPlanTarget] = useState<{campaignId:string;day:number}|null>(null);
   const [plan] = usePlan();
   useAgentRunner();
+  const stale = useNewVersion();
   const [toast,setToast] = useStored<string>("toast","");
   const [approvals] = useApprovals();
   const [ideas] = useIdeas();
@@ -374,6 +375,7 @@ function AppShell() {
 
   return (
     <main className="app-shell">
+      {stale && <div className="update-bar" role="status">Versi baru FORIOR Workspace tersedia. <button onClick={() => window.location.reload()}>Muat ulang</button></div>}
       <aside className={`sidebar ${mobileNav ? "sidebar-open" : ""}`}>
         <div className="sidebar-top">
           <BrandMark />
@@ -639,4 +641,18 @@ export default function DashboardPage() {
   if (!cloud.workspaceId) return cloud.workspaces.length ? <GateLoading /> : <NoWorkspaceScreen email={cloud.email} error={cloud.error} />;
   // Remount per workspace so no state from the previous workspace survives a switch.
   return <AppShell key={cloud.workspaceId} />;
+}
+
+/** True once a newer deployment is live than the one this tab loaded (checked on focus and every 10 minutes). */
+function useNewVersion() {
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    const mine = process.env.BUILD_SHA;
+    if (!mine) return;
+    const check = () => { if (document.visibilityState === "visible") fetch("/version/", { cache: "no-store" }).then(r => r.json()).then(v => { if (v?.sha && v.sha !== mine) setStale(true); }).catch(() => {}); };
+    const t = window.setInterval(check, 10 * 60 * 1000);
+    document.addEventListener("visibilitychange", check); check();
+    return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", check); };
+  }, []);
+  return stale;
 }
