@@ -337,3 +337,23 @@ test("edit turnaround: working days, package by photo count, priority taken and 
   assert.throws(() => d.applyClientAction({ ...g, phase: "Client Review" }, { action: "rush", id: "express" }, id, now, undefined, t), /tidak bisa diambil/);
   assert.equal(clientActionDc("rush"), "client_rush");
 });
+
+test("client WhatsApp waits outside 08:00–21:30 WIB", async () => {
+  const d = await import("../../supabase/functions/gallery/delivery.ts");
+  const at = (iso: string) => d.waQuietUntil(new Date(iso))?.toISOString() ?? null;
+  assert.equal(at("2026-12-15T01:00:00Z"), null); // 08:00 WIB
+  assert.equal(at("2026-12-15T14:29:00Z"), null); // 21:29 WIB
+  assert.equal(at("2026-12-15T14:30:00Z"), "2026-12-16T01:00:00.000Z"); // 21:30 WIB -> tomorrow 08:00
+  assert.equal(at("2026-12-15T16:00:00Z"), "2026-12-16T01:00:00.000Z"); // 23:00 WIB
+  assert.equal(at("2026-12-15T20:00:00Z"), "2026-12-16T01:00:00.000Z"); // 03:00 WIB next day -> same day 08:00
+  assert.equal(at("2026-12-15T00:59:00Z"), "2026-12-15T01:00:00.000Z"); // 07:59 WIB
+  const queued: unknown[][] = [];
+  const sql = ((s: TemplateStringsArray, ...v: unknown[]) => { queued.push(v); return Promise.resolve([]); });
+  const never = (async () => { throw new Error("must not send"); }) as unknown as typeof fetch;
+  const r = await d.waDeliver(sql, "ws", "tok", "6281", "Halo", new Date("2026-12-15T16:00:00Z"), never);
+  assert.deepEqual(r, { err: null, later: new Date("2026-12-16T01:00:00Z") });
+  assert.deepEqual(queued[0], ["ws", "6281", "Halo", "2026-12-16T01:00:00.000Z"]);
+  const ok = (async () => new Response(JSON.stringify({ status: true }))) as unknown as typeof fetch;
+  assert.deepEqual(await d.waDeliver(sql, "ws", "tok", "6281", "Halo", new Date("2026-12-15T05:00:00Z"), ok), { err: null, later: null });
+  assert.equal(queued.length, 1);
+});

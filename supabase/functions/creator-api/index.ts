@@ -8,7 +8,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
 import { announce, teamInvoiceOp, type TeamOp } from "./invoice-server.ts";
 import { finalLocked, InvoiceError, type InvoiceData, type InvoiceState, type PayStage } from "./invoice.ts";
-import { discordOn, DISCORD_EVENTS_KEY, DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, waDue, threadName, waNumber, waOn, waTemplates, waText, WA_TEMPLATES_KEY, type DcId, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
+import { discordOn, DISCORD_EVENTS_KEY, DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, waDeliver, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, waDue, threadName, waNumber, waOn, waTemplates, waText, WA_TEMPLATES_KEY, type DcId, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -156,11 +156,11 @@ Deno.serve(async req => {
           const [inv] = stage === "final" ? await sql`select data, state from public.invoices where gallery_id = ${rowId}::uuid` : [];
           const token = inv && finalLocked(inv.data as InvoiceData, inv.state as InvoiceState, g) ? null : await secret(ws, "fonnte");
           if (token) {
-            const err = await fonnteSend(token, waNumber(g), waText(g, links(rowId, g).client, stage as WaStage, cfg));
+            const { err, later } = await waDeliver(sql, ws, token, waNumber(g), waText(g, links(rowId, g).client, stage as WaStage, cfg));
             if (err) wa = `⚠️ WhatsApp otomatis ke klien gagal (Fonnte: ${err}).`;
             else {
               await sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object(${stage}::text, ${new Date().toISOString()}::text)), updated_at = now() where id = ${rowId}::uuid`;
-              wa = `📲 WhatsApp ${stage} sudah terkirim otomatis ke klien.`;
+              wa = later ? `📲 WhatsApp ${stage} ke klien dijadwalkan pukul 08.00 WIB (di luar jam kirim).` : `📲 WhatsApp ${stage} sudah terkirim otomatis ke klien.`;
             }
           }
         }
@@ -194,7 +194,7 @@ Deno.serve(async req => {
           const cfg = await waConfig(ws);
           if (body.wa === true && g.shootDate && waOn(cfg, "resched")) {
             const token = await secret(ws, "fonnte");
-            out.wa = !token ? "Token Fonnte belum disimpan" : !waNumber(g) ? "Nomor WhatsApp klien belum diisi" : (await fonnteSend(token, waNumber(g), rescheduleWa(g, links(rowId, g).client, cfg))) ?? "sent";
+            out.wa = !token ? "Token Fonnte belum disimpan" : !waNumber(g) ? "Nomor WhatsApp klien belum diisi" : await waDeliver(sql, ws, token, waNumber(g), rescheduleWa(g, links(rowId, g).client, cfg)).then(r => r.err ?? (r.later ? "queued" : "sent"));
           }
         }
         return json(out);

@@ -400,6 +400,7 @@ function EditDetailsModal({ rowId, g, link, onSave, onClose }: { rowId: string; 
         const r = await callServer<{ renamed?: string; renameError?: string; wa?: string }>("project.changed", { rowId, ...(moved ? { from: g.shootDate ?? "", wa: canTell && tellClient && !!waNumber(next) } : {}) });
         if (r.renameError) msg += ` Nama thread Discord belum berubah (${r.renameError}).`;
         if (r.wa === "sent") msg += " Klien sudah dikabari via WA.";
+        else if (r.wa === "queued") msg += " WA ke klien dijadwalkan pukul 08.00 WIB (di luar jam kirim).";
         else if (r.wa) msg += ` WA ke klien gagal: ${r.wa}.`;
       } catch (e) { msg += ` Notif jadwal gagal: ${e instanceof Error ? e.message : e}`; }
     }
