@@ -4,6 +4,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
+import { fonnteSend } from "./delivery.ts";
 import { DRIVE_SCOPE, SCOPES, backupFileName, backupStamp, emailOf, eventBody, fromGoogle, peekState, readState, signState, type CalEvent } from "./gcal.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
@@ -115,6 +116,18 @@ async function runBackup(ws: string, by: string, accountId?: string) {
   return next;
 }
 
+/** Sends client WhatsApp queued outside sending hours (private.wa_queue); runs from pg_cron at 08:00 WIB. Three tries per message. */
+async function flushWa() {
+  const due = await sql`select id, workspace_id, target, message from private.wa_queue where sent_at is null and send_at <= now() and attempts < 3 order by created_at limit 200`;
+  let sent = 0;
+  for (const r of due) {
+    const token = await secret(r.workspace_id, "fonnte");
+    const err = token ? await fonnteSend(token, r.target, r.message) : "Token Fonnte belum disimpan";
+    if (!err) sent++; else console.error("wa queue", r.id, err);
+    await sql`update private.wa_queue set attempts = attempts + 1, error = ${err}, sent_at = ${err ? null : new Date().toISOString()}::timestamptz where id = ${r.id}::uuid`;
+  }
+  return { due: due.length, sent };
+}
 async function callback(url: URL): Promise<Response> {
   // Query goes before any #hash, so the app's hash route (e.g. #settings) survives the round trip.
   const back = (ret: string, q: Record<string, string>) => { const [base, hash] = ret.split("#"); return new Response(null, { status: 302, headers: { Location: `${base}${base.includes("?") ? "&" : "?"}${new URLSearchParams(q)}${hash ? `#${hash}` : ""}` } }); };
@@ -153,6 +166,7 @@ Deno.serve(async req => {
     if (cronKey) {
       const [k] = await sql`select decrypted_secret as v from vault.decrypted_secrets where name = 'backup_cron_key'`;
       if (!k?.v || k.v !== cronKey) return fail("auth", "Kunci cron salah.", 401);
+      if ((await req.json().catch(() => ({})))?.job === "wa") return json(await flushWa());
       const due = await sql`select workspace_id from public.app_state where key = ${BACKUP_KEY} and coalesce((value->>'auto')::boolean, true) and value ? 'accountId'`;
       const results = [];
       for (const { workspace_id } of due) results.push(await runBackup(workspace_id, "otomatis").then(() => ({ ws: workspace_id, ok: true }), e => ({ ws: workspace_id, ok: false, error: String(e?.message ?? e) })));

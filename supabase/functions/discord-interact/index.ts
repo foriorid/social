@@ -4,7 +4,7 @@
 // "Konfirmasi lunas" / "Tolak" buttons on transfer receipts (only Discord users listed in Settings › Integrasi › Invoice & Pembayaran may press them).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.9";
-import { fonnteSend, waNumber, waTemplates, waText, WA_TEMPLATES_KEY, type Gallery, type WaStage } from "./delivery.ts";
+import { waDeliver, waNumber, waTemplates, waText, WA_TEMPLATES_KEY, type Gallery, type WaStage } from "./delivery.ts";
 import { announce, teamInvoiceOp } from "./invoice-server.ts";
 import { billingOf, InvoiceError } from "./invoice.ts";
 
@@ -90,11 +90,11 @@ Deno.serve(async req => {
     later((async () => {
       try {
         const [t] = await sql`select value from public.app_state where workspace_id = ${ws}::uuid and key = ${WA_TEMPLATES_KEY} limit 1`;
-        const err = await fonnteSend(token, waNumber(g), waText(g, `${APP}/gallery/${g.slug}/`, stage, waTemplates(t?.value)));
+        const { err, later } = await waDeliver(sql, ws, token, waNumber(g), waText(g, `${APP}/gallery/${g.slug}/`, stage, waTemplates(t?.value)));
         if (err) return await edit(`⚠️ WhatsApp tidak terkirim (Fonnte: ${err}).`);
         const at = new Date().toISOString();
         await sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object(${stage}::text, ${at}::text)), updated_at = now() where id = ${rowId}::uuid`;
-        await edit(`📲 WhatsApp **${stage}** terkirim ke klien oleh **${by}**${g.waSent?.[stage] ? " (kirim ulang)" : ""}.`);
+        await edit(`📲 WhatsApp **${stage}** ${later ? "dijadwalkan pukul 08.00 WIB (di luar jam kirim)" : "terkirim"} ke klien oleh **${by}**${g.waSent?.[stage] ? " (kirim ulang)" : ""}.`);
       } catch (e) { console.error(e); await edit("Terjadi kesalahan di server. Coba lagi.").catch(() => {}); }
     })());
     return json({ type: 5 });

@@ -502,6 +502,21 @@ export async function fonnteSend(token: string, target: string, message: string,
     return r.ok && data?.status === true ? null : String(data?.reason ?? `HTTP ${r.status}`);
   } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
+/** Client WhatsApp only goes out 08:00–21:30 WIB. Returns the next 08:00 WIB when `now` is outside that, else null. */
+export function waQuietUntil(now: Date): Date | null {
+  const wib = new Date(now.getTime() + 7 * 3600_000), m = wib.getUTCHours() * 60 + wib.getUTCMinutes();
+  if (m >= 8 * 60 && m < 21 * 60 + 30) return null;
+  return new Date(Date.UTC(wib.getUTCFullYear(), wib.getUTCMonth(), wib.getUTCDate() + (m >= 8 * 60 ? 1 : 0), 1)); // 01:00 UTC = 08:00 WIB
+}
+type Sql = (s: TemplateStringsArray, ...v: unknown[]) => PromiseLike<unknown>;
+/** Sends a client WhatsApp now, or outside sending hours queues it for 08:00 WIB (private.wa_queue, flushed by the gcal cron).
+ *  `err` is Fonnte's reason when sending failed; `later` is the queued send time. */
+export async function waDeliver(sql: Sql, ws: string, token: string, target: string, message: string, now = new Date(), f: typeof fetch = fetch): Promise<{ err: string | null; later: Date | null }> {
+  const later = waQuietUntil(now);
+  if (!later) return { err: await fonnteSend(token, target, message, f), later: null };
+  await sql`insert into private.wa_queue (workspace_id, target, message, send_at) values (${ws}::uuid, ${target}, ${message}, ${later.toISOString()}::timestamptz)`;
+  return { err: null, later };
+}
 export type DiscordStage = "editing" | "preview" | "draft" | "revision" | "final";
 /** Team message for the editor's steps: started editing (FYI, no ping); preview, draft or final ready (ping the admin, client link on its own line to copy).
  *  With `sendRowId` (WhatsApp gateway set up, message goes through the bot) the WhatsApp button sends from the server; otherwise it opens wa.me. */

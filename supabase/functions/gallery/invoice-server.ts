@@ -1,7 +1,7 @@
 // Server side of invoice changes made by the team (issue a stage, confirm / reject a receipt, record a payment),
 // shared by creator-api (the app) and discord-interact (buttons in the project's thread). Callers check the role.
 import type postgres from "npm:postgres@3.4.9";
-import { discordOn, DISCORD_EVENTS_KEY, fillWa, fonnteSend, sendDiscord, waBaseVars, waCustom, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, type Gallery, type WaTemplates } from "./delivery.ts";
+import { discordOn, DISCORD_EVENTS_KEY, fillWa, waDeliver, sendDiscord, waBaseVars, waCustom, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, type Gallery, type WaTemplates } from "./delivery.ts";
 import { decidePayment, dueOf, invoiceDiscord, InvoiceError, invoiceWa, invoiceWaId, invoiceWaVars, issueStage, markPaid, onlinePaid, shootText, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
 
 type Sql = ReturnType<typeof postgres>;
@@ -62,7 +62,7 @@ export async function announce(d: Deps, ws: string, rowId: string, g: Gallery, n
     const text = clientInvoiceWa(waTemplates(t?.value), g, number, e, links.client);
     const token = text && waNumber(g) ? await d.secret(ws, "fonnte") : null;
     if (text && token) {
-      const err = await fonnteSend(token, waNumber(g), text);
+      const { err } = await waDeliver(d.sql, ws, token, waNumber(g), text);
       if (err) console.error("fonnte", err);
       // That message already sent the download link: no separate "final ready" WhatsApp later.
       else if (e.kind === "paid" && e.stage === "final" && g.finalPhotos?.length) await d.sql`update public.galleries set data = data || jsonb_build_object('waSent', coalesce(data->'waSent', '{}'::jsonb) || jsonb_build_object('final', ${new Date().toISOString()}::text)), updated_at = now() where id = ${rowId}::uuid`;
