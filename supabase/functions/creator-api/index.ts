@@ -7,6 +7,7 @@ import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
 import { announce, teamInvoiceOp, type TeamOp } from "./invoice-server.ts";
+import { cleanDoc, copyPhoto, googleToken, parseServiceAccount, SHOWCASE, ShowcaseError, showcaseSlug, writeShowcase } from "./showcase.ts";
 import { finalLocked, InvoiceError, type InvoiceData, type InvoiceState, type PayStage } from "./invoice.ts";
 import { discordOn, DISCORD_EVENTS_KEY, DISCORD_GUILD_KEY, DISCORD_MENTION_KEY, discordMentions, discordPhaseMessage, discordProjectMessage, fonnteSend, waDeliver, monthChannel, parseThreadLink, rescheduleDiscord, rescheduleWa, sendDiscord, waDue, threadName, waNumber, waOn, waTemplates, waText, WA_TEMPLATES_KEY, type DcId, type DiscordStage, type DiscordThread, type Gallery, type WaStage } from "./delivery.ts";
 
@@ -19,7 +20,7 @@ const auth = createClient(Deno.env.get("SUPABASE_URL")!, JSON.parse(Deno.env.get
 // Admin client for invitations only (creates the invited account and its sign-in link; sends no email).
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}").default ?? "";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-const NAMES = ["anthropic", "google", "meta_token", "ig_user_id", "meta_app_secret", "google_client_id", "google_client_secret", "discord_webhook", "discord_bot", "discord_public_key", "fonnte", "doku_client", "doku_secret"] as const;
+const NAMES = ["anthropic", "google", "meta_token", "ig_user_id", "meta_app_secret", "google_client_id", "google_client_secret", "discord_webhook", "discord_bot", "discord_public_key", "fonnte", "doku_client", "doku_secret", "showcase_sa"] as const;
 /** Discord channel webhook (Settings › Integrasi): only real Discord webhook URLs are accepted. */
 const DISCORD = /^https:\/\/(?:canary\.|ptb\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d{5,}\/[\w-]{20,}$/;
 /** Discord REST call as the workspace's bot; throws with Discord's own message when it refuses. */
@@ -111,6 +112,8 @@ Deno.serve(async req => {
         if (name === "fonnte" && value && !/^\S{8,200}$/.test(value)) return fail("input", "Itu bukan token Fonnte. Salin dari fonnte.com › Device › Token.");
         if (name === "doku_client" && value && !/^[A-Za-z0-9][\w-]{5,80}$/.test(value)) return fail("input", "Itu bukan Client ID DOKU. Salin dari DOKU Dashboard › Integration › API Keys (mis. BRN-0000-0000000000000).");
         if (name === "doku_secret" && value && !/^\S{10,200}$/.test(value)) return fail("input", "Itu bukan Secret Key DOKU. Salin dari DOKU Dashboard › Integration › API Keys.");
+        if (name === "showcase_sa" && value && !parseServiceAccount(value)) return fail("input", "Itu bukan file service account Firebase. Buka Firebase › Project settings › Service accounts › Generate new private key, lalu tempel seluruh isi file JSON-nya.");
+        if (name === "showcase_sa" && value && parseServiceAccount(value)!.project_id !== SHOWCASE.project) return fail("input", `Service account ini milik project \"${parseServiceAccount(value)!.project_id}\", bukan \"${SHOWCASE.project}\".`);
         if (name === "discord_webhook" && value && !DISCORD.test(value)) return fail("input", "Itu bukan URL webhook Discord. Salin dari Discord: Pengaturan Server › Integrasi › Webhook › Salin URL Webhook.");
         await sql`select private.set_secret(${user}::uuid, ${name}, ${value})`;
         return json({ ok: true });
@@ -336,6 +339,35 @@ Deno.serve(async req => {
           pageToken = data.nextPageToken ?? "";
         } while (pageToken && files.length < 5000);
         return json({ files });
+      }
+      case "showcase.upload":
+      case "showcase.publish": {
+        if (RANK[role] < RANK.admin) return fail("forbidden", "Hanya Owner/Admin yang bisa publish ke Showcase.", 403);
+        const rowId = String(body.rowId ?? "");
+        if (!UUID.test(rowId)) return fail("input", "Project tidak dikenal.");
+        const [row] = await sql`select data from public.galleries where id = ${rowId}::uuid and workspace_id = ${ws}::uuid`;
+        if (!row) return fail("input", "Project tidak ditemukan.");
+        const sa = parseServiceAccount(await secret(ws, "showcase_sa") ?? "");
+        if (!sa) return fail("no_key", "Service account Firebase belum disimpan. Buka Settings › Integrasi › Showcase.");
+        const g = row.data as Gallery;
+        try {
+          const token = await googleToken(sa);
+          if (body.action === "showcase.upload") {
+            const fileId = String(body.fileId ?? "");
+            // Only this project's own photos can be copied to the public site.
+            if (![...g.previewPhotos, ...g.draftPhotos, ...g.revisionPhotos, ...g.finalPhotos].some(p => p.id === fileId)) return fail("input", "Foto tidak ada di project ini.");
+            return json({ url: await copyPhoto(token, fileId) });
+          }
+          const doc = cleanDoc(body), now = Date.now(), id = g.showcase?.id ?? `foto-${now}`;
+          await writeShowcase(token, id, doc, now);
+          const files = Object.fromEntries(Object.entries(body.files && typeof body.files === "object" ? body.files as Record<string, unknown> : {}).filter(([, u]) => typeof u === "string" && (doc.gallery.includes(u) || doc.image === u)));
+          const showcase = { id, at: new Date(now).toISOString(), url: `${SHOWCASE.site}/p/${showcaseSlug(doc.title)}`, files };
+          await sql`update public.galleries set data = jsonb_set(data, '{showcase}', ${sql.json(showcase)}), updated_at = now() where id = ${rowId}::uuid`;
+          return json({ showcase });
+        } catch (e) {
+          if (e instanceof ShowcaseError) return fail("upstream", e.message, 502);
+          throw e;
+        }
       }
       case "workspace.galleries": {
         if (RANK[role] < RANK.admin) return fail("forbidden", "Hanya Owner/Admin yang bisa mengimpor dari Workspace.", 403);

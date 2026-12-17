@@ -109,7 +109,7 @@ function WorkspaceTab({ go }: { go: (t: Tab) => void }) {
       <h3 className="sx-h">AI &amp; biaya</h3>
       <button className="sx-sum" onClick={() => go("AI & Models")}><span><small>Bulan ini</small><b>{rupiah(usage.idr)}</b><em>{usage.calls} panggilan</em></span><span><small>Batas per bulan</small><b>{settings.budgetIdr ? rupiah(settings.budgetIdr) : "Tanpa batas"}</b><em>{settings.budgetIdr ? `terpakai ${percent}%` : "—"}</em></span></button>
       <h3 className="sx-h">Integrasi</h3>
-      <div className="sx-list">{[["Anthropic (Claude)", "Semua fitur AI", !!keys.anthropic, "AI & Models"], ["Google Drive", "Asset Library", !!keys.google, "Integrasi"], ["Google Calendar", "Jadwal Shoot", !!(keys.google_client_id && keys.google_client_secret), "Integrasi"], ["Meta / Instagram", "Auto DM, Bedah Akun", !!(keys.meta_token && keys.ig_user_id), "Integrasi"], ["WhatsApp (Fonnte)", "Kirim WA ke klien", !!keys.fonnte, "Integrasi"], ["DOKU", "Pembayaran online klien", !!keys.doku_client && !!keys.doku_secret, "Integrasi"]].map(([t, s, on, to]) =>
+      <div className="sx-list">{[["Anthropic (Claude)", "Semua fitur AI", !!keys.anthropic, "AI & Models"], ["Google Drive", "Asset Library", !!keys.google, "Integrasi"], ["Google Calendar", "Jadwal Shoot", !!(keys.google_client_id && keys.google_client_secret), "Integrasi"], ["Meta / Instagram", "Auto DM, Bedah Akun", !!(keys.meta_token && keys.ig_user_id), "Integrasi"], ["WhatsApp (Fonnte)", "Kirim WA ke klien", !!keys.fonnte, "Integrasi"], ["DOKU", "Pembayaran online klien", !!keys.doku_client && !!keys.doku_secret, "Integrasi"], ["Showcase", "Publish ke showcase.forior.id", !!keys.showcase_sa, "Integrasi"]].map(([t, s, on, to]) =>
         <button key={t as string} className="sx-row" onClick={() => go(to as Tab)}><span className="sx-x"><b>{t as string}</b><small>{s as string}</small></span><Ok on={on as boolean} /></button>)}</div>
     </>}
   </>;
@@ -229,6 +229,9 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
         <KeyField id="doku-client" label="CLIENT ID DOKU" server="doku_client" placeholder="BRN-…" local="" setLocal={() => {}} hint="Kode BRN-… di bawah nama bisnis (pojok kiri atas dashboard.doku.com) — klik ikon salin di sebelahnya." />
         <KeyField id="doku-secret" label="SECRET KEY DOKU" server="doku_secret" placeholder="SK-…" local="" setLocal={() => {}} hint={<>Dashboard DOKU › Integrations › Checkout (atau Settings) › salin <b>Secret Key</b>. Notification URL tidak perlu diatur di dashboard DOKU: sistem mengirimkannya otomatis di setiap transaksi. Setelah tersimpan, klien melihat tombol “Bayar online” di invoice, dan pembayaran yang berhasil langsung tercatat lunas.</>} />
         <DokuMode />
+      </Group>
+      <Group icon={<Sparkles size={17} />} title="Showcase (showcase.forior.id)" sub="Publish foto project ke portofolio" status={<Ok on={!!k.showcase_sa} />}>
+        <KeyField id="showcase-sa" label="SERVICE ACCOUNT FIREBASE (JSON)" server="showcase_sa" placeholder='{"type": "service_account", …}' local="" setLocal={() => {}} hint={<>Buka console.firebase.google.com › project <b>forior-showcase</b> › ikon gear › Project settings › tab <b>Service accounts</b> › <b>Generate new private key</b>. File JSON yang terunduh dibuka dengan Notepad/TextEdit, salin seluruh isinya ke sini, lalu simpan. Setelah tersimpan, menu ⋯ di setiap project punya <b>Publish ke Showcase</b>. Hapus file JSON-nya dari komputer setelah disimpan.</>} />
       </Group>
       <Group icon={<Receipt size={17} />} title="Invoice & Pembayaran" sub="Kop invoice, rekening, nomor invoice, konfirmasi dari Discord">
         <BillingSettingsForm />
