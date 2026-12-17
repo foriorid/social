@@ -357,3 +357,11 @@ test("client WhatsApp waits outside 08:00–21:30 WIB", async () => {
   assert.deepEqual(await d.waDeliver(sql, "ws", "tok", "6281", "Halo", new Date("2026-12-15T05:00:00Z"), ok), { err: null, later: null });
   assert.equal(queued.length, 1);
 });
+
+test("importedCreatedAt keeps Workspace's date so imports sort below new projects", async () => {
+  const { importedCreatedAt } = await import("../../supabase/functions/gallery/delivery.ts");
+  const now = Date.parse("2026-12-17T00:00:00Z");
+  assert.equal(importedCreatedAt("2026-07-07T08:50:14.773Z", now), "2026-07-07T08:50:14.773Z");
+  assert.equal(importedCreatedAt("2030-01-01T00:00:00Z", now), "2026-12-17T00:00:00.000Z");
+  assert.equal(importedCreatedAt(undefined, now), "1970-01-01T00:00:00.000Z");
+});

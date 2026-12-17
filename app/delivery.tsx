@@ -17,7 +17,7 @@ import { isEmail } from "../supabase/functions/gcal/gcal";
 import { AdminVideos } from "./video-delivery";
 import { SHOWCASE_CATEGORIES } from "../supabase/functions/creator-api/showcase";
 import { InvoiceTab } from "./invoice";
-import { CITIES, cityCode, mapsLink, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, editEstimate, normalizeTurnaround, TURNAROUND, TURNAROUND_KEY, type Turnaround, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
+import { CITIES, cityCode, mapsLink, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, editEstimate, normalizeTurnaround, TURNAROUND, TURNAROUND_KEY, type Turnaround, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, importedCreatedAt, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
 type Row = { id: string; slug: string; data: Gallery; updated_at: string };
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -199,7 +199,8 @@ function ImportModal({ rows, onClose, onDone }: { rows: Row[]; onClose: () => vo
         // Re-import merges, so notes and picks made in Hub survive. "Edited" = changed over a minute after the last import.
         const edited = !!old && Date.parse(old.updated_at) - Date.parse(old.data.importedAt ?? old.data.createdAt) > 60_000;
         const data = { ...(old ? mergeImport(old.data, fresh, edited) : fresh), importedFrom: "workspace.forior.id", importedAt: new Date().toISOString() };
-        const { error } = old ? await supabase.from("galleries").update({ data, updated_at: new Date().toISOString() }).eq("id", id) : await supabase.from("galleries").insert({ id, slug, data, workspace_id: readCloud().workspaceId });
+        // Keep the original creation date so imported galleries sort below projects made here.
+        const { error } = old ? await supabase.from("galleries").update({ data, updated_at: new Date().toISOString() }).eq("id", id) : await supabase.from("galleries").insert({ id, slug, data, workspace_id: readCloud().workspaceId, created_at: importedCreatedAt(doc.createdAt) });
         if (error) throw new Error(`${doc.title}: ${error.message}`);
         if (old) updated++; else added++;
       }
