@@ -106,7 +106,7 @@ function DeliveryInner() {
   const [importing, setImporting] = useState(false);
   const [pricing, setPricing] = useState(false), [timing, setTiming] = useState(false);
   const canPrice = activeWorkspace()?.role !== "editor";
-  const [query, setQuery] = useState(""), [phase, setPhaseFilter] = useState<"" | Phase>("");
+  const [query, setQuery] = useState(""), [status, setStatus] = useState<"" | "done" | "active">("");
   const open = rows.find(r => r.id === openId);
   // "+ Project / shoot" on the dashboard and bottom bar links to #/photo-delivery/new.
   useEffect(() => { if (openId === "new") { setCreating(true); setOpenId(null); } }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -126,7 +126,7 @@ function DeliveryInner() {
   };
 
   if (open) return <GalleryManage row={open} onBack={() => setOpenId(null)} onSave={data => save(open, data)} onLocal={data => setRows(rs => rs.map(r => (r.id === open.id ? { ...r, data } : r)))} onDelete={() => remove(open)} />;
-  const shown = rows.filter(r => (!phase || r.data.phase === phase) && `${r.data.title} ${r.data.client?.company ?? ""} ${r.data.client?.contact ?? ""}`.toLowerCase().includes(query.toLowerCase()));
+  const shown = rows.filter(r => (!status || (r.data.phase === "Done") === (status === "done")) && `${r.data.title} ${r.data.client?.company ?? ""} ${r.data.client?.contact ?? ""}`.toLowerCase().includes(query.toLowerCase()));
   const count = (p: Phase[]) => rows.filter(r => p.includes(r.data.phase)).length;
 
   return <div className="module-page dl-page">
@@ -139,7 +139,7 @@ function DeliveryInner() {
     <section className="panel dl-list-panel">
       <div className="dl-toolbar">
         <div className="search-field"><Search size={15} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Cari galeri atau klien…" aria-label="Cari galeri" /></div>
-        <div className="f-chips">{(["", ...PHASES] as const).map(p => <button key={p || "all"} className={phase === p ? "active" : ""} onClick={() => setPhaseFilter(p)}>{p ? PHASE_SHORT[p] : "Semua"}</button>)}</div>
+        <div className="f-chips">{([["", "Semua"], ["done", "Selesai"], ["active", "Proses"]] as const).map(([v, label]) => <button key={v || "all"} className={status === v ? "active" : ""} onClick={() => setStatus(v)}>{label}</button>)}</div>
         <button className="outline-button" onClick={load} aria-label="Muat ulang"><RefreshCw size={15} /></button>
         {canPrice && <button className="outline-button" onClick={() => setPricing(true)}><Tag size={15} /> Harga add-on</button>}
         {canPrice && <button className="outline-button" onClick={() => setTiming(true)}><Clock size={15} /> Durasi edit</button>}
