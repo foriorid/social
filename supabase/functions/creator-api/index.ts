@@ -361,7 +361,7 @@ Deno.serve(async req => {
           const doc = cleanDoc(body), now = Date.now(), id = g.showcase?.id ?? `foto-${now}`;
           await writeShowcase(token, id, doc, now);
           const files = Object.fromEntries(Object.entries(body.files && typeof body.files === "object" ? body.files as Record<string, unknown> : {}).filter(([, u]) => typeof u === "string" && (doc.gallery.includes(u) || doc.image === u)));
-          const showcase = { id, at: new Date(now).toISOString(), url: `${SHOWCASE.site}/p/${showcaseSlug(doc.title)}`, files };
+          const showcase = { id, at: new Date(now).toISOString(), url: `${SHOWCASE.site}/foto/${showcaseSlug(doc.title)}`, files };
           await sql`update public.galleries set data = jsonb_set(data, '{showcase}', ${sql.json(showcase)}), updated_at = now() where id = ${rowId}::uuid`;
           return json({ showcase });
         } catch (e) {

@@ -66,9 +66,9 @@ test("parseBrief also reads requests, notes, operational (no price) and terms", 
 });
 
 test("portfolio cards link out; questions become a form (disabled in preview, thank-you after sending)", () => {
-  const q = { ...newQuote(), portfolio: [{ id: "p", title: "Wemori Villa", location: "Bandung", image: "https://x/img.jpg", url: "https://showcase.forior.id/p/wemori-villa" }], questions: [{ id: "1", text: "Tanggal shooting?" }, { id: "2", text: "  " }] };
+  const q = { ...newQuote(), portfolio: [{ id: "p", title: "Wemori Villa", location: "Bandung", image: "https://x/img.jpg", url: "https://showcase.forior.id/foto/wemori-villa" }], questions: [{ id: "1", text: "Tanggal shooting?" }, { id: "2", text: "  " }] };
   const html = renderQuoteHtml(q);
-  assert.ok(html.includes('href="https://showcase.forior.id/p/wemori-villa"') && html.includes("Wemori Villa"));
+  assert.ok(html.includes('href="https://showcase.forior.id/foto/wemori-villa"') && html.includes("Wemori Villa"));
   assert.ok(html.includes('method="post"') && html.includes('name="a0"') && !html.includes('name="a1"'));
   assert.ok(renderQuoteHtml(q, { preview: true }).includes("disabled"));
   const sent = renderQuoteHtml(q, { sent: true });

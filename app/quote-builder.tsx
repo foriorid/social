@@ -501,7 +501,7 @@ async function loadShowcase(): Promise<ShowcaseItem[]> {
     const category = fsStr(f.categories?.arrayValue?.values?.find(v => fsStr(v) && fsStr(v).toLowerCase() !== "komersial")) || fsStr(f.category).split(",")[0]?.trim() || "";
     const label = type === "foto" ? "" : type[0].toUpperCase() + type.slice(1);
     return { id: docId(d) || title, title, type, at: Number(f.timestamp?.integerValue ?? 0), location: fsStr(f.location), category: category || label,
-      url: type === "foto" ? `https://showcase.forior.id/p/${showcaseSlug(title)}` : /^https:\/\//.test(link) ? link : "https://showcase.forior.id" };
+      url: type === "foto" ? `https://showcase.forior.id/foto/${showcaseSlug(title)}` : /^https:\/\//.test(link) ? link : "https://showcase.forior.id" };
   }).filter(p => p.title).sort((a, b) => b.at - a.at);
 }
 /** Cover pictures (https or inline data:), delivered page by page. */

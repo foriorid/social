@@ -17,7 +17,7 @@ export function parseServiceAccount(raw: string): ServiceAccount | null {
   } catch { return null; }
 }
 
-/** Same as the showcase's slugifyTitle: its photo pages live at /p/<slug>. */
+/** Same as the showcase's slugifyTitle: its photo pages live at /foto/<slug>. */
 export const showcaseSlug = (s: string) => s.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
 
 type FsValue = { stringValue: string } | { integerValue: string } | { nullValue: null } | { arrayValue: { values: FsValue[] } };
