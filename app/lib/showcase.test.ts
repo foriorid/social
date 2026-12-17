@@ -13,7 +13,7 @@ test("showcase service account is recognised", () => {
   assert.equal(parseServiceAccount("bukan json"), null);
 });
 
-test("showcase slug matches the site's /p/ route", () => {
+test("showcase slug matches the site's /foto/ route", () => {
   assert.equal(showcaseSlug("Villa Ubud — Café Été!"), "villa-ubud-cafe-ete");
 });
 
