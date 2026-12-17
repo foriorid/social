@@ -598,6 +598,12 @@ export function discordMessage(before: Gallery, after: Gallery, a: ClientAction,
 }
 
 /** Turns a gallery document from the Workspace app (MongoDB) into this app's shape; missing fields get defaults. */
+/** Workspace's own creation date (never in the future); unknown dates go to the bottom of the list. */
+export function importedCreatedAt(v: unknown, now = Date.now()): string {
+  const t = Date.parse(String(v ?? ""));
+  return new Date(Number.isFinite(t) ? Math.min(t, now) : 0).toISOString();
+}
+
 export function fromWorkspace(doc: Record<string, unknown>, slug: string, now = new Date()): Gallery {
   const base = newGallery({ id: String(doc.id ?? ""), slug, title: String(doc.title ?? "Project") }, now);
   const { _id: _ignored, ...rest } = doc as Record<string, unknown> & { _id?: unknown };
