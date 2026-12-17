@@ -136,6 +136,7 @@ export type Gallery = {
   /** Google Maps link to the property, as pasted (see mapsLink). */ mapsUrl?: string;
   /** The project's Discord thread; notifications go there through the bot. */ discord?: DiscordThread;
   /** When the client was sent each stage's WhatsApp message through the gateway (ISO time). */ waSent?: Partial<Record<WaStage, string>>;
+  /** Its portfolio on showcase.forior.id: Firestore doc id, page URL, and the Drive photo → Firebase copy already made. */ showcase?: { id: string; at: string; url: string; files: Record<string, string> };
   /** Set when the DP is paid and the shoot date is known (Jadwal Shoot shows it as confirmed). */ shootConfirmedAt?: string;
   /** Paid priority edit the client took after choosing; `due` is the Jakarta date it is promised for. */ rush?: Rush | null;
 };

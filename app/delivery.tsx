@@ -5,7 +5,7 @@
 import { confirmDialog } from "./lib/confirm";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpDown, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FolderOpen, Heart, History, Images, LayoutGrid, Link2, List, Mail, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Tag, Trash2, User, X, Film, Zap } from "lucide-react";
+import { ArrowUpDown, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FolderOpen, Heart, History, Images, LayoutGrid, Link2, List, Mail, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Sparkles, Star, Tag, Trash2, User, X, Film, Zap } from "lucide-react";
 import { listDriveFolder } from "./assets";
 import { driveFolderId } from "./lib/flow";
 import { useDetail } from "./lib/hashnav";
@@ -15,6 +15,7 @@ import { useStored } from "./lib/store";
 import { clientGuest, pushShoot, shootSyncOf } from "./lib/shootcal";
 import { isEmail } from "../supabase/functions/gcal/gcal";
 import { AdminVideos } from "./video-delivery";
+import { SHOWCASE_CATEGORIES } from "../supabase/functions/creator-api/showcase";
 import { InvoiceTab } from "./invoice";
 import { CITIES, cityCode, mapsLink, KIND_LABEL, PROJECT_KINDS, threadName, threadUrl, type DiscordThread, type ProjectKind, videoSummary, ADDON_KEY, ADDON_PACKAGES, normalizeAddons, type AddonPackage, editEstimate, normalizeTurnaround, TURNAROUND, TURNAROUND_KEY, type Turnaround, PHASES, PHASE_LABEL, PHASE_SHORT, fromWorkspace, lightroomList, mergeImport, newGallery, setPhase, slugify, uniqueSlug, waLink, waNumber, waOn, waTemplates, WA_TEMPLATES_KEY, withFolder, type FolderType, type WaStage, type Gallery, type Phase, type Photo } from "../supabase/functions/gallery/delivery";
 
@@ -345,6 +346,55 @@ function FolderModal({ type, initial, onLoad, onClose }: { type: FolderType; ini
   </div></div>;
 }
 
+/** Copies chosen photos (any stage) to showcase.forior.id as one portfolio; publishing again updates the same entry. */
+function ShowcaseModal({ rowId, g, onDone, onClose }: { rowId: string; g: Gallery; onDone: (g: Gallery) => void; onClose: () => void }) {
+  const [cloud] = useCloud();
+  const stages = (["final", "revision", "draft", "preview"] as FolderType[]).filter(t => g[`${t}Photos` as const].length);
+  const known = g.showcase?.files ?? {};
+  const all = stages.flatMap(t => g[`${t}Photos` as const]);
+  const [stage, setStage] = useState<FolderType | undefined>(stages[0]);
+  const [picked, setPicked] = useState<string[]>(() => all.filter(p => known[p.id]).map(p => p.id).filter((id, i, a) => a.indexOf(id) === i));
+  const [cover, setCover] = useState(picked[0] ?? "");
+  const guess = SHOWCASE_CATEGORIES.find(c => c.toLowerCase() === (g.plan?.propertyType ?? "").toLowerCase());
+  const [f, setF] = useState({ title: g.title, brand: g.client?.company ?? "", location: g.city ?? "", caption: "", categories: guess ? [guess] : [] as string[] });
+  const [busy, setBusy] = useState("");
+  const photos = stage ? g[`${stage}Photos` as const] : [];
+  const toggle = (id: string) => { setPicked(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]); if (!cover) setCover(id); else if (cover === id) setCover(picked.find(x => x !== id) ?? ""); };
+  const allOn = photos.length > 0 && photos.every(p => picked.includes(p.id));
+  const publish = async () => {
+    const order = [cover, ...picked.filter(id => id !== cover)], urls: Record<string, string> = { ...known };
+    try {
+      let done = 0;
+      const todo = order.filter(id => !urls[id]);
+      const work = async () => { for (let id = todo.shift(); id; id = todo.shift()) { setBusy(`Menyalin foto ${++done}/${order.filter(x => !known[x]).length}…`); urls[id] = (await callServer<{ url: string }>("showcase.upload", { rowId, fileId: id })).url; } };
+      await Promise.all([work(), work(), work()]);
+      setBusy("Menyimpan ke showcase…");
+      const { showcase } = await callServer<{ showcase: NonNullable<Gallery["showcase"]> }>("showcase.publish", { rowId, ...f, image: urls[cover], gallery: order.slice(1).map(id => urls[id]), files: Object.fromEntries(order.map(id => [id, urls[id]])) });
+      onDone({ ...g, showcase });
+      notify(`Tampil di showcase: ${showcase.url}`); onClose();
+    } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
+  };
+  const ready = f.title.trim() && f.categories.length && cover && picked.includes(cover);
+  return <div className="modal-backdrop" onClick={() => !busy && onClose()}><div className="quick-modal cp-modal sc-modal" role="dialog" aria-label="Publish ke Showcase" onClick={e => e.stopPropagation()}>
+    <button className="modal-close" onClick={onClose} aria-label="Tutup" disabled={!!busy}><X size={18} /></button>
+    <div className="cp-modal-head"><span className="modal-icon"><Sparkles size={21} /></span><div><h2>{g.showcase ? "Update di Showcase" : "Publish ke Showcase"}</h2><p>Foto terpilih disalin ke showcase.forior.id sebagai satu portofolio.{g.showcase && <> Sudah tampil di <a href={g.showcase.url} target="_blank" rel="noreferrer">{g.showcase.url.replace("https://", "")}</a>; publish lagi akan memperbaruinya.</>}</p></div></div>
+    {!cloud.keys.showcase_sa ? <p className="x-empty">Simpan dulu service account Firebase di Settings › Integrasi › Showcase.</p> : !stages.length ? <p className="x-empty">Project ini belum punya foto.</p> : <>
+      <div className="dl-form">
+        <div className="settings-field full"><label htmlFor="sc-title">Judul</label><input id="sc-title" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} maxLength={140} /></div>
+        <div className="settings-field"><label htmlFor="sc-brand">Brand / properti</label><input id="sc-brand" value={f.brand} onChange={e => setF({ ...f, brand: e.target.value })} placeholder="Kosongkan bila tidak ingin ditampilkan" /></div>
+        <div className="settings-field"><label htmlFor="sc-loc">Lokasi</label><input id="sc-loc" value={f.location} onChange={e => setF({ ...f, location: e.target.value })} /></div>
+        <div className="settings-field full"><label>Kategori</label><div className="f-chips sc-cats">{SHOWCASE_CATEGORIES.map(c => <button type="button" key={c} className={f.categories.includes(c) ? "active" : ""} onClick={() => setF({ ...f, categories: f.categories.includes(c) ? f.categories.filter(x => x !== c) : [...f.categories, c] })}>{c}</button>)}</div></div>
+        <div className="settings-field full"><label htmlFor="sc-cap">Caption (opsional)</label><textarea id="sc-cap" rows={2} value={f.caption} onChange={e => setF({ ...f, caption: e.target.value })} /></div>
+      </div>
+      <div className="sc-bar"><div className="f-chips">{stages.map(t => <button type="button" key={t} className={stage === t ? "active" : ""} onClick={() => setStage(t)}>{SET_LABEL[t]} <small>{g[`${t}Photos` as const].filter(p => picked.includes(p.id)).length}/{g[`${t}Photos` as const].length}</small></button>)}</div>
+        <button type="button" className="outline-button" onClick={() => setPicked(p => allOn ? p.filter(id => !photos.some(x => x.id === id)) : [...p, ...photos.map(x => x.id).filter(id => !p.includes(id))])}>{allOn ? "Batal pilih semua" : "Pilih semua"}</button></div>
+      <p className="dl-hint">{picked.length} foto dipilih. Ketuk foto untuk memilih, ketuk <Star size={12} /> untuk menjadikannya cover.</p>
+      <div className="sc-grid">{photos.map(p => { const on = picked.includes(p.id); return <div key={p.id} className={`sc-ph ${on ? "on" : ""}`}><button type="button" className="sc-pick" onClick={() => toggle(p.id)} aria-pressed={on} aria-label={p.name}><img src={p.thumbnailUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />{on && <i><Check size={13} /></i>}</button><button type="button" className={`sc-star ${cover === p.id ? "on" : ""}`} aria-label={`Jadikan cover: ${p.name}`} onClick={() => { if (!on) setPicked(x => [...x, p.id]); setCover(p.id); }}><Star size={13} /></button></div>; })}</div>
+    </>}
+    <div className="cp-modal-actions">{g.showcase && <a className="outline-button" href={g.showcase.url} target="_blank" rel="noreferrer"><ExternalLink size={15} /> Lihat</a>}<button className="outline-button" onClick={onClose} disabled={!!busy}>Batal</button><button className="primary-button" disabled={!!busy || !ready || !cloud.keys.showcase_sa} onClick={publish}><Sparkles size={15} /> {busy || (g.showcase ? "Update" : "Publish")}</button></div>
+  </div></div>;
+}
+
 /** Jenis (thread code) and city; the city's 3-letter code shows as you type. */
 function KindCity({ kind, city, maps, onKind, onCity, onMaps }: { kind: ProjectKind; city: string; maps: string; onKind: (k: ProjectKind) => void; onCity: (c: string) => void; onMaps: (m: string) => void }) {
   return <>
@@ -465,7 +515,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
   const [limit, setLimit] = useState(BATCH);
   const sentinel = useRef<HTMLDivElement | null>(null);
   const [menu, setMenu] = useState<"" | "more" | "add">("");
-  const [modal, setModal] = useState<"" | "edit" | FolderType>("");
+  const [modal, setModal] = useState<"" | "edit" | "showcase" | FolderType>("");
   const [lb, setLb] = useState<number | null>(null);
   const [notes, setNotes] = useState(g.notes ?? "");
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -574,6 +624,7 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
       <div className="dropdown-wrap"><button className="outline-button dl-icon-btn" aria-label="Aksi lain" aria-expanded={menu === "more"} onClick={() => setMenu(menu === "more" ? "" : "more")}><MoreHorizontal size={17} /></button>
         {menu === "more" && <div className="floating-menu dl-menu" onMouseLeave={() => setMenu("")}>
           <button onClick={() => { setModal("edit"); setMenu(""); }}><Pencil size={14} /> Edit detail</button>
+          <button onClick={() => { setModal("showcase"); setMenu(""); }}><Sparkles size={14} /> {g.showcase ? "Update di Showcase" : "Publish ke Showcase"}</button>
           {g.previewSubmittedAt && <button onClick={() => { changePhase("Preview"); setMenu(""); }}><RotateCcw size={14} /> Buka kembali pemilihan</button>}
           {canDelete && <button className="x-danger" onClick={() => { setMenu(""); onDelete(); }}><Trash2 size={14} /> Hapus galeri</button>}
         </div>}
@@ -696,8 +747,9 @@ function GalleryManage({ row, onBack, onSave, onLocal, onDelete }: { row: Row; o
     </div>
 
     {lb !== null && <AdminLightbox photos={shown} index={lb} setIndex={setLb} />}
+    {modal === "showcase" && <ShowcaseModal rowId={row.id} g={g} onDone={onLocal} onClose={() => setModal("")} />}
     {modal === "edit" && <EditDetailsModal rowId={row.id} g={g} link={link} onSave={onSave} onClose={() => setModal("")} />}
-    {modal && modal !== "edit" && <FolderModal type={modal} initial={g[FOLDERS[modal].key]} onLoad={load(modal)} onClose={() => setModal("")} />}
+    {modal && modal !== "edit" && modal !== "showcase" && <FolderModal type={modal} initial={g[FOLDERS[modal].key]} onLoad={load(modal)} onClose={() => setModal("")} />}
   </div>;
 }
 
