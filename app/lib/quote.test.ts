@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isSlug, newQuote, parseBrief, publicSnapshot, renderQuoteHtml, slugify, stats, totals, type Quote } from "./quote.ts";
+import { isSlug, lightImg, newQuote, parseBrief, publicSnapshot, renderQuoteHtml, slugify, stats, totals, type Quote } from "./quote.ts";
 
 const sample = (): Quote => ({
   ...newQuote(new Date("2026-11-18T00:00:00Z")),
@@ -175,4 +175,12 @@ test("portfolio link: projects as mosaics with their showcase links, WhatsApp CT
   assert.match(html, /class="mo one"/);
   assert.doesNotMatch(html, /Grand total|id="qpdf"|<script>/);
   assert.match(html, /wa\.me\/6281542048268\?text=Halo%20FORIOR%2C%20saya%20sudah%20melihat%20portofolio/);
+});
+
+test("lightImg snaps width to an optimizer size", () => {
+  const f = "https://firebasestorage.googleapis.com/v0/b/x/o/a.jpg?alt=media";
+  assert.match(lightImg(f, 240)!, /&w=256&/);
+  assert.match(lightImg(f, 960)!, /&w=1080&/);
+  assert.match(lightImg(f, 5000)!, /&w=1920&/);
+  assert.equal(lightImg("https://example.com/a.jpg", 240), "https://example.com/a.jpg");
 });
