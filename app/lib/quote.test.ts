@@ -158,3 +158,21 @@ test("new quotations come with the five default notes, each with its icon", () =
   assert.deepEqual(n.map(x => x.title), ["High-res JPG", "Video format", "Drone conditions", "Third-party access", "Unfinished areas"]);
   assert.ok(renderQuoteHtml({ ...newQuote(), notes: n }).includes("Subject to weather"));
 });
+
+test("portfolio link: projects as mosaics with their showcase links, WhatsApp CTA, light cover for link previews", () => {
+  const fb = "https://firebasestorage.googleapis.com/v0/b/forior-showcase.firebasestorage.app/o/a.jpg?alt=media";
+  const q = { ...newQuote(), kind: "portfolio" as const, number: "", validDays: 0, eyebrow: "Portofolio", title: "Portofolio Villa untuk Pak Andi", client: { name: "Pak Andi", location: "Villa Kayu, Ubud" },
+    intro: "Halo Pak Andi", cover: fb, sections: [], notes: [], operational: [],
+    portfolio: [{ id: "a", title: "Ruma Kamyna", category: "Vila", location: "Cisarua", image: fb, images: ["https://x.test/2.jpg", "https://x.test/3.jpg"], count: 80, url: "https://showcase.forior.id/foto/ruma-kamyna" },
+      { id: "b", title: "Omah <Kura>", image: "https://x.test/o.jpg", url: "https://showcase.forior.id/foto/omah-kura" }] };
+  const html = renderQuoteHtml(q, { pageUrl: "https://app.forior.id/quote/portofolio-pak-andi-ab12/" });
+  assert.match(html, /<meta property="og:image" content="https:\/\/showcase\.forior\.id\/_vercel\/image\?url=https%3A%2F%2Ffirebasestorage/);
+  assert.match(html, /og:description" content="2 proyek · Disiapkan khusus untuk Pak Andi · Villa Kayu, Ubud/);
+  assert.match(html, /\+77 foto/);
+  assert.match(html, /Lihat semua 80 foto di showcase/);
+  assert.match(html, /href="https:\/\/showcase\.forior\.id\/foto\/ruma-kamyna"/);
+  assert.match(html, /Omah &lt;Kura&gt;/);
+  assert.match(html, /class="mo one"/);
+  assert.doesNotMatch(html, /Grand total|id="qpdf"|<script>/);
+  assert.match(html, /wa\.me\/6281542048268\?text=Halo%20FORIOR%2C%20saya%20sudah%20melihat%20portofolio/);
+});
