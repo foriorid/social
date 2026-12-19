@@ -209,8 +209,9 @@ const ICON: Record<string, string> = {
 };
 const ic = (n: string, s = "") => `<svg class="i"${s ? ` style="${s}"` : ""} viewBox="0 0 24 24" aria-hidden="true">${ICON[n] ?? ""}</svg>`;
 /** Showcase photos are full size; its Vercel optimizer serves a light copy (WhatsApp drops large preview images). */
-// w must be one of showcase vercel.json images.sizes (256,384,640,828,1080,1600,1920) or the optimizer returns 400
-export const lightImg = (u: string | undefined, w: number) => (url(u) && /^https:\/\/firebasestorage\.googleapis\.com\//.test(u!) ? `https://showcase.forior.id/_vercel/image?url=${encodeURIComponent(u!)}&w=${w}&q=75` : url(u));
+// The optimizer only accepts showcase vercel.json images.sizes; any other w returns 400, so snap up to one.
+const SIZES = [256, 384, 640, 828, 1080, 1600, 1920];
+export const lightImg = (u: string | undefined, w: number) => (url(u) && /^https:\/\/firebasestorage\.googleapis\.com\//.test(u!) ? `https://showcase.forior.id/_vercel/image?url=${encodeURIComponent(u!)}&w=${SIZES.find(s => s >= w) ?? 1920}&q=75` : url(u));
 const ph = (src: string | undefined, alt: string, extra = "") => `<div class="ph">${url(src) ? `<img src="${esc(url(src))}" alt="${esc(alt)}" loading="lazy">` : ""}${extra}</div>`;
 
 const CSS = `:root{--navy:#1d2c45;--navy-2:#2a3d5e;--purple:#7961a8;--ps:#efeaf7;--pi:#5f4a8b;--bg:#eef0f4;--card:#fff;--line:#e3e6ec;--muted:#667085;--ink:#1c2333;--gold:#c9a24a;--gs:#fbf4e2;--r:18px;--sh:0 10px 30px -12px rgba(24,37,58,.18)}
