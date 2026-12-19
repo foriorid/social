@@ -72,6 +72,8 @@ export async function publishQuote(q: Quote, slug: string): Promise<Quote> {
   if (q.slug && q.slug !== slug && q.publishedAt) await supabase.storage.from(BUCKET).remove([`${q.slug}.json`]);
   return next;
 }
+/** A full quotation (not a pricelist or portfolio link, which have their own tabs). */
+const isQuote = (q: Quote) => !q.kind || q.kind === "quote";
 const isDirty = (q: Quote) => !!q.publishedAt && Date.parse(q.updatedAt) > Date.parse(q.publishedAt) + 1500;
 const linkOf = (slug: string) => `${typeof window === "undefined" ? "" : window.location.origin}/quote/${slug}/`;
 async function copyLink(slug: string) { try { await navigator.clipboard.writeText(linkOf(slug)); notify("Link disalin."); } catch { window.prompt("Salin link ini:", linkOf(slug)); } }
@@ -163,13 +165,13 @@ export function QuoteBuilder() {
     setQuotes(list => list.filter(x => x.id !== src.id)); setOpenId(null); notify("Penawaran dihapus.");
   };
   const update = async (src: Quote) => { try { save(await publishQuote(src, src.slug)); notify("Link diperbarui. Klien melihat versi terbaru."); } catch (e) { notify(e instanceof Error ? e.message : String(e)); } };
-  const current = quotes.find(q => q.id === openId && q.kind !== "pricelist");
+  const current = quotes.find(q => q.id === openId && isQuote(q));
   if (current) return <QuoteEditor key={current.id} quote={current} opens={opens[current.slug]} answers={answers[current.slug]} approval={current.publishedAt ? approvals[current.slug] : undefined} notChosen={notChosen(current, quotes, approvals)} onChange={save} onBack={() => setOpenId(null)}
     onDuplicate={() => duplicate(current)} onDelete={() => remove(current)} onUpdate={() => update(current)} />;
 
   return <section className="qb-list">
-    {!quotes.some(q => q.kind !== "pricelist") ? <div className="panel qb-empty"><FileText size={26} /><h3>Belum ada penawaran</h3><p>Buat penawaran dari brief klien. Upload shotlist atau dokumen klien, Claude merangkum kebutuhannya, Anda tinggal isi harga dan foto.</p><button className="primary-button" onClick={create}><Plus size={15} /> Penawaran baru</button></div>
-      : <div className="qb-cards">{quotes.filter(q => q.kind !== "pricelist").map(q => {
+    {!quotes.some(isQuote) ? <div className="panel qb-empty"><FileText size={26} /><h3>Belum ada penawaran</h3><p>Buat penawaran dari brief klien. Upload shotlist atau dokumen klien, Claude merangkum kebutuhannya, Anda tinggal isi harga dan foto.</p><button className="primary-button" onClick={create}><Plus size={15} /> Penawaran baru</button></div>
+      : <div className="qb-cards">{quotes.filter(isQuote).map(q => {
         const t = totals(q), o = opens[q.slug], cover = q.cover || q.sections.flatMap(s => s.items).find(i => i.image)?.image;
         const ans = answers[q.slug]?.length ?? 0;
         return <div key={q.id} className="qb-card-wrap"><button className="qb-card" onClick={() => setOpenId(q.id)}>
@@ -519,7 +521,16 @@ function PortfolioPanel({ quoteId, value, onChange }: { quoteId: string; value: 
   </div>;
 }
 
-function ShowcasePicker({ quoteId, picked, onDone, onClose }: { quoteId: string; picked: PortfolioItem[]; onDone: (v: PortfolioItem[]) => void; onClose: () => void }) {
+/** One project's cover and gallery, for portfolio links that show several photos per project. */
+async function showcasePhotos(id: string): Promise<{ image: string; gallery: string[] }> {
+  const r = await fetch(SHOWCASE.replace("showcase_projects?pageSize=300&", `showcase_projects/${encodeURIComponent(id)}?`) + "&mask.fieldPaths=image&mask.fieldPaths=gallery");
+  if (!r.ok) return { image: "", gallery: [] };
+  const f = ((await r.json()) as FsDoc).fields ?? {};
+  return { image: fsStr(f.image), gallery: (f.gallery?.arrayValue?.values ?? []).map(fsStr).filter(u => /^(https:\/\/|data:image\/)/.test(u)) };
+}
+
+/** photos: also take up to two gallery photos and the photo count of each project (Penawaran › Portofolio). */
+export function ShowcasePicker({ quoteId, picked, onDone, onClose, photos }: { quoteId: string; picked: PortfolioItem[]; onDone: (v: PortfolioItem[]) => void; onClose: () => void; photos?: boolean }) {
   const [saving, setSaving] = useState(false);
   const [items, setItems] = useState<ShowcaseItem[] | null>(null);
   const [images, setImages] = useState<Record<string, string>>({});
@@ -538,12 +549,20 @@ function ShowcasePicker({ quoteId, picked, onDone, onClose }: { quoteId: string;
   const done = async () => {
     setSaving(true);
     try {
-      const out = await Promise.all([...sel.values()].map(p => ({ ...p, image: p.image ?? images[p.id] })).map(async p => {
-        if (!p.image?.startsWith("data:")) return p;
-        const blob = await shrink(await (await fetch(p.image)).blob(), 1200, 0.82);
+      // Inline (data:) pictures are copied to Storage; https ones are kept as they are.
+      const keep = async (u?: string) => {
+        if (!u?.startsWith("data:")) return u;
+        const blob = await shrink(await (await fetch(u)).blob(), 1200, 0.82);
         const path = `img/${quoteId}/${rid()}${rid()}.jpg`;
         const { error: e } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000" });
-        return { ...p, image: e ? undefined : supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl };
+        return e ? undefined : supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+      };
+      const out = await Promise.all([...sel.values()].map(p => ({ ...p, image: p.image ?? images[p.id] })).map(async p => {
+        if (!photos || p.images) return { ...p, image: await keep(p.image) };
+        const ph = await showcasePhotos(p.id).catch(() => ({ image: "", gallery: [] as string[] }));
+        const image = await keep(ph.image || p.image);
+        const extra = (await Promise.all(ph.gallery.filter(u => u !== ph.image).slice(0, 2).map(keep))).filter((u): u is string => !!u);
+        return { ...p, image, images: extra, count: (ph.image ? 1 : 0) + ph.gallery.length || undefined };
       }));
       onDone(out);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setSaving(false); }
