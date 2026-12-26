@@ -108,3 +108,18 @@ test("doku: invoice number round-trips, signature matches DOKU's recipe, repeate
   assert.equal(m.onlinePaid(r.state, "dp", id, 500000, new Date()), null);
   assert.throws(() => m.onlinePaid(s, "final", id, 1, new Date()), /belum terbit/);
 });
+
+test("doku checkouts: kept short, and only open, unrecorded, recent orders are re-checked", async () => {
+  const m = await import("../../supabase/functions/gallery/invoice.ts");
+  const now = new Date("2026-12-27T10:00:00Z"), ago = (h: number) => new Date(now.getTime() - h * 3600_000);
+  let s = { dp: { amount: 500000, issuedAt: "x" }, payments: [] } as import("../../supabase/functions/gallery/invoice.ts").InvoiceState;
+  for (let i = 0; i < 7; i++) s = m.addCheckout(s, `o${i}`, "dp", ago(7 - i));
+  assert.deepEqual(s.checkouts!.map(c => c.id), ["o2", "o3", "o4", "o5", "o6"]);
+  assert.deepEqual(m.checkoutsToVerify(s, "dp", now).map(c => c.id), ["o6", "o5"]);
+  assert.deepEqual(m.checkoutsToVerify(s, "final", now), []);
+  assert.deepEqual(m.checkoutsToVerify(s, null, now), []);
+  const paid = m.onlinePaid(s, "dp", "o6", 500000, now)!.state;
+  assert.deepEqual(m.checkoutsToVerify(paid, "dp", now).map(c => c.id), ["o5", "o4"]);
+  assert.deepEqual(paid.checkouts?.length, 5, "recording a payment keeps the checkout list");
+  assert.deepEqual(m.checkoutsToVerify(m.addCheckout({ ...s, checkouts: [] }, "old", "dp", ago(26)), "dp", now), []);
+});

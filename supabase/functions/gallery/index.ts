@@ -5,7 +5,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.9";
 import { ADDON_KEY, applyClientAction, normalizeTurnaround, TURNAROUND_KEY, clientActionDc, discordOn, DISCORD_EVENTS_KEY, type DcId, DeliveryError, discordMessage, forClient, normalizeAddons, sendDiscord, type ClientAction, type DiscordPayload, type Gallery } from "./delivery.ts";
 import { announce, teamInvoiceOp } from "./invoice-server.ts";
-import { addProof, billingOf, clientInvoice, dueOf, DOKU_OFF_KEY, DOKU_SANDBOX_KEY, dokuHost, dokuOrder, dokuSign, openStage, parseDokuOrder, finalLocked, InvoiceError, invoiceTotal, issueStage, lockFinals, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
+import { addCheckout, addProof, billingOf, checkoutsToVerify, clientInvoice, dueOf, DOKU_OFF_KEY, DOKU_SANDBOX_KEY, dokuHost, dokuOrder, dokuSign, openStage, parseDokuOrder, finalLocked, InvoiceError, invoiceTotal, issueStage, lockFinals, type InvoiceData, type InvoiceEvent, type InvoiceState, type PayStage } from "./invoice.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -63,6 +63,32 @@ async function dokuCall(d: { clientId: string; key: string; host: string }, targ
   const res = await fetch(d.host + target, { method: raw ? "POST" : "GET", body: raw, headers: { "Client-Id": d.clientId, "Request-Id": requestId, "Request-Timestamp": timestamp, Signature: await dokuSign({ clientId: d.clientId, requestId, timestamp, target, body: raw }, d.key), ...(raw ? { "Content-Type": "application/json" } : {}) } });
   return { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
 }
+/** The amount DOKU's status API reports as paid for this order, or null when it is not paid (yet). */
+async function dokuPaid(d: { clientId: string; key: string; host: string }, invoice: string) {
+  const st = await dokuCall(d, `/orders/v1/status/${invoice}`);
+  return st.ok && st.data?.order?.invoice_number === invoice && st.data?.transaction?.status === "SUCCESS" ? Number(st.data.order.amount) : null;
+}
+/**
+ * Fallback for a lost notification: when the client's page loads (DOKU sends them back here after paying),
+ * orders they opened for the stage still due are read back from DOKU and recorded if paid. Never fails the page.
+ */
+async function verifyCheckouts(row: { id: string; workspace_id: string; data: unknown }, inv: Inv): Promise<Inv> {
+  const todo = inv ? checkoutsToVerify(inv.state, openStage(inv.data, inv.state, row.data as Gallery), new Date()) : [];
+  if (!todo.length) return inv;
+  try {
+    const d = await dokuOf(row.workspace_id);
+    if (!d) return inv;
+    let changed = false;
+    for (const c of todo) {
+      const amount = await dokuPaid(d, c.id);
+      if (amount === null) continue;
+      const r = await teamInvoiceOp({ sql, secret, app: APP }, row.workspace_id, row.id, { op: "online", stage: c.stage, orderId: c.id, amount }, "DOKU");
+      if (r) { changed = true; await later(tellInvoice(row.workspace_id, row.id, r.g, r.number, r.event)); }
+      break; // one payment per stage
+    }
+    return changed ? await invoiceOf(sql, row.id) : inv;
+  } catch (e) { console.error("doku verify", e); return inv; }
+}
 /**
  * DOKU HTTP Notification (Settings › Integrasi › DOKU shows this URL). Trusted when its signature matches the
  * workspace's Secret Key; otherwise the payment is read back from DOKU's status API before anything is recorded.
@@ -78,9 +104,9 @@ async function dokuNotify(req: Request, raw: string, body: { order?: { invoice_n
   for (const target of new Set(["/functions/v1/gallery", path, `/functions/v1${path}`])) if (h("Client-Id") === d.clientId && await dokuSign({ clientId: d.clientId, requestId: h("Request-Id"), timestamp: h("Request-Timestamp"), target, body: raw }, d.key) === h("Signature")) signed = true;
   let status = body.transaction?.status, amount = Number(body.order?.amount);
   if (!signed) {
-    const st = await dokuCall(d, `/orders/v1/status/${invoice}`);
-    if (!st.ok || st.data?.order?.invoice_number !== invoice || st.data?.transaction?.status !== "SUCCESS") return fail("signature", "Signature tidak cocok.", 401);
-    status = "SUCCESS"; amount = Number(st.data.order.amount);
+    const paid = await dokuPaid(d, invoice);
+    if (paid === null) return fail("signature", "Signature tidak cocok.", 401);
+    status = "SUCCESS"; amount = paid;
   }
   if (status !== "SUCCESS") return json({ ok: true, status });
   const r = await teamInvoiceOp({ sql, secret, app: APP }, rows[0].workspace_id, rows[0].id, { op: "online", stage: o.stage, orderId: invoice, amount }, "DOKU");
@@ -106,7 +132,11 @@ Deno.serve(async req => {
   try {
     if (action === "get") {
       const [row] = await sql`select id, data, workspace_id from public.galleries where slug = ${slug}`;
-      return row ? json(await view(sql, row.workspace_id, row.id, row.data as Gallery, await invoiceOf(sql, row.id))) : fail("not_found", "Galeri tidak ditemukan.", 404);
+      if (!row) return fail("not_found", "Galeri tidak ditemukan.", 404);
+      const inv = await verifyCheckouts(row as never, await invoiceOf(sql, row.id));
+      // A payment recorded just now may also have confirmed the shoot (shootConfirmedAt), so read the gallery again.
+      const [g] = inv === null ? [row] : await sql`select data from public.galleries where id = ${row.id}::uuid`;
+      return json(await view(sql, row.workspace_id, row.id, g.data as Gallery, inv));
     }
     if (action === "pay-proof") {
       // Manual transfer: the client uploads the receipt for the stage they are paying now; an Owner/Admin confirms it.
@@ -140,16 +170,25 @@ Deno.serve(async req => {
       if (!d || await dokuOff(row.workspace_id)) return fail("input", "Pembayaran online belum tersedia. Silakan transfer manual.");
       const stage = inv && openStage(inv.data, inv.state, g), amount = Math.round(stage ? dueOf(inv!.data, inv!.state, g, stage) : 0);
       if (!stage || amount <= 0) return fail("input", "Tidak ada tagihan yang perlu dibayar.");
-      const c = g.client ?? {}, back = `${APP}/gallery/${g.slug}/`;
+      const c = g.client ?? {}, back = `${APP}/gallery/${g.slug}/`, orderId = dokuOrder(row.id, stage, new Date());
       const res = await dokuCall(d, "/checkout/v1/payment", {
-        order: { amount, invoice_number: dokuOrder(row.id, stage, new Date()), callback_url: back, callback_url_result: back, auto_redirect: true, line_items: [{ id: stage, name: `${stage === "dp" ? "DP" : "Pelunasan"} ${inv!.data.number}`.slice(0, 50), price: amount, quantity: 1 }] },
+        order: { amount, invoice_number: orderId, callback_url: back, callback_url_result: back, auto_redirect: true, line_items: [{ id: stage, name: `${stage === "dp" ? "DP" : "Pelunasan"} ${inv!.data.number}`.slice(0, 50), price: amount, quantity: 1 }] },
         payment: { payment_due_date: 1440 },
-        // Per-transaction notification URL, so nothing has to be set in the DOKU dashboard.
+        // One DOKU account serves app.forior.id, guidebook.id and smartlisting.id. DOKU only honours an override with the
+        // same path as the Notification URL in its Back Office, which is this function's: /functions/v1/gallery.
+        // Renaming this function or changing that path breaks the other apps' notifications too.
         additional_info: { override_notification_url: `${SB}/functions/v1/gallery` },
         customer: { name: String(c.contact || c.company || "Klien").slice(0, 50), ...(c.email ? { email: c.email } : {}), ...(c.whatsapp ? { phone: String(c.whatsapp).replace(/[^\d]/g, "").replace(/^0/, "62").slice(0, 16) } : {}) }
       });
       const url = res.data?.response?.payment?.url;
       if (!res.ok || !url) { console.error("doku checkout", res.status, JSON.stringify(res.data).slice(0, 400)); return fail("upstream", "Halaman pembayaran gagal dibuat. Coba lagi atau transfer manual.", 502); }
+      // Remembered so the page can ask DOKU about it later if the notification never arrives.
+      try {
+        await sql.begin(async tx => {
+          const cur = await invoiceOf(tx as unknown as Q, row.id, true);
+          if (cur) await tx`update public.invoices set state = ${tx.json(addCheckout(cur.state, orderId, stage, new Date()) as never)}, updated_at = now() where gallery_id = ${row.id}`;
+        });
+      } catch (e) { console.error("doku checkout save", e); }
       return json({ url });
     }
     if (!ACTIONS.has(action)) return fail("input", "Aksi tidak dikenal.");

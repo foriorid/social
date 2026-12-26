@@ -8,7 +8,7 @@ import { Bell, Bot, MessageCircle, UserRound, BriefcaseBusiness, Calculator, Che
 import { AccountPanel, AiButton, AiError, KeyField, MODELS, notify, TRIGGERS, useAI, useCloud, useMonthUsage } from "./modules";
 import { TeamSettings } from "./team";
 import { askAI, CHEAP_MODEL } from "./lib/ai";
-import { activeWorkspace, callServer, setDisplayName } from "./lib/cloud";
+import { activeWorkspace, callServer, setDisplayName, SUPABASE_URL } from "./lib/cloud";
 import { useTheme, type ThemeChoice } from "./lib/theme";
 import { costIdr, rupiah } from "./lib/logic";
 import { useCallLog, useSettings, useStored } from "./lib/store";
@@ -227,7 +227,8 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
       </Group>
       <Group icon={<Receipt size={17} />} title="Pembayaran online (DOKU)" sub="QRIS, VA bank, e-wallet & kartu di halaman klien" status={<Ok on={!!k.doku_client && !!k.doku_secret} />}>
         <KeyField id="doku-client" label="CLIENT ID DOKU" server="doku_client" placeholder="BRN-…" local="" setLocal={() => {}} hint="Kode BRN-… di bawah nama bisnis (pojok kiri atas dashboard.doku.com) — klik ikon salin di sebelahnya." />
-        <KeyField id="doku-secret" label="SECRET KEY DOKU" server="doku_secret" placeholder="SK-…" local="" setLocal={() => {}} hint={<>Dashboard DOKU › Integrations › Checkout (atau Settings) › salin <b>Secret Key</b>. Notification URL tidak perlu diatur di dashboard DOKU: sistem mengirimkannya otomatis di setiap transaksi. Setelah tersimpan, klien melihat tombol “Bayar online” di invoice, dan pembayaran yang berhasil langsung tercatat lunas.</>} />
+        <KeyField id="doku-secret" label="SECRET KEY DOKU" server="doku_secret" placeholder="SK-…" local="" setLocal={() => {}} hint={<>Dashboard DOKU › Integrations › Checkout (atau Settings) › salin <b>Secret Key</b>. Setelah tersimpan, klien melihat tombol “Bayar online” di invoice, dan pembayaran yang berhasil langsung tercatat lunas.</>} />
+        <div className="settings-option-row"><div><b>Notification URL di DOKU Back Office</b><small>Wajib diisi di bagian Notification URL pada dashboard DOKU dengan URL ini, termasuk path <code>/functions/v1/gallery</code>. DOKU hanya menerima URL notifikasi per transaksi yang path-nya sama dengan URL ini. Akun DOKU yang sama juga dipakai guidebook.id dan smartlisting.id: jangan ganti path-nya, dan kalau Secret Key diganti, perbarui di ketiga aplikasi.</small><code className="sx-code">{SUPABASE_URL}/functions/v1/gallery</code></div><button className="outline-button" onClick={async () => { try { await navigator.clipboard.writeText(`${SUPABASE_URL}/functions/v1/gallery`); notify("Notification URL disalin."); } catch { window.prompt("Salin Notification URL:", `${SUPABASE_URL}/functions/v1/gallery`); } }}>Salin</button></div>
         <DokuMode />
       </Group>
       <Group icon={<Sparkles size={17} />} title="Showcase (showcase.forior.id)" sub="Publish foto project ke portofolio" status={<Ok on={!!k.showcase_sa} />}>
