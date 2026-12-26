@@ -22,7 +22,10 @@ export type Payment = {
   decidedAt?: string; by?: string; reason?: string;
 };
 /** Changed only by the Edge Functions. */
-export type InvoiceState = { dp?: { amount: number; issuedAt: string }; final?: { issuedAt: string }; payments: Payment[] };
+export type InvoiceState = { dp?: { amount: number; issuedAt: string }; final?: { issuedAt: string }; payments: Payment[];
+  /** DOKU checkout pages opened by the client (newest last), checked against DOKU's status API when a notification never came. */
+  checkouts?: Checkout[] };
+export type Checkout = { id: string; stage: PayStage; at: string };
 export type BillingSettings = { company: string; address: string; contact: string; bank: string; account: string; accountName: string; prefix: string; nextNumber: number; dpPct: number; terms: string; /** Discord user IDs allowed to confirm payments from Discord. */ approvers: string;
   /** Signature + stamp as one image (data URL), shown at the bottom of the invoice. */ signature: string };
 export const BILLING_DEFAULT: BillingSettings = { company: "", address: "", contact: "", bank: "", account: "", accountName: "", prefix: "INV", nextNumber: 1, dpPct: 50, terms: "", approvers: "", signature: "" };
@@ -144,6 +147,17 @@ export async function dokuSign(h: { clientId: string; requestId: string; timesta
   if (h.body) lines.push(`Digest:${b64(await crypto.subtle.digest("SHA-256", enc.encode(h.body)))}`);
   const key = await crypto.subtle.importKey("raw", enc.encode(secretKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return `HMACSHA256=${b64(await crypto.subtle.sign("HMAC", key, enc.encode(lines.join("\n"))))}`;
+}
+/** Remembers a DOKU order the client opened; only the last few are kept. */
+export const addCheckout = (s: InvoiceState, id: string, stage: PayStage, now: Date): InvoiceState => ({ ...s, checkouts: [...(s.checkouts ?? []), { id, stage, at: now.toISOString() }].slice(-5) });
+/**
+ * Orders worth asking DOKU about: for the stage still open, not recorded yet, and younger than the 24-hour
+ * payment window plus an hour. Newest first, at most two, so a page load costs at most two status calls.
+ */
+export function checkoutsToVerify(s: InvoiceState, open: PayStage | null, now: Date): Checkout[] {
+  if (!open) return [];
+  const paid = new Set(s.payments.map(p => p.id)), since = now.getTime() - 25 * 3600_000;
+  return (s.checkouts ?? []).filter(c => c.stage === open && !paid.has(c.id) && Date.parse(c.at) > since).reverse().slice(0, 2);
 }
 /** Records an online payment; null when this order was already recorded (DOKU can repeat notifications). */
 export function onlinePaid(s: InvoiceState, stage: PayStage, orderId: string, amount: number, now: Date): { state: InvoiceState; payment: Payment } | null {

@@ -1181,6 +1181,7 @@ button { font: inherit; cursor: pointer; }
 .settings-option-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 0; border-bottom:1px solid #f1edf6; }
 .settings-option-row > div { flex:1; }
 .settings-option-row b,.settings-option-row small { display:block; }
+.sx-code { display:block; margin-top:6px; padding:6px 8px; border-radius:7px; background:var(--lavender); color:var(--ink); font-size:12px; word-break:break-all; }
 .settings-option-row b { color:#51455e; font-size:12px; }
 .settings-option-row small { margin-top:4px; color:#9a90a5; font-size:12px; line-height:1.5; }
 .settings-toggle { position:relative; width:34px; height:19px; flex:0 0 34px; padding:2px; border:0; border-radius:20px; background:#d9d2e1; transition:background .15s; }
