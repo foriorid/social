@@ -4,9 +4,11 @@
 // "Asli" keeps its size and shape; an Instagram ratio only crops (never enlarges). AI Magic uses the
 // workspace's Claude key on the server (creator-api), so no key lives in the browser.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Download, Eye, EyeOff, ImagePlus, Loader2, Redo2, RefreshCw, Sparkles, Undo2 } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Download, Eye, EyeOff, ImagePlus, Loader2, Redo2, RefreshCw, Send, Sparkles, Undo2 } from "lucide-react";
 import { askAIDocs, AiSetupError } from "./lib/ai";
 import { notify } from "./modules";
+import { sendToKonten } from "./konten";
+import { fitsFeed } from "../supabase/functions/ig-publish/publish";
 import { STOCK, stockUrl } from "./lib/photos";
 import "./lib/feedtpl"; // registers the Hospitality and Luxury templates
 import { templateFonts } from "./lib/feedtpl";
@@ -96,7 +98,7 @@ export function FeedCreatorPage() {
   const [tset, setTset] = useState<"" | "hosp" | "lux">("");
   const [group, setGroup] = useState<Field | "layout" | "">("headline");
   const [format, setFormat] = useState<"jpg" | "png">("jpg");
-  const [busy, setBusy] = useState<"" | "ai" | "save">("");
+  const [busy, setBusy] = useState<"" | "ai" | "save" | "send">("");
   const [ideas, setIdeas] = useState<{ mood: string; list: Idea[] } | null>(null);
   const [fontTick, setFontTick] = useState(0);
   const [guide, setGuide] = useState(false);
@@ -154,6 +156,7 @@ export function FeedCreatorPage() {
 
   const crop = photo ? cropRect(photo.w, photo.h, d.ratio, d.cropX, d.cropY) : null;
   const out = crop ? outputSize(crop.sw, crop.sh) : null;
+  const postable = !!out && fitsFeed(out.w, out.h);
 
   // Preview: the same drawing as the export, on a canvas the size of the preview box (redrawn every render).
   useEffect(() => {
@@ -208,6 +211,20 @@ export function FeedCreatorPage() {
     } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
   };
 
+  // The same drawing at Instagram's width (1440 px), saved as an idea in Konten.
+  const send = async () => {
+    if (!photo || !out || !postable) return;
+    setBusy("send");
+    try {
+      const c = document.createElement("canvas"), k = Math.min(1, 1440 / out.w);
+      drawFeed(c, photo.img, photo.w, photo.h, d, Math.round(out.w * k), Math.round(out.h * k));
+      const blob = await new Promise<Blob | null>(r => c.toBlob(r, "image/jpeg", 0.93));
+      c.width = c.height = 0;
+      if (!blob) throw new Error("Browser gagal membuat file. Coba foto lebih kecil.");
+      await sendToKonten(blob, d.headline.trim() || photo.name);
+    } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
+  };
+
   // Drag the text block on the preview; it snaps to the vertical centre line.
   const down = (e: RPointerEvent<HTMLCanvasElement>) => { if (d.template) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { px: e.clientX, py: e.clientY, x: d.x, y: d.y }; };
   const move = (e: RPointerEvent<HTMLCanvasElement>) => {
@@ -231,7 +248,7 @@ export function FeedCreatorPage() {
     <section className="panel fc-empty">
       <span className="fc-empty-ic"><ImagePlus size={26} /></span>
       <h3>Pilih foto</h3>
-      <p>Foto diproses di perangkat ini, tidak diunggah. Hasil disimpan di resolusi asli; rasio Instagram hanya memotong, tidak memperbesar.</p>
+      <p>Foto diproses di perangkat ini dan baru diunggah kalau Anda menekan “Kirim ke Konten”. Hasil disimpan di resolusi asli; rasio Instagram hanya memotong, tidak memperbesar.</p>
       <div className="fc-empty-actions">
         <button className="primary-button" onClick={() => file.current?.click()}><ImagePlus size={15} /> Pilih dari perangkat</button>
         <button className="outline-button" onClick={sample}>Coba dengan foto contoh</button>
@@ -295,7 +312,9 @@ export function FeedCreatorPage() {
         <div className="fc-save">
           {out && <p className="fc-out"><b>{out.w.toLocaleString("id-ID")} × {out.h.toLocaleString("id-ID")} px</b> · {out.reduced ? "diperkecil karena batas browser HP" : d.ratio === "asli" ? "ukuran & bentuk asli" : "dipotong, tidak diperbesar"}</p>}
           <div className="fc-seg fc-format" role="group" aria-label="Format">{(["jpg", "png"] as const).map(x => <button key={x} aria-pressed={format === x} title={x === "jpg" ? "JPG kualitas 95%" : "PNG tanpa kompresi (file besar)"} className={format === x ? "on" : ""} onClick={() => setFormat(x)}>{x.toUpperCase()}</button>)}</div>
-          <button className="primary-button fc-save-btn" onClick={save} disabled={busy === "save"}>{busy === "save" ? <Loader2 size={15} className="lg-spin" /> : <Download size={15} />} Simpan HD</button>
+          <button className="outline-button fc-save-btn" onClick={save} disabled={!!busy}>{busy === "save" ? <Loader2 size={15} className="lg-spin" /> : <Download size={15} />} Simpan HD</button>
+          <button className="primary-button fc-save-btn" onClick={send} disabled={!!busy || !postable}>{busy === "send" ? <Loader2 size={15} className="lg-spin" /> : <Send size={15} />} {busy === "send" ? "Mengirim…" : "Kirim ke Konten"}</button>
+          {!postable && <p className="fc-out">Posting otomatis butuh rasio Feed 4:5, 1:1, atau landscape.</p>}
         </div>
       </section>
 

@@ -3,20 +3,21 @@
 // Konten: the short way from idea to Instagram. One card = title, files, caption, time. Ide → Terjadwal → Tayang.
 // The `ig-publish` Edge Function posts what is due; this page only writes rows and uploads files.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, AtSign, CalendarClock, Check, ExternalLink, Film, ImageIcon, Images, Lightbulb, Loader2, Plus, Send, Trash2, Unplug, Upload, X } from "lucide-react";
+import { AlertTriangle, AtSign, CalendarClock, Check, ExternalLink, Film, ImageIcon, Images, Lightbulb, Loader2, MessageCircle, Plus, Send, Trash2, Unplug, Upload, X } from "lucide-react";
 import { confirmDialog } from "./lib/confirm";
 import { SUPABASE_URL, activeWorkspace, readCloud, supabase } from "./lib/cloud";
+import { navigate, useDetail } from "./lib/hashnav";
 import { notify, useCloud } from "./modules";
 import { kindOf, MAX_FILE, type Kind } from "../supabase/functions/ig-publish/publish";
 
 type Status = "draft" | "scheduled" | "processing" | "publishing" | "published" | "failed";
-type Post = { id: string; title: string; kind: Kind | null; caption: string; media: string[]; publish_at: string | null; status: Status; permalink: string | null; error: string | null; published_at: string | null; media_deleted: boolean };
+type Post = { id: string; title: string; kind: Kind | null; caption: string; media: string[]; publish_at: string | null; status: Status; permalink: string | null; error: string | null; published_at: string | null; media_deleted: boolean; ig_media_id: string | null };
 type Account = { username: string; expiresAt: string | null };
 /** A file already on the server (path) or one just picked. */
 type Item = { key: string; path?: string; file?: File; url: string; video: boolean };
 type Edit = { id?: string; title: string; caption: string; when: string; items: Item[]; was: Status };
 
-const FIELDS = "id, title, kind, caption, media, publish_at, status, permalink, error, published_at, media_deleted";
+const FIELDS = "id, title, kind, caption, media, publish_at, status, permalink, error, published_at, media_deleted, ig_media_id";
 const TABS = [["draft", "Ide", Lightbulb], ["scheduled", "Terjadwal", CalendarClock], ["published", "Tayang", Send]] as const;
 type Tab = typeof TABS[number][0];
 const tabOf = (s: Status): Tab => (s === "draft" || s === "published" ? s : "scheduled");
@@ -44,12 +45,21 @@ async function toJpeg(file: File): Promise<Blob> {
   return new Promise((ok, no) => c.toBlob(b => (b ? ok(b) : no(new Error("Gambar gagal diubah ke JPEG."))), "image/jpeg", .93));
 }
 
-async function uploadItem(ws: string, i: Item): Promise<string> {
-  if (i.path) return i.path;
-  const path = `${ws}/${crypto.randomUUID()}.${i.video ? "mp4" : "jpg"}`;
-  const { error } = await supabase.storage.from("ig-media").upload(path, i.video ? i.file! : await toJpeg(i.file!), { contentType: i.video ? "video/mp4" : "image/jpeg", cacheControl: "31536000" });
+async function upload(ws: string, file: Blob, video: boolean): Promise<string> {
+  const path = `${ws}/${crypto.randomUUID()}.${video ? "mp4" : "jpg"}`;
+  const { error } = await supabase.storage.from("ig-media").upload(path, file, { contentType: video ? "video/mp4" : "image/jpeg", cacheControl: "31536000" });
   if (error) throw new Error(`Upload gagal: ${error.message}`);
   return path;
+}
+const uploadItem = async (ws: string, i: Item) => i.path ?? upload(ws, i.video ? i.file! : await toJpeg(i.file!), i.video);
+
+/** Saves a finished JPEG design as an idea and opens it here, ready for a caption and a time (Feed Creator › Kirim ke Konten). */
+export async function sendToKonten(jpeg: Blob, title: string) {
+  const ws = readCloud().workspaceId;
+  if (!ws) throw new Error("Pilih workspace dulu.");
+  const { data, error } = await supabase.from("ig_posts").insert({ workspace_id: ws, title: title.replace(/\s+/g, " ").trim().slice(0, 120) || "Desain Feed Creator", media: [await upload(ws, jpeg, false)], kind: "feed", status: "draft" }).select("id").single();
+  if (error) throw new Error(`Belum tersimpan di Konten: ${error.message}`);
+  navigate("Konten", data.id);
 }
 
 export function KontenPage() {
@@ -60,6 +70,9 @@ export function KontenPage() {
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>("draft");
   const [edit, setEdit] = useState<Edit | null>(null);
+  const [linked, setLinked] = useState<string | null>(null); // "#/konten/<id>": the card another page just made
+  const [target] = useDetail("Konten");
+  const [dm, setDm] = useState<Set<string>>(new Set()); // Instagram media that already have an Auto DM
 
   const load = useCallback(async () => {
     if (!ws) return;
@@ -67,6 +80,8 @@ export function KontenPage() {
     if (readCloud().workspaceId !== ws) return;
     setFailed(!!error); if (!error) setPosts((data ?? []) as Post[]);
   }, [ws]);
+  // Auto DM is still owner-only ("Segera" for the rest of the team).
+  useEffect(() => { setDm(new Set()); if (ws && role === "owner") supabase.from("dm_automations").select("media_ids").eq("workspace_id", ws).eq("active", true).then(({ data }) => { if (readCloud().workspaceId === ws) setDm(new Set((data ?? []).flatMap(a => a.media_ids as string[]))); }); }, [ws, role]);
   useEffect(() => { setPosts(null); setAccount(undefined); load(); if (ws) ig<{ account: Account | null }>("status").then(r => setAccount(r.account), () => setAccount(null)); }, [ws, load]);
   // While something is due or being posted, follow its progress.
   const busy = !!posts?.some(p => p.status === "processing" || p.status === "publishing" || (p.status === "scheduled" && p.publish_at && Date.parse(p.publish_at) < Date.now() + 60_000));
@@ -76,6 +91,11 @@ export function KontenPage() {
   const shown = useMemo(() => { const l = (posts ?? []).filter(p => tabOf(p.status) === tab); return tab === "scheduled" ? l.reverse() : l; }, [posts, tab]);
   const open = (p?: Post) => { notify(""); /* the last message would cover the editor buttons */ setEdit(p ? { id: p.id, title: p.title, caption: p.caption, when: p.publish_at ? local(new Date(p.publish_at)) : "", was: p.status, items: p.media.map(m => ({ key: m, path: m, url: urlOf(m), video: isVideo(m) })) }
     : { title: "", caption: "", when: "", items: [], was: "draft" }); };
+  useEffect(() => {
+    if (!target || !posts || linked === target) return;
+    setLinked(target); navigate("Konten", null, true); // once: a refresh or back shows the list
+    const p = posts.find(x => x.id === target); if (p?.status === "draft") { setTab("draft"); open(p); }
+  }, [target, posts, linked]); // eslint-disable-line react-hooks/exhaustive-deps
   const remove = async (p: Post) => {
     if (!await confirmDialog(p.status === "published" ? `Hapus “${p.title}” dari daftar? Posting di Instagram tidak ikut terhapus.` : `Hapus “${p.title}”?`)) return;
     const { data, error } = await supabase.from("ig_posts").delete().eq("id", p.id).select("id");
@@ -100,7 +120,7 @@ export function KontenPage() {
           <small>{p.status === "draft" ? missing(p) : p.status === "published" ? `Tayang ${when(p.published_at)}` : p.status === "processing" || p.status === "publishing" ? <><Loader2 size={13} className="kt-spin" /> Sedang diposting…</> : p.status === "failed" ? "Gagal tayang" : when(p.publish_at)}</small>
         </button>
         {p.status === "failed" && <p className="x-error"><AlertTriangle size={14} /> {p.error}</p>}
-        <div className="kt-act">{p.permalink && <a className="outline-button" href={p.permalink} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Lihat di Instagram</a>}{(editable || (canPost && p.status === "published")) && <button className="outline-button x-danger" onClick={() => remove(p)} aria-label={`Hapus ${p.title}`}><Trash2 size={14} /></button>}</div>
+        <div className="kt-act">{p.permalink && <a className="outline-button" href={p.permalink} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Lihat di Instagram</a>}{role === "owner" && p.ig_media_id && <button className={`outline-button kt-dm ${dm.has(p.ig_media_id) ? "on" : ""}`} onClick={() => navigate("Auto DM", p.ig_media_id)}><MessageCircle size={14} /> {dm.has(p.ig_media_id) ? "Auto DM aktif" : "Pasang Auto DM"}</button>}{(editable || (canPost && p.status === "published")) && <button className="outline-button x-danger" onClick={() => remove(p)} aria-label={`Hapus ${p.title}`}><Trash2 size={14} /></button>}</div>
       </article>; })}</div>
     {edit && <Editor value={edit} ws={ws} canPost={canPost} account={account ?? null} onClose={() => setEdit(null)} onSaved={t => { setEdit(null); setTab(t); load(); }} />}
   </div>;

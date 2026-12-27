@@ -18,6 +18,8 @@ test("comment matching respects active flag and post scope; DM matching needs dm
   assert.equal(matchComment([off, base], "pricelist", "m1")?.id, "a1");
   assert.equal(matchComment([{ ...base, media_ids: ["m2"] }], "pricelist", "m1"), null);
   assert.equal(matchComment([{ ...base, keywords: [], media_ids: ["m1"] }], "apa saja", "m1")?.id, "a1");
+  assert.equal(matchComment([base, { ...base, id: "post", media_ids: ["m1"] }], "pricelist", "m1")?.id, "post"); // the one for this post wins
+  assert.equal(matchComment([{ ...base, id: "post", media_ids: ["m1"] }, base], "pricelist", "m2")?.id, "a1");
   assert.equal(matchComment([{ ...base, keywords: [] }], "apa saja", "m1"), null); // never reply to every comment everywhere
   assert.equal(matchDm([base], "pricelist"), null);
   assert.equal(matchDm([{ ...base, dm_keywords: true }], "pricelist")?.id, "a1");

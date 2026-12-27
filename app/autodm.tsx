@@ -6,6 +6,7 @@ import { confirmDialog } from "./lib/confirm";
 import { useCallback, useEffect, useState } from "react";
 import { AtSign, Check, CheckCircle2, Circle, Copy, Lock, MessageCircle, Pencil, Plus, Send, Trash2, UserCheck, X, Zap } from "lucide-react";
 import { SUPABASE_URL, readCloud, supabase } from "./lib/cloud";
+import { navigate, useDetail } from "./lib/hashnav";
 import { notify, useCloud } from "./modules";
 import { followGateMessage, linkMessage, openingMessage, validate, type Automation } from "../supabase/functions/ig-webhook/autodm";
 
@@ -24,21 +25,31 @@ export function AutoDmPage() {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [edit, setEdit] = useState<Partial<Row> | null>(null);
   const [igId, setIgId] = useState("");
+  const [posts, setPosts] = useState<Record<string, string>>({}); // Instagram media id → title in Konten
+  const [target] = useDetail("Auto DM"); // "#/auto-dm/<media id>": Konten › Pasang Auto DM
   const load = useCallback(async () => {
     if (!ws) return;
     const since = new Date(Date.now() - 30 * 864e5).toISOString();
-    const [a, r, e] = await Promise.all([
+    const [a, r, e, p] = await Promise.all([
       supabase.from("ig_accounts").select("ig_user_id, verify_token").eq("workspace_id", ws).maybeSingle(),
       supabase.from("dm_automations").select("*").eq("workspace_id", ws).order("created_at"),
-      supabase.from("dm_events").select("automation_id, kind").eq("workspace_id", ws).gte("at", since).limit(10000)
+      supabase.from("dm_events").select("automation_id, kind").eq("workspace_id", ws).gte("at", since).limit(10000),
+      supabase.from("ig_posts").select("ig_media_id, title").eq("workspace_id", ws).not("ig_media_id", "is", null).order("published_at", { ascending: false }).limit(300)
     ]);
     if (a.error || r.error || e.error) { setState("error"); return; }
     setAcct(a.data); setIgId(a.data?.ig_user_id ?? ""); setRows((r.data ?? []) as Row[]);
     const s: Stats = {};
     for (const ev of e.data ?? []) { const k = String(ev.automation_id ?? ""); s[k] ??= { triggered: 0, dm_sent: 0, gated: 0, link_sent: 0, error: 0 }; s[k][ev.kind as keyof Stats[string]]++; }
-    setStats(s); setState("ready");
+    setStats(s); setPosts(Object.fromEntries((p.data ?? []).map(x => [x.ig_media_id, x.title]))); setState("ready");
   }, [ws]);
   useEffect(() => { load(); }, [load]);
+  // From a live post: edit its automation, or start a new one that only listens to that post.
+  useEffect(() => {
+    if (!target || state !== "ready") return;
+    navigate("Auto DM", null, true);
+    if (!posts[target]) return notify("Postingan itu tidak ada di workspace ini.");
+    setEdit(rows.find(r => r.media_ids.includes(target)) ?? { ...blank(), name: posts[target].slice(0, 80), media_ids: [target], dm_keywords: false });
+  }, [target, state, posts, rows]);
 
   const saveAccount = async () => {
     if (!/^[0-9]{5,25}$/.test(igId.trim())) return notify("Instagram User ID berupa angka, contoh 17841400000000000.");
@@ -77,7 +88,7 @@ export function AutoDmPage() {
         {state === "error" && <p className="x-error">Belum bisa memuat Auto DM. <button className="cx-link" onClick={load}>Coba lagi</button></p>}
         {state === "ready" && !rows.length && <div className="panel cx-empty"><MessageCircle size={30} /><h3>Belum ada automation</h3><p>Contoh: orang komentar <b>PRICELIST</b> di Reels → otomatis dapat DM → wajib follow → link pricelist terkirim.</p><button className="primary-button" onClick={() => setEdit(blank())}><Plus size={16} /> Buat automation pertama</button></div>}
         {rows.map(r => { const s = stats[r.id] ?? { triggered: 0, dm_sent: 0, gated: 0, link_sent: 0, error: 0 }; return <article key={r.id} className={`panel ad-card ${r.active ? "" : "off"}`}>
-          <div className="ad-card-head"><div><h3>{r.name}</h3><div className="ad-kw">{r.keywords.map(k => <em key={k}>{k}</em>)}{r.media_ids.length > 0 && <small>{r.media_ids.length} post tertentu</small>}{r.require_follow && <small><UserCheck size={12} /> wajib follow</small>}</div></div>
+          <div className="ad-card-head"><div><h3>{r.name}</h3><div className="ad-kw">{r.keywords.map(k => <em key={k}>{k}</em>)}{r.media_ids.length > 0 && <small>{r.media_ids.length === 1 && posts[r.media_ids[0]] ? `Khusus “${posts[r.media_ids[0]]}”` : `${r.media_ids.length} post tertentu`}</small>}{r.require_follow && <small><UserCheck size={12} /> wajib follow</small>}</div></div>
             <label className="ad-switch" title={r.active ? "Aktif" : "Nonaktif"}><input type="checkbox" checked={r.active} onChange={() => toggle(r)} /><span /></label></div>
           <div className="ad-funnel"><span><b>{s.triggered}</b>komentar</span><span><b>{s.dm_sent}</b>DM terkirim</span><span><b>{s.gated}</b>minta follow</span><span><b>{s.link_sent}</b>link terkirim</span>{s.error > 0 && <span className="bad"><b>{s.error}</b>gagal</span>}</div>
           <div className="ad-actions"><button className="outline-button" onClick={() => setEdit(r)}><Pencil size={14} /> Edit</button><button className="outline-button x-danger" onClick={() => remove(r)}><Trash2 size={14} /></button></div>
@@ -101,11 +112,11 @@ export function AutoDmPage() {
         </ol></details>
       </aside>
     </div>
-    {edit && <Editor value={edit} onChange={setEdit} onSave={save} onClose={() => setEdit(null)} />}
+    {edit && <Editor value={edit} posts={posts} ready={steps.slice(0, 3).every(s => s.ok)} onChange={setEdit} onSave={save} onClose={() => setEdit(null)} />}
   </div>;
 }
 
-function Editor({ value: v, onChange, onSave, onClose }: { value: Partial<Row>; onChange: (v: Partial<Row>) => void; onSave: () => void; onClose: () => void }) {
+function Editor({ value: v, posts, ready, onChange, onSave, onClose }: { value: Partial<Row>; posts: Record<string, string>; ready: boolean; onChange: (v: Partial<Row>) => void; onSave: () => void; onClose: () => void }) {
   const set = (p: Partial<Row>) => onChange({ ...v, ...p });
   const [kw, setKw] = useState("");
   const a = { ...blank(), id: v.id ?? "preview", ...v } as Automation;
@@ -116,6 +127,8 @@ function Editor({ value: v, onChange, onSave, onClose }: { value: Partial<Row>; 
     <div className="cp-modal-head"><span className="modal-icon"><MessageCircle size={21} /></span><div><h2>{v.id ? "Edit automation" : "Automation baru"}</h2><p>Komentar dengan kata kunci → DM otomatis → cek follow → kirim link.</p></div></div>
     <div className="ad-edit">
       <div className="cx-form">
+        {!ready && <p className="x-empty cx-f wide">Koneksi Instagram untuk Auto DM belum lengkap. Automation bisa disimpan, tapi baru berjalan setelah langkah di “Koneksi Instagram” selesai.</p>}
+        {(v.media_ids ?? []).length > 0 && <div className="cx-f wide"><span>Hanya untuk postingan <small>klik untuk melepas; tanpa postingan = berlaku di semua</small></span><div className="cx-chipsel">{(v.media_ids ?? []).map(m => <button type="button" key={m} className="active" onClick={() => set({ media_ids: (v.media_ids ?? []).filter(x => x !== m) })}>{posts[m] ?? `Post ${m}`} <X size={12} /></button>)}</div></div>}
         <label className="cx-f wide"><span>Nama automation <b>*</b></span><input value={v.name ?? ""} maxLength={80} onChange={e => set({ name: e.target.value })} placeholder="Pricelist foto interior" /></label>
         <div className="cx-f wide"><span>1 · Kata kunci komentar <b>*</b> <small>Enter untuk menambah</small></span>
           <div className="cx-chipsel">{(v.keywords ?? []).map(k => <button type="button" key={k} className="active" onClick={() => set({ keywords: (v.keywords ?? []).filter(x => x !== k) })}>{k} <X size={12} /></button>)}<input value={kw} onChange={e => setKw(e.target.value)} onKeyDown={e => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addKw(); } }} onBlur={addKw} placeholder="PRICELIST, harga, info" aria-label="Tambah kata kunci" /></div></div>
