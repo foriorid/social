@@ -54,11 +54,12 @@ async function upload(ws: string, file: Blob, video: boolean): Promise<string> {
 }
 const uploadItem = async (ws: string, i: Item) => i.path ?? upload(ws, i.video ? i.file! : await toJpeg(i.file!), i.video);
 
-/** Saves a finished JPEG design as an idea and opens it here, ready for a caption and a time (Feed Creator › Kirim ke Konten). */
-export async function sendToKonten(jpeg: Blob, title: string) {
+/** Saves finished JPEG designs (one post; several make a carousel) as an idea and opens it here, ready for a caption and a time (Feed Creator › Kirim ke Konten). */
+export async function sendToKonten(jpegs: Blob[], title: string, caption = "") {
   const ws = readCloud().workspaceId;
   if (!ws) throw new Error("Pilih workspace dulu.");
-  const { data, error } = await supabase.from("ig_posts").insert({ workspace_id: ws, title: title.replace(/\s+/g, " ").trim().slice(0, 120) || "Desain Feed Creator", media: [await upload(ws, jpeg, false)], kind: "feed", status: "draft" }).select("id").single();
+  const media: string[] = []; for (const j of jpegs) media.push(await upload(ws, j, false)); // in slide order
+  const { data, error } = await supabase.from("ig_posts").insert({ workspace_id: ws, caption: caption.slice(0, 2200), title: title.replace(/\s+/g, " ").trim().slice(0, 120) || "Desain Feed Creator", media, kind: media.length > 1 ? "carousel" : "feed", status: "draft" }).select("id").single();
   if (error) throw new Error(`Belum tersimpan di Konten: ${error.message}`);
   navigate("Konten", data.id);
 }

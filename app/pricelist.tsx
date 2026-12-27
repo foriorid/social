@@ -143,7 +143,7 @@ function SendPricelistModal({ list, level, onClose, onSent }: { list: PricePacka
     setBusy(true); setError("");
     try {
       const now = new Date(), base = newQuote(now);
-      const q: Quote = { ...base, kind: "pricelist", number: base.number.replace(/^FOR\//, "PL/"), validDays: Math.max(1, form.days), badge: "", eyebrow: "PRICELIST 2026", title: "Paket Foto & Video",
+      const q: Quote = { ...base, kind: "pricelist", number: base.number.replace(/^FOR\//, "PL/"), validDays: Math.max(1, form.days), badge: "", eyebrow: level === "lux" ? "PRICELIST 2027" : "PRICELIST 2026", title: "Paket Foto & Video",
         subtitle: form.intro.trim() ? "" : `Pricelist khusus untuk ${form.name.trim()}. Pilih paket yang paling sesuai kebutuhan Anda.`,
         cover: `${window.location.origin}${window.location.pathname.replace(/\/[^/]*$/, "")}/stock/japanese-restaurant.jpg`, intro: form.intro.trim() || undefined, client: { name: form.name.trim(), location: form.location.trim() }, sections: [], operational: [], notes: [], questions: [],
         notice: form.location.trim() && needsTransport(form.location) ? `Harga termasuk transport Jakarta Kota. Untuk ${form.location.trim()} ada biaya transport yang akan kami konfirmasi.` : "Harga termasuk transport Jakarta Kota.",

@@ -1,23 +1,26 @@
 "use client";
 
-// SOSMED › Feed Creator (Tahap 1: satu foto). Text on a photo for Instagram without changing the photo:
+// SOSMED › Feed Creator: one photo, or up to 10 as a carousel. Text on a photo for Instagram without changing the photo:
 // "Asli" keeps its size and shape; an Instagram ratio only crops (never enlarges). AI Magic uses the
 // workspace's Claude key on the server (creator-api), so no key lives in the browser.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { Images, AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Download, Eye, EyeOff, ImagePlus, Loader2, Redo2, RefreshCw, Send, Sparkles, Trash2, Undo2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, FilePlus2, Paintbrush, Images, AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Download, Eye, EyeOff, ImagePlus, Loader2, Redo2, RefreshCw, Send, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { askAIDocs, AiSetupError } from "./lib/ai";
 import { notify, useCloud } from "./modules";
 import { confirmDialog } from "./lib/confirm";
-import { listFeed, photoOf, removeFeed, saveFeed, type FeedItem } from "./lib/feedhistory";
+import { listFeed, photoOf, removeFeed, saveFeed, slidesOf, type FeedItem } from "./lib/feedhistory";
 import { sendToKonten } from "./konten";
 import { fitsFeed } from "../supabase/functions/ig-publish/publish";
 import { STOCK, stockUrl } from "./lib/photos";
-import { PhotoPicker } from "./photo-picker";
+import { download, PhotoPicker } from "./photo-picker";
+import { patchItem, readPlan, type Scene } from "./plan-data";
+import { alignSlides, MAX_SLIDES, sameLook, sceneText, SLIDE_PRESETS, structureTexts, takeHandoff, toScenes, type Handoff } from "./lib/slides";
 import "./lib/feedtpl"; // registers the Hospitality and Luxury templates
 import { templateFonts } from "./lib/feedtpl";
 import { applyPreset, applyTemplate, TEMPLATES, type Template, BASE_WEIGHT, cropRect, cssFont, DEFAULT_DESIGN, drawFeed, FONTS, fontUrl, normalizeDesign, outputSize, placeAt, positionPreset, PRESETS, snap, type Align, type Divider, type ElStyle, type FeedDesign, type Field, type Ratio } from "./lib/feedtext";
 
-type Photo = { url: string; blob: Blob; name: string; img: HTMLImageElement; w: number; h: number };
+type Photo = { url: string; blob: Blob; name: string; img: HTMLImageElement; w: number; h: number; small: HTMLCanvasElement };
+type Slide = { id: string; photo: Photo; d: FeedDesign; scene?: Scene };
 type Idea = { headline: string; body: string; tagline: string };
 const DRAFT_KEY = "forior-feed-draft";
 const LIMIT: Record<Field, number> = { headline: 60, body: 120, tagline: 40, handle: 30 };
@@ -32,7 +35,7 @@ const POS_LABEL = ["Kiri atas", "Atas", "Kanan atas", "Kiri tengah", "Tengah", "
 
 function loadImage(blob: Blob, name: string): Promise<Photo> {
   const url = URL.createObjectURL(blob);
-  return new Promise((res, rej) => { const img = new Image(); img.decoding = "async"; img.onload = () => res({ url, blob, name, img, w: img.naturalWidth, h: img.naturalHeight }); img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Foto tidak bisa dibuka.")); }; img.src = url; });
+  return new Promise((res, rej) => { const img = new Image(); img.decoding = "async"; img.onload = () => { const w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, 520 / Math.max(w, h)), small = document.createElement("canvas"); small.width = Math.round(w * k); small.height = Math.round(h * k); small.getContext("2d")!.drawImage(img, 0, 0, small.width, small.height); res({ url, blob, name, img, w, h, small }); }; img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Foto tidak bisa dibuka.")); }; img.src = url; });
 }
 
 /** A ≤1024 px JPEG of the crop, for AI Magic (cheap to send, enough to read the mood). */
@@ -103,12 +106,23 @@ function blankPhoto() {
   const x = c.getContext("2d")!, g = x.createLinearGradient(0, 0, 480, 320); g.addColorStop(0, "#8d80a8"); g.addColorStop(1, "#3b2f57"); x.fillStyle = g; x.fillRect(0, 0, 480, 320); return c;
 }
 
+/** The photo area of a planned slide that has no photo yet. */
+const emptySlide = () => new Promise<Blob>((ok, no) => { const c = document.createElement("canvas"); c.width = 1440; c.height = 1800; c.getContext("2d")!.drawImage(blankPhoto(), 0, 0, 1440, 1800); c.toBlob(b => (b ? ok(b) : no(new Error("Browser gagal membuat slide."))), "image/jpeg", 0.8); });
+const toBlob = (c: HTMLCanvasElement, type: string, q: number) => new Promise<Blob>((ok, no) => c.toBlob(b => { c.width = c.height = 0; if (b) ok(b); else no(new Error("Browser gagal membuat file. Coba rasio lain atau foto lebih kecil.")); }, type, q));
+
+/** A slide in the strip, drawn from the small copy of its photo. */
+function SlideThumb({ s, n, active, tick, onOpen }: { s: Slide; n: number; active: boolean; tick: number; onOpen: () => void }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => { const { small } = s.photo, { sw, sh } = cropRect(small.width, small.height, s.d.ratio, s.d.cropX, s.d.cropY); if (ref.current) drawFeed(ref.current, small, small.width, small.height, s.d, 160, Math.round(160 * sh / sw)); }, [s, tick]);
+  return <button type="button" className={active ? "on" : ""} aria-current={active} aria-label={`Slide ${n}`} onClick={onOpen}><canvas ref={ref} /><i>{n}</i></button>;
+}
+
 function HistoryItem({ item, active, onOpen, onRemove }: { item: FeedItem; active: boolean; onOpen: () => void; onRemove: () => void }) {
   const [src, setSrc] = useState("");
   useEffect(() => { const u = URL.createObjectURL(item.thumb); setSrc(u); return () => URL.revokeObjectURL(u); }, [item.thumb]);
   const title = item.design.headline.replace(/\s+/g, " ").trim() || item.name;
   return <div className={`fc-past-item${active ? " on" : ""}`}>
-    <button type="button" onClick={onOpen} aria-label={`Buka ${title}`} aria-current={active}>{src && <img src={src} alt="" />}<b>{title}</b><small>{active ? "Sedang dibuka" : new Date(item.at).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}{item.sent ? " · di Konten" : ""}</small></button>
+    <button type="button" onClick={onOpen} aria-label={`Buka ${title}`} aria-current={active}>{src && <img src={src} alt="" />}<b>{title}</b><small>{(item.slides?.length ?? 1) > 1 ? `${item.slides!.length} slide · ` : ""}{active ? "Sedang dibuka" : new Date(item.at).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}{item.sent ? " · di Konten" : ""}</small></button>
     <button type="button" className="fc-past-x" onClick={onRemove} aria-label={`Hapus ${title}`}><Trash2 size={14} /></button>
   </div>;
 }
@@ -116,8 +130,14 @@ function HistoryItem({ item, active, onOpen, onRemove }: { item: FeedItem; activ
 export function FeedCreatorPage() {
   const [cloud] = useCloud();
   const ws = cloud.workspaceId ?? "local";
-  const [d, setD] = useState<FeedDesign>(DEFAULT_DESIGN);
-  const [photo, setPhoto] = useState<Photo | null>(null);
+  // The open post: its slides, and the look used while there is no photo yet.
+  const [base, setBase] = useState<FeedDesign>(DEFAULT_DESIGN);
+  const [slides, setSlides] = useState<Slide[]>([]);
+  const [at, setAt] = useState(0);
+  const i = Math.min(at, Math.max(0, slides.length - 1)), slide = slides[i], many = slides.length > 1;
+  const photo = slide?.photo ?? null, d = slide?.d ?? base;
+  const deck = useRef(slides); deck.current = slides;
+  const setD = (next: FeedDesign) => { if (!slide) return setBase(next); setSlides(l => { const n = l.map(s => (s.id === slide.id ? { ...s, d: next } : s)); return next.ratio === slide.d.ratio ? n : alignSlides(n, next.ratio); }); };
   const [tab, setTab] = useState<"konten" | "desain">("konten");
   const [tset, setTset] = useState<"" | "hosp" | "lux">("");
   const [group, setGroup] = useState<Field | "layout" | "">("headline");
@@ -127,50 +147,55 @@ export function FeedCreatorPage() {
   const [fontTick, setFontTick] = useState(0);
   const [guide, setGuide] = useState(false);
   const [, setSize] = useState(0);
-  const preview = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null);
+  const preview = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null), other = useRef<HTMLInputElement>(null);
   const drag = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
-  // Undo/redo: changes within 0.7 s (a drag, a slider) count as one step.
+  // Undo/redo, per slide: changes within 0.7 s (a drag, a slider) count as one step.
   const cur = useRef(d); cur.current = d;
-  const hist = useRef<{ past: FeedDesign[]; future: FeedDesign[]; last: number }>({ past: [], future: [], last: 0 });
+  type Steps = { past: FeedDesign[]; future: FeedDesign[]; last: number };
+  const steps = useRef(new Map<string, Steps>());
+  const stepsOf = (id = slide?.id ?? ""): Steps => { let h = steps.current.get(id); if (!h) steps.current.set(id, h = { past: [], future: [], last: 0 }); return h; };
   const commit = (next: FeedDesign) => {
-    const h = hist.current, now = Date.now();
+    const h = stepsOf(), now = Date.now();
     if (now - h.last > 700) { h.past.push(cur.current); if (h.past.length > 80) h.past.shift(); }
     h.last = now; h.future = []; setD(next);
   };
   const set = (patch: Partial<FeedDesign>) => commit({ ...cur.current, ...patch });
   const setEl = (f: Field, patch: Partial<ElStyle>) => commit({ ...cur.current, el: { ...cur.current.el, [f]: { ...cur.current.el[f], ...patch } } });
-  const undo = () => { const h = hist.current, p = h.past.pop(); if (p) { h.future.push(cur.current); h.last = 0; setD(p); } };
-  const redo = () => { const h = hist.current, n = h.future.pop(); if (n) { h.past.push(cur.current); h.last = 0; setD(n); } };
+  const undo = () => { const h = stepsOf(), p = h.past.pop(); if (p) { h.future.push(cur.current); h.last = 0; setD(p); } };
+  const redo = () => { const h = stepsOf(), n = h.future.pop(); if (n) { h.past.push(cur.current); h.last = 0; setD(n); } };
 
   // Last design (text and look; the photo is picked again each visit) and the font stylesheets.
   useEffect(() => {
-    try { const saved = normalizeDesign(JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null")); setD(saved); setTset(TEMPLATES.find(t => t.id === saved.template)?.set ?? ""); } catch { /* first visit */ }
+    try { const saved = normalizeDesign(JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null")); setBase(saved); setTset(TEMPLATES.find(t => t.id === saved.template)?.set ?? ""); } catch { /* first visit */ }
     for (const f of FONTS) { const href = fontUrl(f); if (!document.querySelector(`link[href="${href}"]`)) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = href; document.head.appendChild(l); } }
     const onResize = () => setSize(s => s + 1);
     window.addEventListener("resize", onResize); return () => window.removeEventListener("resize", onResize);
   }, []);
   // The untouched default is never written, so it cannot overwrite a saved draft before that draft is read.
-  useEffect(() => { if (d !== DEFAULT_DESIGN) try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* storage full or blocked */ } }, [d]);
-  useEffect(() => () => { if (photo?.url.startsWith("blob:")) URL.revokeObjectURL(photo.url); }, [photo]);
+  const draft = slides[0]?.d ?? base;
+  useEffect(() => { if (draft !== DEFAULT_DESIGN) try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* storage full or blocked */ } }, [draft]);
+  // Photos taken out of the post give their memory back.
+  const urls = useRef(new Set<string>());
+  useEffect(() => { const now = new Set(slides.map(s => s.photo.url)); for (const u of urls.current) if (!now.has(u)) URL.revokeObjectURL(u); urls.current = now; }, [slides]);
+  useEffect(() => () => { for (const u of urls.current) URL.revokeObjectURL(u); }, []);
   // Canvas text needs the font file loaded first; redraw once the fonts in use arrive.
-  const fontKey = (Object.values(d.el) as ElStyle[]).map(s => `${s.weight} ${s.font}`).join("|");
+  const fontKey = [...new Set([d, ...slides.map(s => s.d)].flatMap(x => (Object.values(x.el) as ElStyle[]).map(s => `${s.weight} ${s.font}`)))].join("|");
   useEffect(() => {
     let live = true;
     Promise.all([...new Set(fontKey.split("|"))].map(k => { const [w, ...n] = k.split(" "); return document.fonts.load(`${w} 40px "${n.join(" ")}"`); })).catch(() => {}).finally(() => { if (live) setFontTick(t => t + 1); });
     return () => { live = false; };
   }, [fontKey]);
+  const keys = useRef({ undo, redo }); keys.current = { undo, redo };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z" || (e.target as HTMLElement)?.closest?.("input,textarea")) return;
-      e.preventDefault(); if (e.shiftKey) redo(); else undo();
+      e.preventDefault(); if (e.shiftKey) keys.current.redo(); else keys.current.undo();
     };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const thumbSrc = useMemo(() => {
-    if (!photo) return typeof document === "undefined" ? null : blankPhoto(); const s = Math.min(1, 520 / Math.max(photo.w, photo.h)), c = document.createElement("canvas");
-    c.width = Math.round(photo.w * s); c.height = Math.round(photo.h * s); c.getContext("2d")!.drawImage(photo.img, 0, 0, c.width, c.height); return c;
-  }, [photo]);
+  const blank = useMemo(() => (typeof document === "undefined" ? null : blankPhoto()), []);
+  const thumbSrc = photo?.small ?? blank;
   useEffect(() => {
     if (!tset) return; let live = true;
     Promise.all(templateFonts(tset).map(k => { const [w, ...n] = k.split(" "); return document.fonts.load(`${w} 40px "${n.join(" ")}"`); })).catch(() => {}).finally(() => { if (live) setFontTick(t => t + 1); });
@@ -180,7 +205,8 @@ export function FeedCreatorPage() {
 
   const crop = photo ? cropRect(photo.w, photo.h, d.ratio, d.cropX, d.cropY) : null;
   const out = crop ? outputSize(crop.sw, crop.sh) : null;
-  const postable = !!out && fitsFeed(out.w, out.h);
+  const sizeOf = (s: Slide) => { const c = cropRect(s.photo.w, s.photo.h, s.d.ratio, s.d.cropX, s.d.cropY); return outputSize(c.sw, c.sh); };
+  const postable = slides.length > 0 && slides.every(s => { const o = sizeOf(s); return fitsFeed(o.w, o.h); });
 
   // Preview: the same drawing as the export, on a canvas the size of the preview box (redrawn every render).
   useEffect(() => {
@@ -193,55 +219,106 @@ export function FeedCreatorPage() {
   });
 
   // History: the open design is saved by itself shortly after each change, and right away when leaving the page.
-  const [fetching, setFetching] = useState(false); // picking a photo from a project or the showcase
+  const [fetching, setFetching] = useState<"" | "add" | "swap">(""); // picking photos from a project or the showcase
   const [past, setPast] = useState<FeedItem[]>([]);
-  const entry = useRef<{ id: string; ws: string; key: string; stored: boolean; sent: boolean } | null>(null);
+  const entry = useRef<{ id: string; ws: string; key: string; stored: Set<string>; sent: boolean; plan?: FeedItem["plan"] } | null>(null);
+  const planned = useRef<Handoff | null>(null);
+  const [loading, setLoading] = useState("");
   const full = useRef(false);
   const space = useRef(ws); space.current = ws;
   const refresh = () => { const w = space.current; return listFeed(w).then(l => { if (w === space.current) setPast(l); }, () => {}); }; // private window without storage: no history, the editor still works
   useEffect(() => { setPast([]); refresh(); }, [ws]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keyOf = (l: Slide[]) => JSON.stringify(l.map(s => [s.id, s.d]));
   const remember = async (force = false) => {
-    const e = entry.current, design = cur.current, key = JSON.stringify(design);
-    if (!e || !photo || !thumbSrc || (!force && e.key === key)) return;
+    const e = entry.current, l = deck.current, key = keyOf(l);
+    if (!e || !l.length || (!force && e.key === key)) return;
     e.key = key;
-    const { sw, sh } = cropRect(thumbSrc.width, thumbSrc.height, design.ratio, design.cropX, design.cropY), c = document.createElement("canvas");
-    drawFeed(c, thumbSrc, thumbSrc.width, thumbSrc.height, design, 320, Math.round(320 * sh / sw));
-    const thumb = await new Promise<Blob | null>(r => c.toBlob(r, "image/jpeg", 0.82));
-    if (!thumb) return;
-    try { await saveFeed({ id: e.id, ws: e.ws, name: photo.name, design, at: Date.now(), thumb, sent: e.sent }, e.stored ? undefined : photo.blob); e.stored = true; await refresh(); }
-    catch { if (!full.current) { full.current = true; notify("Histori tidak bisa disimpan: ruang penyimpanan browser penuh. Hapus beberapa histori lama."); } }
+    // A post from Content Plan keeps its slide texts in step there, where the client reviews them.
+    if (e.plan && e.ws === space.current && readPlan().campaigns.find(c => c.id === e.plan!.campaignId)?.items.some(x => x.day === e.plan!.day)) { const board = toScenes(l, LIMIT); patchItem(e.plan.campaignId, e.plan.day, { board, scenes: board.map(s => `${s.label}: ${s.visual}`) }); }
+    const { small, name } = l[0].photo, design = l[0].d, { sw, sh } = cropRect(small.width, small.height, design.ratio, design.cropX, design.cropY), c = document.createElement("canvas");
+    drawFeed(c, small, small.width, small.height, design, 320, Math.round(320 * sh / sw));
+    try {
+      const thumb = await toBlob(c, "image/jpeg", 0.82), added = l.filter(s => !e.stored.has(s.id)).map(s => ({ id: s.id, blob: s.photo.blob }));
+      await saveFeed({ id: e.id, ws: e.ws, name, design, at: Date.now(), thumb, sent: e.sent, plan: e.plan, slides: l.map(s => ({ id: s.id, name: s.photo.name, design: s.d, scene: s.scene })) }, added);
+      added.forEach(a => e.stored.add(a.id)); await refresh();
+    } catch { if (!full.current) { full.current = true; notify("Histori tidak bisa disimpan: ruang penyimpanan browser penuh. Hapus beberapa histori lama."); } }
   };
   const latest = useRef(remember); latest.current = remember;
-  useEffect(() => { if (!photo) return; const t = setTimeout(() => latest.current(), 1200); return () => clearTimeout(t); }, [photo, d]);
+  useEffect(() => { if (!slides.length) return; const t = setTimeout(() => latest.current(), 1200); return () => clearTimeout(t); }, [slides]);
   useEffect(() => () => { latest.current(); }, []);
 
-  const start = async (blob: Blob, name: string) => {
-    try { const p = await loadImage(blob, name); await latest.current(); entry.current = { id: crypto.randomUUID(), ws, key: "", stored: false, sent: false }; setPhoto(p); setIdeas(null); } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
+  const say = (e: unknown) => notify(e instanceof Error ? e.message : String(e));
+  /** Opens a set of slides as the current post, after saving the one that was open. */
+  const show = async (next: Slide[], item?: FeedItem, plan?: FeedItem["plan"]) => {
+    await latest.current();
+    entry.current = item ? { id: item.id, ws: item.ws, key: keyOf(next), stored: new Set(next.map(s => s.id)), sent: !!item.sent, plan: item.plan } : { id: crypto.randomUUID(), ws, key: "", stored: new Set(), sent: false, plan };
+    steps.current.clear(); setSlides(next); setAt(0); setIdeas(null);
+    if (next[0]) setTset(TEMPLATES.find(t => t.id === next[0].d.template)?.set ?? "");
   };
-  const pick = async (f: File | undefined) => {
-    if (!f) return;
-    if (!f.type.startsWith("image/")) return notify("Pilih file foto (JPG, PNG, WebP).");
-    await start(f, f.name.replace(/\.[^.]+$/, ""));
-  };
-  const sample = async () => { const s = STOCK[2]; const r = await fetch(stockUrl(s.file)).catch(() => null); if (!r?.ok) return notify("Foto contoh tidak bisa dibuka."); await start(await r.blob(), s.file.replace(/\.[^.]+$/, "")); };
-  const reopen = async (i: FeedItem) => {
-    if (entry.current?.id === i.id) return;
+  const reset = async () => { await latest.current(); entry.current = null; steps.current.clear(); setBase(slides[0]?.d ? { ...slides[0].d, slide: "" } : base); setSlides([]); setAt(0); setIdeas(null); };
+  const wordless = (from: FeedDesign): FeedDesign => ({ ...from, headline: "", body: "", tagline: "", label: "", big: "", slide: "", cropX: 0.5, cropY: 0.5 });
+  /** Photos become slides: a new post on an empty page, extra slides on an open one. */
+  const add = async (files: File[]) => {
+    const photos = files.filter(f => f.type.startsWith("image/")), room = MAX_SLIDES - slides.length;
+    if (!photos.length) { if (files.length) notify("Pilih file foto (JPG, PNG, WebP)."); return; }
+    if (photos.length > room) notify(`Satu carousel maksimal ${MAX_SLIDES} foto. ${room > 0 ? `${room} foto pertama yang dipakai.` : "Hapus satu slide dulu."}`);
+    if (room <= 0) return;
     try {
-      const blob = await photoOf(i.id); if (!blob) throw new Error("Foto untuk desain ini sudah tidak ada di perangkat ini.");
-      const p = await loadImage(blob, i.name), design = normalizeDesign(i.design);
-      await latest.current();
-      entry.current = { id: i.id, ws: i.ws, key: JSON.stringify(design), stored: true, sent: !!i.sent };
-      hist.current = { past: [], future: [], last: 0 };
-      setD(design); setTset(TEMPLATES.find(t => t.id === design.template)?.set ?? ""); setIdeas(null); setPhoto(p);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
+      const got = await Promise.all(photos.slice(0, room).map(f => loadImage(f, f.name.replace(/\.[^.]+$/, "")))), first = !slides.length;
+      const more = got.map((p, n): Slide => ({ id: crypto.randomUUID(), photo: p, d: first && n === 0 ? d : wordless(d) }));
+      if (first) return await show(alignSlides(more, d.ratio));
+      setSlides(l => alignSlides([...l, ...more])); setAt(slides.length); setIdeas(null);
+    } catch (e) { say(e); }
   };
-  const forget = async (i: FeedItem) => {
+  /** Another photo under the same text. A single photo starts a new history entry, so the earlier version stays. */
+  const swap = async (f: File | undefined) => {
+    if (!f || !slide) return;
+    if (!f.type.startsWith("image/")) return notify("Pilih file foto (JPG, PNG, WebP).");
+    try {
+      const p = await loadImage(f, f.name.replace(/\.[^.]+$/, "")), next: Slide = { ...slide, id: crypto.randomUUID(), photo: p, d: { ...d, cropX: 0.5, cropY: 0.5 } };
+      if (!many && !entry.current?.plan) await show([next]); else setSlides(l => l.map(s => (s.id === slide.id ? next : s)));
+      setIdeas(null);
+    } catch (e) { say(e); }
+  };
+  const moveSlide = (by: number) => { const l = [...slides], to = i + by; [l[i], l[to]] = [l[to], l[i]]; setSlides(alignSlides(l, d.ratio)); setAt(to); };
+  const removeSlide = () => { setSlides(alignSlides(slides.filter(s => s.id !== slide.id), d.ratio)); setAt(Math.max(0, i - 1)); setIdeas(null); };
+  const matchAll = () => { setSlides(alignSlides(slides.map(s => { if (s.id === slide.id) return s; const h = stepsOf(s.id); h.past.push(s.d); h.last = 0; h.future = []; return { ...s, d: sameLook(d, s.d) }; }), d.ratio)); notify("Gaya slide ini dipakai di semua slide. Teksnya tetap."); };
+  const structure = async (p: (typeof SLIDE_PRESETS)[number]) => {
+    if (slides.some((s, n) => n > 0 && (s.d.headline || s.d.body)) && !await confirmDialog(`Ganti judul dan deskripsi ${slides.length} slide dengan struktur “${p.name}”?`)) return;
+    const texts = structureTexts(p, slides.length);
+    setSlides(l => l.map((s, n) => { const h = stepsOf(s.id); h.past.push(s.d); h.last = 0; h.future = []; return { ...s, d: { ...s.d, ...texts[n], tagline: "" } }; }));
+  };
+  const sample = async () => { const s = STOCK[2]; const r = await fetch(stockUrl(s.file)).catch(() => null); if (!r?.ok) return notify("Foto contoh tidak bisa dibuka."); await add([new File([await r.blob()], s.file, { type: "image/jpeg" })]); };
+  const reopen = async (item: FeedItem) => {
+    if (entry.current?.id === item.id) return;
+    try {
+      const next = await Promise.all(slidesOf(item).map(async (s): Promise<Slide> => { const blob = await photoOf(s.id); if (!blob) throw new Error("Foto untuk desain ini sudah tidak ada di perangkat ini."); return { id: s.id, photo: await loadImage(blob, s.name), d: normalizeDesign(s.design), scene: s.scene }; }));
+      await show(next, item); window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (e) { say(e); }
+  };
+  const forget = async (item: FeedItem) => {
     if (!await confirmDialog("Hapus desain ini dari histori? Yang sudah dikirim ke Konten tidak ikut terhapus.")) return;
-    if (entry.current?.id === i.id) { entry.current = null; setPhoto(null); setIdeas(null); }
-    try { await removeFeed(i.id); full.current = false; } catch { notify("Belum bisa dihapus. Coba lagi."); }
+    if (entry.current?.id === item.id) { entry.current = null; setSlides([]); setAt(0); setIdeas(null); }
+    try { await removeFeed(item); full.current = false; } catch { notify("Belum bisa dihapus. Coba lagi."); }
     refresh();
   };
+  // "Desain di Feed Creator" in Content Plan: the design made for that post before, or a new one from its slide list.
+  const fromPlan = async (h: Handoff) => {
+    const before = (await listFeed(ws).catch(() => [])).find(x => x.plan?.campaignId === h.ref.campaignId && x.plan.day === h.ref.day);
+    if (before) { await reopen(before); return notify("Desain terakhir untuk konten ini dibuka. Hapus dari Histori kalau mau mulai lagi dari Content Plan."); }
+    setLoading("Menyiapkan slide dari Content Plan…"); let missing = 0;
+    try {
+      const look = normalizeDesign(JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null"));
+      const next = await Promise.all(h.board.slice(0, MAX_SLIDES).map(async (scene, n): Promise<Slide> => {
+        const u = scene.image ?? "", id = /drive\.google\.com\/thumbnail\?id=([\w-]+)/.exec(u)?.[1], query = id ? `drive=${id}` : u.startsWith("https://firebasestorage.googleapis.com/") ? `showcase=${encodeURIComponent(u)}` : "";
+        const file = query ? await download({ query }, scene.label || `Slide ${n + 1}`).catch(() => null) : null; if (!file) missing++;
+        return { id: crypto.randomUUID(), scene, photo: await loadImage(file ?? await emptySlide(), scene.label || `Slide ${n + 1}`), d: { ...wordless(look), ...sceneText(scene, LIMIT), handle: h.handle || look.handle, villa: h.brand || look.villa } };
+      }));
+      await show(alignSlides(next, look.ratio === "asli" ? "4:5" : look.ratio), undefined, { ...h.ref, title: h.title, caption: h.caption });
+      if (missing) notify(`${missing} slide belum punya foto. Buka slide-nya, lalu klik Ganti foto.`);
+    } catch (e) { say(e); } finally { setLoading(""); }
+  };
+  useEffect(() => { planned.current = takeHandoff() ?? planned.current; const h = planned.current; if (!h || ws === "local") return; planned.current = null; fromPlan(h); }, [ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const runAI = async () => {
     if (!photo) return;
@@ -262,36 +339,33 @@ export function FeedCreatorPage() {
     } finally { setBusy(""); }
   };
 
+  /** Every slide drawn at full size (or at most `maxWidth`), one after the other to keep memory low. */
+  const render = async (type: string, quality: number, maxWidth = Infinity) => {
+    const files: Blob[] = [];
+    for (const s of slides) { const o = sizeOf(s), k = Math.min(1, maxWidth / o.w), c = document.createElement("canvas"); drawFeed(c, s.photo.img, s.photo.w, s.photo.h, s.d, Math.round(o.w * k), Math.round(o.h * k)); files.push(await toBlob(c, type, quality)); }
+    return files;
+  };
   const save = async () => {
-    if (!photo || !out) return;
+    if (!slides.length) return;
     setBusy("save");
     try {
-      const c = document.createElement("canvas");
-      drawFeed(c, photo.img, photo.w, photo.h, d, out.w, out.h);
       const type = format === "png" ? "image/png" : "image/jpeg";
-      const blob = await new Promise<Blob | null>(r => c.toBlob(r, type, 0.95));
-      c.width = c.height = 0;
-      if (!blob) throw new Error("Browser gagal membuat file. Coba rasio lain atau foto lebih kecil.");
-      const name = `${photo.name}-feed.${format}`, f = new File([blob], name, { type });
+      const files = (await render(type, 0.95)).map((b, n) => new File([b], `${slides[0].photo.name}-feed${many ? `-${String(n + 1).padStart(2, "0")}` : ""}.${format}`, { type }));
       // Phones: the share sheet lets people "Save image" straight to Photos; elsewhere a normal download.
-      if (navigator.canShare?.({ files: [f] }) && matchMedia("(pointer: coarse)").matches) { await navigator.share({ files: [f] }).catch(() => {}); }
-      else { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
-    } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
+      if (navigator.canShare?.({ files }) && matchMedia("(pointer: coarse)").matches) { await navigator.share({ files }).catch(() => {}); }
+      else for (const f of files) { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20_000); if (many) await new Promise(r => setTimeout(r, 250)); } // browsers drop downloads fired at once
+    } catch (e) { say(e); } finally { setBusy(""); }
   };
 
   // The same drawing at Instagram's width (1440 px), saved as an idea in Konten.
   const send = async () => {
-    if (!photo || !out || !postable) return;
+    if (!postable) return;
     setBusy("send");
     try {
-      const c = document.createElement("canvas"), k = Math.min(1, 1440 / out.w);
-      drawFeed(c, photo.img, photo.w, photo.h, d, Math.round(out.w * k), Math.round(out.h * k));
-      const blob = await new Promise<Blob | null>(r => c.toBlob(r, "image/jpeg", 0.93));
-      c.width = c.height = 0;
-      if (!blob) throw new Error("Browser gagal membuat file. Coba foto lebih kecil.");
-      await sendToKonten(blob, d.headline.trim() || photo.name);
+      const plan = entry.current?.plan;
+      await sendToKonten(await render("image/jpeg", 0.93, 1440), plan?.title || slides[0].d.headline.trim() || slides[0].photo.name, plan?.caption);
       if (entry.current) { entry.current.sent = true; await latest.current(true); }
-    } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
+    } catch (e) { say(e); } finally { setBusy(""); }
   };
 
   // Drag the text block on the preview; it snaps to the vertical centre line.
@@ -311,8 +385,11 @@ export function FeedCreatorPage() {
   }, [d.x, d.y, d.width]);
   void fontTick; // re-render (and so redraw) once fonts load
 
-  const fromProject = <button className="outline-button" onClick={() => setFetching(true)}><Images size={15} /> Dari project</button>;
-  const fileInput = <input ref={file} type="file" accept="image/*" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = ""; }} />;
+  const fileInput = <>
+    <input ref={file} type="file" accept="image/*" multiple hidden aria-label="Tambah foto" onChange={e => { add([...(e.target.files ?? [])]); e.target.value = ""; }} />
+    <input ref={other} type="file" accept="image/*" hidden aria-label="Ganti foto slide ini" onChange={e => { swap(e.target.files?.[0]); e.target.value = ""; }} />
+    {fetching && <PhotoPicker max={fetching === "swap" ? 1 : MAX_SLIDES - slides.length} onClose={() => setFetching("")} onPick={files => { const how = fetching; setFetching(""); if (how === "swap") swap(files[0]); else add(files); }} />}
+  </>;
   const field = (f: Field, multi = false) => <div className="fc-field" key={f}>
     <div className="fc-label"><label htmlFor={`fc-${f}`}>{LABEL[f]}</label><span>{d[f].length} / {LIMIT[f]}</span>
       <button type="button" className="fc-eye" aria-label={d.show[f] ? `Sembunyikan ${LABEL[f]}` : `Tampilkan ${LABEL[f]}`} aria-pressed={!d.show[f]} onClick={() => set({ show: { ...d.show, [f]: !d.show[f] } })}>{d.show[f] ? <Eye size={15} /> : <EyeOff size={15} />}</button></div>
@@ -346,10 +423,8 @@ export function FeedCreatorPage() {
 
   return <div className="module-page fc-page">
     <div className="fc-head">
-      <p>Satu foto · teks digambar di resolusi asli</p>
-      {photo && <button className="outline-button" onClick={() => file.current?.click()}><RefreshCw size={14} /> Ganti foto</button>}
-      {photo && fromProject}
-      {fetching && <PhotoPicker max={1} onClose={() => setFetching(false)} onPick={([f]) => { setFetching(false); pick(f); }} />}
+      <p>{many ? `Carousel ${slides.length} slide` : "1 foto = feed, 2–10 foto = carousel"} · teks digambar di resolusi asli</p>
+      {photo && <div className="fc-head-actions"><button className="outline-button" onClick={reset}><FilePlus2 size={14} /> Desain baru</button></div>}
       {fileInput}
     </div>
 
@@ -361,17 +436,24 @@ export function FeedCreatorPage() {
     <div className="fc-grid">
       <section className="panel fc-stage">
         <div className="fc-stage-top">
-          <div className="fc-ratios" role="group" aria-label="Rasio">{RATIOS.map(([r, l]) => <button key={r} className={d.ratio === r ? "on" : ""} aria-pressed={d.ratio === r} onClick={() => set({ ratio: r })}>{l}</button>)}</div>
+          <div className="fc-ratios" role="group" aria-label="Rasio">{RATIOS.filter(([r]) => !many || r !== "asli").map(([r, l]) => <button key={r} className={d.ratio === r ? "on" : ""} aria-pressed={d.ratio === r} onClick={() => set({ ratio: r })}>{l}</button>)}</div>
           <div className="fc-history">
-            <button className="icon-button" aria-label="Urungkan (Ctrl+Z)" title="Urungkan (Ctrl+Z)" onClick={undo} disabled={!hist.current.past.length}><Undo2 size={16} /></button>
-            <button className="icon-button" aria-label="Ulangi (Ctrl+Shift+Z)" title="Ulangi (Ctrl+Shift+Z)" onClick={redo} disabled={!hist.current.future.length}><Redo2 size={16} /></button>
+            <button className="icon-button" aria-label="Urungkan (Ctrl+Z)" title="Urungkan (Ctrl+Z)" onClick={undo} disabled={!stepsOf().past.length}><Undo2 size={16} /></button>
+            <button className="icon-button" aria-label="Ulangi (Ctrl+Shift+Z)" title="Ulangi (Ctrl+Shift+Z)" onClick={redo} disabled={!stepsOf().future.length}><Redo2 size={16} /></button>
           </div>
         </div>
-        <div className="fc-canvas-box" ref={box} style={{ aspectRatio: crop ? `${crop.sw} / ${crop.sh}` : BLANK[d.ratio] }} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); pick(e.dataTransfer.files[0]); }}>
+        {photo && <div className="fc-deck">
+          <div className="fc-strip" role="group" aria-label="Slide">{slides.map((s, n) => <SlideThumb key={s.id} s={s} n={n + 1} active={n === i} tick={fontTick} onOpen={() => { setAt(n); setIdeas(null); }} />)}
+            {slides.length < MAX_SLIDES && <><button type="button" className="fc-more" onClick={() => file.current?.click()}><ImagePlus size={17} />Tambah foto</button><button type="button" className="fc-more" onClick={() => setFetching("add")}><Images size={17} />Dari project</button></>}</div>
+          <div className="fc-deck-act"><b>{many ? `Slide ${i + 1}` : "Foto ini"}</b>
+            <button className="cx-link" onClick={() => other.current?.click()}><RefreshCw size={13} /> Ganti foto</button><button className="cx-link" onClick={() => setFetching("swap")}><Images size={13} /> Ganti dari project</button>
+            {many && <><button className="cx-link" onClick={matchAll}><Paintbrush size={13} /> Samakan gaya semua</button><span><button className="icon-button" disabled={!i} onClick={() => moveSlide(-1)} aria-label="Geser slide ke kiri"><ChevronLeft size={16} /></button><button className="icon-button" disabled={i === slides.length - 1} onClick={() => moveSlide(1)} aria-label="Geser slide ke kanan"><ChevronRight size={16} /></button><button className="icon-button" onClick={removeSlide} aria-label="Hapus slide ini"><Trash2 size={15} /></button></span></>}</div>
+        </div>}
+        <div className="fc-canvas-box" ref={box} style={{ aspectRatio: crop ? `${crop.sw} / ${crop.sh}` : BLANK[d.ratio] }} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); add([...e.dataTransfer.files]); }}>
           {!photo ? <div className="fc-blank">
-            <span className="fc-empty-ic"><ImagePlus size={26} /></span><h3>Belum ada foto</h3>
-            <div className="fc-empty-actions"><button className="primary-button" onClick={() => file.current?.click()}><ImagePlus size={15} /> Pilih foto</button>{fromProject}<button className="outline-button" onClick={sample}>Foto contoh</button></div>
-            <p>Foto baru diunggah kalau Anda menekan “Kirim ke Konten”.</p>
+            <span className="fc-empty-ic"><ImagePlus size={26} /></span><h3>{loading || "Belum ada foto"}</h3>
+            <div className="fc-empty-actions"><button className="primary-button" onClick={() => file.current?.click()}><ImagePlus size={15} /> Pilih foto</button><button className="outline-button" onClick={() => setFetching("add")}><Images size={15} /> Dari project</button><button className="outline-button" onClick={sample}>Foto contoh</button></div>
+            <p>Pilih beberapa foto sekaligus untuk carousel. Foto baru diunggah kalau Anda menekan “Kirim ke Konten”.</p>
           </div> : <canvas ref={preview} className="fc-canvas" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Pratinjau. Seret untuk memindahkan teks." />}
           {guide && <i className="fc-guide" aria-hidden="true" />}
         </div>
@@ -379,7 +461,7 @@ export function FeedCreatorPage() {
         <div className="fc-save">
           {out && <p className="fc-out"><b>{out.w.toLocaleString("id-ID")} × {out.h.toLocaleString("id-ID")} px</b> · {out.reduced ? "diperkecil karena batas browser HP" : d.ratio === "asli" ? "ukuran & bentuk asli" : "dipotong, tidak diperbesar"}</p>}
           <div className="fc-seg fc-format" role="group" aria-label="Format">{(["jpg", "png"] as const).map(x => <button key={x} aria-pressed={format === x} title={x === "jpg" ? "JPG kualitas 95%" : "PNG tanpa kompresi (file besar)"} className={format === x ? "on" : ""} onClick={() => setFormat(x)}>{x.toUpperCase()}</button>)}</div>
-          <button className="outline-button fc-save-btn" onClick={save} disabled={!!busy || !photo}>{busy === "save" ? <Loader2 size={15} className="lg-spin" /> : <Download size={15} />} Simpan HD</button>
+          <button className="outline-button fc-save-btn" onClick={save} disabled={!!busy || !photo}>{busy === "save" ? <Loader2 size={15} className="lg-spin" /> : <Download size={15} />} {many ? `Simpan ${slides.length} slide` : "Simpan HD"}</button>
           <button className="primary-button fc-save-btn" onClick={send} disabled={!!busy || !postable}>{busy === "send" ? <Loader2 size={15} className="lg-spin" /> : <Send size={15} />} {busy === "send" ? "Mengirim…" : "Kirim ke Konten"}</button>
           {photo && !postable && <p className="fc-out">Posting otomatis butuh rasio Feed 4:5, 1:1, atau landscape.</p>}
         </div>
@@ -395,6 +477,7 @@ export function FeedCreatorPage() {
             <button className="outline-button" onClick={runAI} disabled={!photo || busy === "ai"}>{busy === "ai" ? <Loader2 size={14} className="lg-spin" /> : <Sparkles size={14} />} {ideas ? "Ulangi" : "Buat teks"}</button>
           </div>
           {ideas && <div className="fc-ideas">{ideas.list.map((it, i) => <button key={i} className={d.headline === it.headline ? "on" : ""} onClick={() => set(it)}><b>{it.headline.replace("\n", " / ")}</b><span>{it.body}</span></button>)}</div>}
+          {many && <><div className="fc-sub">Struktur carousel</div><div className="fc-chips">{SLIDE_PRESETS.map(p => <button key={p.name} title={p.hint} onClick={() => structure(p)}>{p.name}</button>)}</div></>}
           <div className="fc-sub">Template</div>
           <div className="fc-seg fc-tsets" role="tablist" aria-label="Set template">{([["", "Bebas"], ["hosp", "Hospitality"], ["lux", "Luxury"]] as const).map(([v, l]) => <button key={v} role="tab" aria-selected={tset === v} className={tset === v ? "on" : ""} onClick={() => setTset(v)}>{l}</button>)}</div>
           {tset === "" ? <>
