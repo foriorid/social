@@ -17,19 +17,20 @@ async function secret(ws: string, name: string): Promise<string | null> {
   return row?.v ?? null;
 }
 
-type Ctx = { ws: string; igId: string; token: string; host: string; autos: Automation[] };
+const GRAPH = "https://graph.facebook.com/v26.0";
+type Ctx = { ws: string; igId: string; token: string; autos: Automation[] };
 const log = (c: Ctx, kind: string, a: Automation | null, user: string, detail = "", comment: string | null = null) =>
   sql`insert into public.dm_events (workspace_id, automation_id, kind, ig_user, comment_id, detail) values (${c.ws}::uuid, ${a?.id ?? null}, ${kind}, ${user}, ${comment}, ${detail.slice(0, 500)})`.catch(e => console.error("log", e));
 
 async function graph(c: Ctx, path: string, init?: { method?: string; body?: unknown }): Promise<{ ok: boolean; data: any }> {
-  const url = `${c.host}/${path}${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(c.token)}`;
+  const url = `${GRAPH}/${path}${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(c.token)}`;
   const r = await fetch(url, init?.body ? { method: init.method ?? "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(init.body) } : undefined);
   const data = await r.json().catch(() => ({}));
   return { ok: r.ok && !data.error, data };
 }
 /** Send a DM; if Instagram refuses buttons for this account, send the plain-text version. */
 async function send(c: Ctx, recipient: Record<string, string>, m: Message, a: Automation): Promise<string | null> {
-  const path = c.host.includes("graph.instagram.com") ? `${c.igId}/messages` : "me/messages";
+  const path = `${c.igId}/messages`; // "me" is the system user behind the token, not the Instagram account
   let r = await graph(c, path, { body: { recipient, message: m } });
   if (!r.ok) r = await graph(c, path, { body: { recipient, message: plain(m, a) } });
   return r.ok ? null : String(r.data?.error?.message ?? "Gagal mengirim DM");
@@ -95,15 +96,15 @@ Deno.serve(async req => {
   for (const e of events) byAccount.set(e.igId, [...(byAccount.get(e.igId) ?? []), e]);
   try {
     for (const [igId, list] of byAccount) {
-      const [acct] = await sql`select workspace_id from public.ig_accounts where ig_user_id = ${igId}`;
+      // The account and token connected on the Konten page (ig-publish) serve Auto DM too.
+      const [acct] = await sql`select t.workspace_id, d.decrypted_secret as token from private.ig_tokens t join vault.decrypted_secrets d on d.id = t.secret_id where t.ig_user_id = ${igId}`;
       if (!acct) continue;
       const ws = String(acct.workspace_id);
-      const [appSecret, token] = await Promise.all([secret(ws, "meta_app_secret"), secret(ws, "meta_token")]);
+      const appSecret = await secret(ws, "meta_app_secret");
       if (!appSecret || !(await signatureOk(raw, req.headers.get("x-hub-signature-256"), appSecret))) return new Response("bad signature", { status: 401 });
-      if (!token) continue;
       const autos = (await sql`select * from public.dm_automations where workspace_id = ${ws}::uuid and active order by created_at`) as unknown as Automation[];
       if (!autos.length) continue;
-      const c: Ctx = { ws, igId, token, host: token.startsWith("IG") ? "https://graph.instagram.com" : "https://graph.facebook.com", autos };
+      const c: Ctx = { ws, igId, token: acct.token, autos };
       for (const e of list) { try { await handle(c, e); } catch (err) { console.error(err); await log(c, "error", null, "", err instanceof Error ? err.message : String(err)); } }
     }
   } catch (err) { console.error(err); }

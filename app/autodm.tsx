@@ -20,32 +20,25 @@ export function AutoDmPage() {
   const ws = readCloud().workspaceId ?? "";
   const [rows, setRows] = useState<Row[]>([]);
   const [stats, setStats] = useState<Stats>({});
-  const [acct, setAcct] = useState<{ ig_user_id: string | null; verify_token: string } | null>(null);
+  const [acct, setAcct] = useState<{ ig_user_id: string | null; verify_token: string; dm_ready: boolean } | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [edit, setEdit] = useState<Partial<Row> | null>(null);
-  const [igId, setIgId] = useState("");
   const load = useCallback(async () => {
     if (!ws) return;
     const since = new Date(Date.now() - 30 * 864e5).toISOString();
     const [a, r, e] = await Promise.all([
-      supabase.from("ig_accounts").select("ig_user_id, verify_token").eq("workspace_id", ws).maybeSingle(),
+      supabase.from("ig_accounts").select("ig_user_id, verify_token, dm_ready").eq("workspace_id", ws).maybeSingle(),
       supabase.from("dm_automations").select("*").eq("workspace_id", ws).order("created_at"),
       supabase.from("dm_events").select("automation_id, kind").eq("workspace_id", ws).gte("at", since).limit(10000)
     ]);
     if (a.error || r.error || e.error) { setState("error"); return; }
-    setAcct(a.data); setIgId(a.data?.ig_user_id ?? ""); setRows((r.data ?? []) as Row[]);
+    setAcct(a.data); setRows((r.data ?? []) as Row[]);
     const s: Stats = {};
     for (const ev of e.data ?? []) { const k = String(ev.automation_id ?? ""); s[k] ??= { triggered: 0, dm_sent: 0, gated: 0, link_sent: 0, error: 0 }; s[k][ev.kind as keyof Stats[string]]++; }
     setStats(s); setState("ready");
   }, [ws]);
   useEffect(() => { load(); }, [load]);
 
-  const saveAccount = async () => {
-    if (!/^[0-9]{5,25}$/.test(igId.trim())) return notify("Instagram User ID berupa angka, contoh 17841400000000000.");
-    const { error } = acct ? await supabase.from("ig_accounts").update({ ig_user_id: igId.trim(), updated_at: new Date().toISOString() }).eq("workspace_id", ws) : await supabase.from("ig_accounts").insert({ workspace_id: ws, ig_user_id: igId.trim() });
-    if (error) return notify(error.code === "23505" ? "Akun Instagram ini sudah terhubung ke workspace lain." : `Gagal: ${error.message}`);
-    notify("Akun Instagram terhubung."); load();
-  };
   const save = async () => {
     if (!edit) return;
     const err = validate(edit); if (err) return notify(err);
@@ -59,9 +52,9 @@ export function AutoDmPage() {
   const remove = async (r: Row) => { if (!await confirmDialog(`Hapus automation “${r.name}”? Statistiknya ikut terhapus.`)) return; const { error } = await supabase.from("dm_automations").delete().eq("id", r.id); if (error) return notify(error.message); load(); };
 
   const steps = [
-    { ok: !!cloud.keys.meta_token, label: "Token Meta tersimpan", hint: "Settings → AI & Models → Meta Access Token (izin instagram_manage_messages & instagram_manage_comments)." },
+    { ok: !!acct?.ig_user_id, label: "Akun Instagram tersambung", hint: "Sambungkan di halaman Konten." },
+    { ok: !!acct?.dm_ready, label: "Token punya izin komentar & DM", hint: "Buat token baru dengan izin instagram_manage_comments & instagram_manage_messages, lalu sambungkan ulang di halaman Konten." },
     { ok: !!cloud.keys.meta_app_secret, label: "App Secret tersimpan", hint: "Settings → AI & Models → Meta App Secret." },
-    { ok: !!acct?.ig_user_id, label: "Instagram User ID terhubung", hint: "Isi di bawah." },
     { ok: rows.some(r => r.active), label: "Minimal satu automation aktif", hint: "Buat automation baru." }
   ];
   const total = Object.values(stats).reduce((t, s) => ({ triggered: t.triggered + s.triggered, link_sent: t.link_sent + s.link_sent, gated: t.gated + s.gated }), { triggered: 0, link_sent: 0, gated: 0 });
@@ -86,18 +79,17 @@ export function AutoDmPage() {
       <aside className="panel ad-setup">
         <h3><AtSign size={18} /> Koneksi Instagram</h3>
         <ul className="ad-steps">{steps.map(s => <li key={s.label} className={s.ok ? "ok" : ""}>{s.ok ? <CheckCircle2 size={16} /> : <Circle size={16} />}<span><b>{s.label}</b>{!s.ok && <small>{s.hint}</small>}</span></li>)}</ul>
-        <label className="cx-f"><span>Instagram User ID</span><div className="sk-link"><input value={igId} onChange={e => setIgId(e.target.value)} placeholder="17841400000000000" inputMode="numeric" /><button className="primary-button" onClick={saveAccount}>Simpan</button></div></label>
         {acct && <>
           <div className="ad-copy"><span>Callback URL webhook</span><code>{WEBHOOK}</code><button className="cx-link" onClick={() => copy(WEBHOOK, "Callback URL")}><Copy size={13} /> Salin</button></div>
           <div className="ad-copy"><span>Verify token</span><code>{acct.verify_token}</code><button className="cx-link" onClick={() => copy(acct.verify_token, "Verify token")}><Copy size={13} /> Salin</button></div>
         </>}
         <details className="ad-guide"><summary>Cara menghubungkan (sekali saja)</summary><ol>
-          <li>Akun Instagram harus <b>Business/Creator</b> dan terhubung ke Facebook Page.</li>
-          <li>Di Meta for Developers, buka aplikasi Anda → tambahkan produk <b>Instagram</b> (atau Messenger → Instagram settings).</li>
-          <li>Webhooks → objek <b>Instagram</b> → tempel Callback URL &amp; Verify token di atas → subscribe field <b>comments</b>, <b>messages</b>, <b>messaging_postbacks</b>.</li>
-          <li>Buat token akses (Page token / Instagram token) dengan izin <i>instagram_manage_messages</i>, <i>instagram_manage_comments</i>, <i>pages_manage_metadata</i>, lalu simpan di Settings beserta App Secret.</li>
-          <li>Di aplikasi Instagram: Settings → Messages and story replies → Message controls → <b>Allow access to messages</b> (Connected tools) = aktif.</li>
-          <li>Selama aplikasi Meta masih mode Development, Auto DM hanya berjalan untuk akun yang punya peran di aplikasi itu. Untuk semua pengikut, aplikasi perlu <b>Live</b> (App Review izin di atas).</li>
+          <li>Di <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer">Meta for Developers</a>, buka aplikasi Anda → <b>Use cases → Customize</b>. Pastikan konfigurasi login punya izin <i>instagram_manage_comments</i> dan <i>instagram_manage_messages</i>.</li>
+          <li>Buat token baru, lalu di halaman <b>Konten</b>: putuskan akun, tempel token itu, sambungkan lagi.</li>
+          <li>Salin <b>App Secret</b> (App settings → Basic) ke Settings → AI &amp; Models → Meta App Secret.</li>
+          <li>Di <b>Configure webhooks</b>, tempel Callback URL &amp; Verify token di atas, lalu subscribe <b>comments</b>, <b>messages</b>, <b>messaging_postbacks</b>.</li>
+          <li>Di aplikasi Instagram: Settings → Messages and story replies → Message controls → <b>Allow access to messages</b> = aktif.</li>
+          <li>Aplikasi Meta harus <b>Published</b>. Untuk komentar dari semua orang, Meta bisa meminta <b>App Review</b> dan verifikasi bisnis; sebelum itu Auto DM mungkin hanya jalan untuk akun yang jadi tester.</li>
         </ol></details>
       </aside>
     </div>
