@@ -173,7 +173,7 @@ function Connection({ account, owner, onChange }: { account: Account | null | un
       <li>Pastikan akun Instagram bertipe <b>profesional</b> (Bisnis atau Kreator), publik, dan ada di portofolio bisnis Meta Anda.</li>
       <li>Buka <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer">developers.facebook.com/apps</a>, buka aplikasi Anda, lalu <b>Use cases → Customize</b>.</li>
       <li>Di menu <b>API setup with Unified login</b>, tambahkan akun Instagram Anda.</li>
-      <li>Klik <b>Generate token</b> di samping akun itu, login, centang akunnya, setujui izin posting, lalu salin tokennya ke sini.</li>
+      <li>Klik <b>Generate token</b> di samping akun itu, login, centang akunnya, setujui izin posting, <b>komentar</b>, dan <b>pesan</b> (dua yang terakhir untuk Auto DM), lalu salin tokennya ke sini.</li>
     </ol></details>
   </section>;
 }

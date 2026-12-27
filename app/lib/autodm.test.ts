@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { automationOf, followGateMessage, hits, linkMessage, matchComment, matchDm, openingMessage, parseWebhook, payloadFor, pickReply, plain, signatureOk, validate, wantsLink, type Automation } from "../../supabase/functions/ig-webhook/autodm.ts";
+import { automationOf, followGateMessage, hits, linkMessage, matchComment, matchDm, newComments, newDms, openingMessage, parseWebhook, payloadFor, pickReply, plain, pollSince, signatureOk, validate, wantsLink, type Automation } from "../../supabase/functions/ig-webhook/autodm.ts";
 import { createHmac } from "node:crypto";
 
 const base: Automation = { id: "a1", name: "Pricelist", active: true, keywords: ["PRICELIST", "harga"], match_mode: "contains", media_ids: [], dm_keywords: false, public_replies: ["Cek DM ya!"], opening: "Hai {nama}!", button_label: "Kirim pricelist sekarang juga", require_follow: true, follow_prompt: "", follow_button: "", link_message: "Ini dia", link_label: "Buka", link_url: "https://forior.id/pricelist" };
@@ -69,4 +69,28 @@ test("signature check matches Meta's sha256 HMAC", async () => {
   assert.ok(await signatureOk(raw, good, secret));
   assert.ok(!(await signatureOk(raw, good, "other")));
   assert.ok(!(await signatureOk(raw, null, secret)));
+});
+
+test("Unified login comments carry comment_id", () => {
+  const [e] = parseWebhook({ object: "instagram", entry: [{ id: "IG1", changes: [{ field: "comments", value: { comment_id: "c1", text: "VILLA", from: { id: "U1", username: "rina" }, media: { id: "m1" } } }] }] });
+  assert.ok(e.kind === "comment" && e.commentId === "c1" && e.mediaId === "m1");
+});
+
+test("polling: only new comments and DMs from other people, once, oldest first", () => {
+  const me = { id: "IG1", username: "forior.id" }, now = new Date("2026-12-28T10:00:00Z");
+  assert.equal(pollSince(new Date("2026-12-28T09:59:00Z"), now).toISOString(), "2026-12-28T09:57:00.000Z");
+  assert.equal(pollSince(null, now).toISOString(), "2026-12-28T09:58:00.000Z");
+  assert.equal(pollSince(new Date("2026-12-27T00:00:00Z"), now).toISOString(), "2026-12-28T09:58:00.000Z"); // never answers old comments
+  const since = new Date("2026-12-28T09:58:00Z"), c = (id: string, min: string, username: string, uid = "U" + id) => ({ id, text: "villa", timestamp: `2026-12-28T09:${min}:00+0000`, from: { id: uid, username } });
+  const m1 = { id: "m1", comments: { data: [c("2", "59", "b"), c("1", "58", "tepat"), c("3", "59", "forior.id"), c("4", "50", "old")] } };
+  assert.deepEqual(newComments([m1, m1, { id: "m2" }], me, since).map(e => [e.commentId, e.mediaId, e.fromUsername]), [["2", "m1", "b"]]);
+  assert.deepEqual(newComments([{ id: "m", comments: { data: [c("b", "59", "x"), { id: "a", text: "t", username: "y", timestamp: "2026-12-28T09:58:30+0000" }] } }], me, since).map(e => e.commentId), ["a", "b"]);
+  const msg = (from: string, t: string, message = "Kirim link") => ({ id: "x", created_time: `2026-12-28T09:${t}+0000`, from: { id: from, username: from }, message });
+  const d = newDms([
+    { messages: { data: [msg("U1", "59:10"), msg("IG1", "59:00")] } },
+    { messages: { data: [msg("IG1", "59:30"), msg("U2", "59:10")] } }, // already answered by us
+    { messages: { data: [msg("U3", "10:00")] } }, {}
+  ], me, since);
+  assert.deepEqual(d.map(x => x.event.sender), ["U1"]);
+  assert.ok(wantsLink({ ...base, button_label: "Kirim pricelist sekarang juga" }, "Kirim pricelist seka")); // Instagram shows 20 characters
 });
