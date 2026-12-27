@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { automationOf, followGateMessage, hits, linkMessage, matchComment, matchDm, newComments, newDms, openingMessage, parseWebhook, payloadFor, pickReply, plain, pollSince, signatureOk, validate, wantsLink, type Automation } from "../../supabase/functions/ig-webhook/autodm.ts";
+import { automationOf, followGateMessage, hits, linkMessage, matchComment, matchDm, newComments, newDms, openingMessage, parseWebhook, payloadFor, pickable, pickReply, plain, pollSince, signatureOk, validate, wantsLink, type Automation } from "../../supabase/functions/ig-webhook/autodm.ts";
 import { createHmac } from "node:crypto";
 
 const base: Automation = { id: "a1", name: "Pricelist", active: true, keywords: ["PRICELIST", "harga"], match_mode: "contains", media_ids: [], dm_keywords: false, public_replies: ["Cek DM ya!"], opening: "Hai {nama}!", button_label: "Kirim pricelist sekarang juga", require_follow: true, follow_prompt: "", follow_button: "", link_message: "Ini dia", link_label: "Buka", link_url: "https://forior.id/pricelist" };
@@ -93,4 +93,18 @@ test("polling: only new comments and DMs from other people, once, oldest first",
   ], me, since);
   assert.deepEqual(d.map(x => x.event.sender), ["U1"]);
   assert.ok(wantsLink({ ...base, button_label: "Kirim pricelist sekarang juga" }, "Kirim pricelist seka")); // Instagram shows 20 characters
+});
+
+test("templates are complete, fit Instagram's limits, and only ask for links we cannot know", async () => {
+  const { DM_TEMPLATES } = await import("./autodm-templates.ts");
+  for (const [kind, list] of Object.entries(DM_TEMPLATES)) for (const { id, fields: f } of list) {
+    assert.ok(f.button_label.length <= 20 && f.link_label.length <= 20 && f.follow_button.length <= 20, `${kind}/${id}`);
+    const err = validate(f); assert.ok(err === null || (f.link_url === "" && /https/.test(err)), `${kind}/${id}: ${err}`);
+  }
+});
+
+test("pickable: thumbnail and kind for each type of post", () => {
+  const p = pickable([{ id: "1", media_type: "IMAGE", media_url: "i.jpg", caption: "Halo" }, { id: "2", media_type: "VIDEO", media_url: "v.mp4", thumbnail_url: "t.jpg" }, { id: "3", media_type: "CAROUSEL_ALBUM", media_url: "c.jpg" }, { id: "4", media_type: "VIDEO", media_url: "v.mp4" }, {}]);
+  assert.deepEqual(p.map(x => [x.id, x.kind, x.thumb]), [["1", "Feed", "i.jpg"], ["2", "Reels", "t.jpg"], ["3", "Carousel", "c.jpg"], ["4", "Reels", null]]);
+  assert.deepEqual(pickable(undefined), []);
 });

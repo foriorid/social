@@ -132,3 +132,10 @@ export function newDms(conversations: Obj[], me: { id: string; username: string 
 
 export const NEEDED = ["instagram_basic", "instagram_manage_comments", "instagram_manage_messages"];
 export const WEBHOOK_FIELDS = ["comments", "messages", "messaging_postbacks"];
+
+/** A post as the picker shows it. */
+export type Pickable = { id: string; caption: string; thumb: string | null; kind: "Feed" | "Carousel" | "Reels"; at: string; url: string | null };
+export const pickable = (media: unknown): Pickable[] => (Array.isArray(media) ? media as Obj[] : []).filter(m => m?.id).map(m => ({
+  id: String(m.id), caption: String(m.caption ?? "").slice(0, 200), thumb: m.thumbnail_url ?? (m.media_type === "VIDEO" ? null : m.media_url) ?? null,
+  kind: m.media_type === "CAROUSEL_ALBUM" ? "Carousel" : m.media_type === "VIDEO" ? "Reels" : "Feed", at: String(m.timestamp ?? ""), url: m.permalink ?? null
+}));

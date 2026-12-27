@@ -2,13 +2,13 @@
 // - Meta (public, verify_jwt off): GET answers the subscription check with the workspace's verify token; POST must
 //   carry a valid X-Hub-Signature-256 made with the Meta app secret. Optional: it only makes the answers instant.
 // - pg_cron with the shared cron key: job "poll" looks for new comments and DMs every minute.
-// - the signed-in owner: action "check" (permissions, connection).
+// - the signed-in owner: action "check" (permissions, connection) and "posts" (posts to choose from).
 // Flow: keyword comment → optional public reply → private reply DM with a button → on tap, check follow →
 // follow prompt (button re-checks) or the link. Rules and message shapes live in autodm.ts.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
-import { automationOf, followGateMessage, linkMessage, matchComment, matchDm, NEEDED, newComments, newDms, openingMessage, parseWebhook, pickReply, plain, pollSince, signatureOk, wantsLink, WEBHOOK_FIELDS, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
+import { automationOf, followGateMessage, linkMessage, matchComment, matchDm, NEEDED, newComments, newDms, openingMessage, parseWebhook, pickable, pickReply, plain, pollSince, signatureOk, wantsLink, WEBHOOK_FIELDS, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
 
 const GRAPH = "https://graph.facebook.com/v26.0";
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 });
@@ -83,12 +83,13 @@ async function handle(c: Ctx, e: WebhookEvent) {
     if (a) await deliverLink(c, a, e.sender);
     return;
   }
-  const byKeyword = matchDm(c.autos, e.text);
-  if (byKeyword) { const { err } = await send(c, { id: e.sender }, openingMessage(byKeyword), byKeyword); await log(c, err ? "error" : "dm_sent", byKeyword, e.sender, err ?? ""); return; }
-  // Typed "LINK" / "sudah follow": continue the automation this person was last sent (7 days).
+  // A button tap arrives as its text ("Lihat pricelist"): continue the automation this person was last sent (7 days)
+  // before looking for keywords, or a button that contains a keyword would start the same automation again.
   const [last] = await sql`select automation_id from public.dm_events where workspace_id = ${c.ws}::uuid and ig_user = ${e.sender} and kind in ('dm_sent', 'gated') and at > now() - interval '7 days' order by at desc limit 1`;
   const a = c.autos.find(x => x.id === last?.automation_id);
-  if (a && wantsLink(a, e.text)) await deliverLink(c, a, e.sender);
+  if (a && wantsLink(a, e.text)) return await deliverLink(c, a, e.sender);
+  const byKeyword = matchDm(c.autos, e.text);
+  if (byKeyword) { const { err } = await send(c, { id: e.sender }, openingMessage(byKeyword), byKeyword); await log(c, err ? "error" : "dm_sent", byKeyword, e.sender, err ?? ""); }
 }
 
 const each = async (c: Ctx, events: WebhookEvent[]) => { for (const e of events) try { await handle(c, e); } catch (err) { console.error(err); await log(c, "error", null, "", err instanceof Error ? err.message : String(err)); } };
@@ -102,14 +103,19 @@ async function poll(acct: Account) {
   if (!was) return "busy";
   const c: Ctx = { ...acct, autos }, me = { id: acct.igId, username: acct.username }, since = pollSince(was.at ? new Date(was.at) : null, new Date());
   const fields = "id,comments.limit(30){id,text,username,timestamp,from}", named = [...new Set(autos.flatMap(a => a.media_ids))].slice(0, 50);
-  const [recent, byId, chats] = await Promise.all([
+  const [recent, chats] = await Promise.all([
     graph(c, `${c.igId}/media?limit=12&fields=${encodeURIComponent(fields)}`),
-    named.length ? graph(c, `?ids=${named.map(encodeURIComponent).join(",")}&fields=${encodeURIComponent(fields)}`) : null,
     graph(c, `${c.igId}/conversations?platform=instagram&limit=15&fields=${encodeURIComponent("updated_time,messages.limit(5){id,created_time,from,message}")}`)
   ]);
-  const errors = [!recent.ok && `Komentar: ${recent.error}`, byId && !byId.ok && `Postingan: ${byId.error}`, !chats.ok && `DM: ${chats.error}`].filter(Boolean).join(" | ");
+  const media: Record<string, unknown>[] = recent.ok ? recent.data.data ?? [] : [], older = named.filter(id => !media.some(m => m.id === id));
+  if (older.length) {
+    const all = await graph(c, `?ids=${older.map(encodeURIComponent).join(",")}&fields=${encodeURIComponent(fields)}`);
+    // One deleted post makes the whole request fail: then ask one by one and skip what is gone.
+    if (all.ok) media.push(...Object.values(all.data) as Record<string, unknown>[]);
+    else for (const r of await Promise.all(older.map(id => graph(c, `${encodeURIComponent(id)}?fields=${encodeURIComponent(fields)}`)))) if (r.ok) media.push(r.data);
+  }
+  const errors = [!recent.ok && `Komentar: ${recent.error}`, !chats.ok && `DM: ${chats.error}`].filter(Boolean).join(" | ");
   await sql`update public.ig_accounts set dm_error = ${errors.slice(0, 500) || null} where workspace_id = ${acct.ws}::uuid`;
-  const media = [...(recent.ok ? recent.data.data ?? [] : []), ...(byId?.ok ? Object.values(byId.data) : [])] as Record<string, unknown>[];
   await each(c, newComments(media, me, since).slice(0, 25));
   for (const { at, event } of newDms(chats.ok ? chats.data.data ?? [] : [], me, since)) {
     // Already answered since that message (by the webhook or an earlier check)?
@@ -136,6 +142,14 @@ async function check(acct: Account | undefined, ws: string) {
     error: [!comments.ok && `Komentar: ${comments.error}`, !dms.ok && `DM: ${dms.error}`, !sub.ok && `Webhook: ${sub.error}`].filter(Boolean).join(" | ") || null };
 }
 
+/** One page of the account's posts, for picking which ones an automation listens to. */
+async function posts(acct: Account | undefined, after: string) {
+  if (!acct) return json({ error: "Instagram belum tersambung. Sambungkan di halaman Konten." }, 400);
+  const r = await graph(acct, `${acct.igId}/media?limit=24&fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp${/^[\w=-]{1,600}$/.test(after) ? `&after=${encodeURIComponent(after)}` : ""}`);
+  if (!r.ok) return json({ error: `Instagram menolak: ${r.error}` }, 502);
+  return json({ items: pickable(r.data.data), next: r.data.paging?.next ? r.data.paging.cursors?.after ?? null : null });
+}
+
 /** Requests from our own cron and app. */
 async function own(req: Request, body: Record<string, unknown>): Promise<Response> {
   const cronKey = req.headers.get("x-backup-cron") ?? "";
@@ -150,10 +164,11 @@ async function own(req: Request, body: Record<string, unknown>): Promise<Respons
   const { data: who } = await auth.auth.getUser(req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "");
   if (!who.user) return json({ error: "Sesi login tidak valid. Masuk ulang." }, 401);
   const ws = String(body.workspaceId ?? "");
-  if (body.action !== "check" || !/^[0-9a-f-]{36}$/i.test(ws)) return json({ error: "Permintaan tidak dikenal." }, 400);
+  if (!["check", "posts"].includes(String(body.action)) || !/^[0-9a-f-]{36}$/i.test(ws)) return json({ error: "Permintaan tidak dikenal." }, 400);
   const [m] = await sql`select 1 from public.workspace_members where workspace_id = ${ws}::uuid and user_id = ${who.user.id}::uuid and role = 'owner'`;
   if (!m) return json({ error: "Hanya Owner yang bisa mengatur Auto DM." }, 403);
-  return json(await check((await accounts({ ws }))[0], ws));
+  const [acct] = await accounts({ ws });
+  return body.action === "posts" ? await posts(acct, String(body.after ?? "")) : json(await check(acct, ws));
 }
 
 Deno.serve(async req => {

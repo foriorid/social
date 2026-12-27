@@ -5,20 +5,21 @@
 import { confirmDialog } from "./lib/confirm";
 import { useCallback, useEffect, useState } from "react";
 import { AtSign, Check, CheckCircle2, Circle, Copy, Lock, MessageCircle, Pencil, Plus, RefreshCw, Send, Trash2, UserCheck, X, Zap } from "lucide-react";
-import { SUPABASE_URL, readCloud, supabase } from "./lib/cloud";
+import { activeWorkspace, SUPABASE_URL, readCloud, supabase } from "./lib/cloud";
 import { navigate, useDetail } from "./lib/hashnav";
 import { KeyField, notify, useCloud } from "./modules";
-import { followGateMessage, linkMessage, openingMessage, validate, type Automation } from "../supabase/functions/ig-webhook/autodm";
+import { DM_TEMPLATES } from "./lib/autodm-templates";
+import { followGateMessage, linkMessage, openingMessage, validate, type Automation, type Pickable } from "../supabase/functions/ig-webhook/autodm";
 
 type Row = Automation & { created_at?: string };
 type Stats = Record<string, { triggered: number; dm_sent: number; gated: number; link_sent: number; error: number }>;
 type Conn = { username: string | null; verifyToken: string; secret: boolean; polledAt: string | null; pollError: string | null; lastEventAt: string | null; missing: string[]; commentsOk: boolean; dmOk: boolean; subscribed: boolean; appId: string | null; error: string | null };
 const WEBHOOK = `${SUPABASE_URL}/functions/v1/ig-webhook`;
-const blank = (): Omit<Row, "id"> => ({ name: "", active: true, keywords: [], match_mode: "contains", media_ids: [], dm_keywords: true, public_replies: ["Sudah kami kirim ke DM ya! 📩", "Cek inbox kamu ya 🙌"], opening: "Hai {nama}! Terima kasih sudah komentar 🙏 Tekan tombol di bawah untuk dapat link-nya.", button_label: "Kirim link", require_follow: true, follow_prompt: "Sedikit lagi! Follow akun kami dulu ya, lalu tekan tombol di bawah 👇", follow_button: "Sudah follow", link_message: "Ini link-nya. Terima kasih sudah follow! ✨", link_label: "Buka link", link_url: "https://" });
+const blank = (): Omit<Row, "id"> => ({ name: "", active: true, keywords: [], match_mode: "contains", media_ids: [], dm_keywords: false, public_replies: ["Sudah kami kirim ke DM ya! 📩", "Cek inbox kamu ya 🙌"], opening: "Hai {nama}! Terima kasih sudah komentar 🙏 Tekan tombol di bawah untuk dapat link-nya.", button_label: "Kirim link", require_follow: true, follow_prompt: "Sedikit lagi! Follow akun kami dulu ya, lalu tekan tombol di bawah 👇", follow_button: "Sudah follow", link_message: "Ini link-nya. Terima kasih sudah follow! ✨", link_label: "Buka link", link_url: "https://" });
 const copy = (t: string, what: string) => navigator.clipboard?.writeText(t).then(() => notify(`${what} disalin.`), () => notify("Browser menolak menyalin. Salin manual."));
 
 export function AutoDmPage() {
-  useCloud(); // re-render when the workspace changes
+  const [cloud] = useCloud();
   const ws = readCloud().workspaceId ?? "";
   const [rows, setRows] = useState<Row[]>([]);
   const [stats, setStats] = useState<Stats>({});
@@ -47,7 +48,7 @@ export function AutoDmPage() {
     if (!target || state !== "ready") return;
     navigate("Auto DM", null, true);
     if (!posts[target]) return notify("Postingan itu tidak ada di workspace ini.");
-    setEdit(rows.find(r => r.media_ids.includes(target)) ?? { ...blank(), name: posts[target].slice(0, 80), media_ids: [target], dm_keywords: false });
+    setEdit(rows.find(r => r.media_ids.includes(target)) ?? { ...blank(), name: posts[target].slice(0, 80), media_ids: [target] });
   }, [target, state, posts, rows]);
 
   const check = useCallback(async () => {
@@ -94,7 +95,7 @@ export function AutoDmPage() {
         {state === "error" && <p className="x-error">Belum bisa memuat Auto DM. <button className="cx-link" onClick={load}>Coba lagi</button></p>}
         {state === "ready" && !rows.length && <div className="panel cx-empty"><MessageCircle size={30} /><h3>Belum ada automation</h3><p>Contoh: orang komentar <b>PRICELIST</b> di Reels → otomatis dapat DM → wajib follow → link pricelist terkirim.</p><button className="primary-button" onClick={() => setEdit(blank())}><Plus size={16} /> Buat automation pertama</button></div>}
         {rows.map(r => { const s = stats[r.id] ?? { triggered: 0, dm_sent: 0, gated: 0, link_sent: 0, error: 0 }; return <article key={r.id} className={`panel ad-card ${r.active ? "" : "off"}`}>
-          <div className="ad-card-head"><div><h3>{r.name}</h3><div className="ad-kw">{r.keywords.map(k => <em key={k}>{k}</em>)}{r.media_ids.length > 0 && <small>{r.media_ids.length === 1 && posts[r.media_ids[0]] ? `Khusus “${posts[r.media_ids[0]]}”` : `${r.media_ids.length} post tertentu`}</small>}{r.require_follow && <small><UserCheck size={12} /> wajib follow</small>}</div></div>
+          <div className="ad-card-head"><div><h3>{r.name}</h3><div className="ad-kw">{r.keywords.map(k => <em key={k}>{k}</em>)}<small>{!r.media_ids.length ? "Semua postingan" : r.media_ids.length === 1 && posts[r.media_ids[0]] ? `Khusus “${posts[r.media_ids[0]]}”` : `${r.media_ids.length} postingan tertentu`}</small>{r.require_follow && <small><UserCheck size={12} /> wajib follow</small>}</div></div>
             <label className="ad-switch" title={r.active ? "Aktif" : "Nonaktif"}><input type="checkbox" checked={r.active} onChange={() => toggle(r)} /><span /></label></div>
           <div className="ad-funnel"><span><b>{s.triggered}</b>komentar</span><span><b>{s.dm_sent}</b>DM terkirim</span><span><b>{s.gated}</b>minta follow</span><span><b>{s.link_sent}</b>link terkirim</span>{s.error > 0 && <span className="bad"><b>{s.error}</b>gagal</span>}</div>
           <div className="ad-actions"><button className="outline-button" onClick={() => setEdit(r)}><Pencil size={14} /> Edit</button><button className="outline-button x-danger" onClick={() => remove(r)}><Trash2 size={14} /></button></div>
@@ -128,37 +129,68 @@ export function AutoDmPage() {
         </details>}
       </aside>
     </div>
-    {edit && <Editor value={edit} posts={posts} ready={!conn || ready} onChange={setEdit} onSave={save} onClose={() => setEdit(null)} />}
+    {edit && <Editor key={edit.id ?? "new"} value={edit} ws={ws} kind={activeWorkspace(cloud)?.kind === "personal" ? "personal" : "business"} posts={posts} ready={!conn || ready} onChange={setEdit} onSave={save} onClose={() => setEdit(null)} />}
   </div>;
 }
 
-function Editor({ value: v, posts, ready, onChange, onSave, onClose }: { value: Partial<Row>; posts: Record<string, string>; ready: boolean; onChange: (v: Partial<Row>) => void; onSave: () => void; onClose: () => void }) {
+/** Pick the posts an automation listens to, from the account's own Instagram posts. */
+function PostPicker({ ws, value, titles, onChange }: { ws: string; value: string[]; titles: Record<string, string>; onChange: (ids: string[]) => void }) {
+  const [items, setItems] = useState<Pickable[]>([]), [next, setNext] = useState<string | null>(null), [busy, setBusy] = useState(true), [err, setErr] = useState("");
+  const load = useCallback(async (after?: string) => {
+    setBusy(true); setErr("");
+    const { data, error } = await supabase.functions.invoke("ig-webhook", { body: { action: "posts", workspaceId: ws, after } });
+    if (error) setErr((await (error as { context?: Response }).context?.json().catch(() => null))?.error ?? "Postingan belum bisa dimuat.");
+    else { const d = data as { items: Pickable[]; next: string | null }; setItems(o => [...(after ? o : []), ...d.items]); setNext(d.next); }
+    setBusy(false);
+  }, [ws]);
+  useEffect(() => { load(); }, [load]);
+  const flip = (id: string) => onChange(value.includes(id) ? value.filter(x => x !== id) : [...value, id].slice(0, 50));
+  const unseen = value.filter(id => !items.some(i => i.id === id));
+  return <div className="ad-pick">
+    {!busy && !err && unseen.length > 0 && <div className="cx-chipsel">{unseen.map(id => <button type="button" key={id} className="active" onClick={() => flip(id)}>{titles[id] ?? "Postingan lama"} <X size={12} /></button>)}</div>}
+    <div className="ad-pick-grid">{items.map(i => { const on = value.includes(i.id), name = i.caption.split("\n")[0] || `${i.kind} tanpa caption`; return <button type="button" key={i.id} className={on ? "on" : ""} aria-pressed={on} title={i.caption} onClick={() => flip(i.id)}>
+      <span>{i.thumb ? <img src={i.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <MessageCircle size={20} />}<i>{i.kind}</i>{on && <em><Check size={14} /></em>}</span><b>{name}</b><small>{i.at && new Date(i.at.replace(/\+0000$/, "Z")).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "2-digit" })}</small></button>; })}</div>
+    {busy && <p className="x-empty">Memuat postingan…</p>}
+    {err && <p className="x-error">{err} <button type="button" className="cx-link" onClick={() => load()}>Coba lagi</button></p>}
+    {!busy && !err && !items.length && <p className="x-empty">Belum ada postingan di akun ini.</p>}
+    <div className="ad-pick-foot"><b>{value.length ? `${value.length} postingan dipilih` : "Belum ada yang dipilih"}</b>{next && !busy && <button type="button" className="outline-button" onClick={() => load(next)}>Muat lebih banyak</button>}</div>
+  </div>;
+}
+
+function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose }: { value: Partial<Row>; ws: string; kind: "business" | "personal"; posts: Record<string, string>; ready: boolean; onChange: (v: Partial<Row>) => void; onSave: () => void; onClose: () => void }) {
   const set = (p: Partial<Row>) => onChange({ ...v, ...p });
-  const [kw, setKw] = useState("");
+  const [kw, setKw] = useState(""), [kept, setKept] = useState<string[]>([]);
+  const [only, setOnly] = useState(!v.id || !!v.media_ids?.length); // chosen posts, or every post
+  const scope = (one: boolean) => { if (one === only) return; setOnly(one); if (one) set({ media_ids: kept }); else { setKept(v.media_ids ?? []); set({ media_ids: [] }); } };
+  const problem = only && !v.media_ids?.length ? "Pilih minimal satu postingan, atau ganti ke “Semua postingan”." : validate(v);
+  const [tried, setTried] = useState(false);
+  const submit = () => { setTried(true); if (!problem) onSave(); };
   const a = { ...blank(), id: v.id ?? "preview", ...v } as Automation;
   const o = openingMessage(a, "rina.travel"), g = followGateMessage(a), l = linkMessage(a);
   const addKw = () => { const k = kw.trim().replace(/,$/, ""); if (k && !(v.keywords ?? []).includes(k)) set({ keywords: [...(v.keywords ?? []), k] }); setKw(""); };
-  return <div className="modal-backdrop" onClick={onClose}><div className="quick-modal cp-modal ad-modal" role="dialog" aria-label="Automation" onClick={e => e.stopPropagation()}>
+  return <div className="modal-backdrop"><div className="quick-modal cp-modal ad-modal" role="dialog" aria-modal="true" aria-label="Automation">
     <button className="modal-close" onClick={onClose} aria-label="Tutup"><X size={18} /></button>
     <div className="cp-modal-head"><span className="modal-icon"><MessageCircle size={21} /></span><div><h2>{v.id ? "Edit automation" : "Automation baru"}</h2><p>Komentar dengan kata kunci → DM otomatis → cek follow → kirim link.</p></div></div>
     <div className="ad-edit">
       <div className="cx-form">
         {!ready && <p className="x-empty cx-f wide">Koneksi Instagram belum lengkap. Automation bisa disimpan, tapi baru berjalan setelah langkah di “Koneksi Instagram” selesai.</p>}
-        {(v.media_ids ?? []).length > 0 && <div className="cx-f wide"><span>Hanya untuk postingan <small>klik untuk melepas; tanpa postingan = berlaku di semua</small></span><div className="cx-chipsel">{(v.media_ids ?? []).map(m => <button type="button" key={m} className="active" onClick={() => set({ media_ids: (v.media_ids ?? []).filter(x => x !== m) })}>{posts[m] ?? `Post ${m}`} <X size={12} /></button>)}</div></div>}
+        {!v.id && <div className="cx-f wide"><span>Mulai dari contoh <small>isinya bisa diubah</small></span><div className="cx-chipsel">{DM_TEMPLATES[kind].map(t => <button type="button" key={t.id} className={v.name === t.fields.name ? "active" : ""} onClick={() => set(t.fields)}>{t.label}</button>)}</div></div>}
         <label className="cx-f wide"><span>Nama automation <b>*</b></span><input value={v.name ?? ""} maxLength={80} onChange={e => set({ name: e.target.value })} placeholder="Pricelist foto interior" /></label>
-        <div className="cx-f wide"><span>1 · Kata kunci komentar <b>*</b> <small>Enter untuk menambah</small></span>
+        <div className="cx-f wide"><span>1 · Berlaku di</span><div className="cx-segs two">{([[true, "Postingan tertentu"], [false, "Semua postingan"]] as const).map(([one, l2]) => <button type="button" key={l2} aria-pressed={only === one} className={only === one ? "active" : ""} onClick={() => scope(one)}>{l2}</button>)}</div>
+          {only && <PostPicker ws={ws} value={v.media_ids ?? []} titles={posts} onChange={media_ids => set({ media_ids })} />}</div>
+        <div className="cx-f wide"><span>2 · Kata kunci komentar <b>*</b> <small>Enter untuk menambah</small></span>
           <div className="cx-chipsel">{(v.keywords ?? []).map(k => <button type="button" key={k} className="active" onClick={() => set({ keywords: (v.keywords ?? []).filter(x => x !== k) })}>{k} <X size={12} /></button>)}<input value={kw} onChange={e => setKw(e.target.value)} onKeyDown={e => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addKw(); } }} onBlur={addKw} placeholder="PRICELIST, harga, info" aria-label="Tambah kata kunci" /></div></div>
         <div className="cx-f"><span>Cara cocok</span><div className="cx-segs two">{([["contains", "Mengandung kata"], ["exact", "Persis sama"]] as const).map(([m, l2]) => <button type="button" key={m} className={(v.match_mode ?? "contains") === m ? "active" : ""} onClick={() => set({ match_mode: m })}>{l2}</button>)}</div></div>
-        <label className="cx-f ad-check"><input type="checkbox" checked={v.dm_keywords ?? true} onChange={e => set({ dm_keywords: e.target.checked })} /><span>Juga jalan jika kata kunci dikirim lewat DM</span></label>
-        <div className="cx-f wide"><span>2 · Balasan komentar publik <small>dipilih acak supaya tidak terlihat spam; kosongkan bila tidak perlu</small></span>
-          {(v.public_replies ?? []).map((r, i) => <div key={i} className="ad-row"><input value={r} maxLength={300} onChange={e => set({ public_replies: (v.public_replies ?? []).map((x, n) => n === i ? e.target.value : x) })} /><button className="outline-button" onClick={() => set({ public_replies: (v.public_replies ?? []).filter((_, n) => n !== i) })} aria-label="Hapus balasan"><X size={14} /></button></div>)}
-          {(v.public_replies ?? []).length < 10 && <button className="cx-link" onClick={() => set({ public_replies: [...(v.public_replies ?? []), ""] })}><Plus size={13} /> Tambah variasi</button>}</div>
-        <label className="cx-f wide"><span>3 · DM pembuka <small>{"{nama}"} = username</small></span><textarea rows={3} maxLength={900} value={v.opening ?? ""} onChange={e => set({ opening: e.target.value })} /></label>
+        <label className="cx-f ad-check"><input type="checkbox" checked={v.dm_keywords ?? false} onChange={e => set({ dm_keywords: e.target.checked })} /><span>Juga jalan jika kata kunci dikirim lewat DM</span></label>
+        <div className="cx-f wide"><span>3 · Balasan komentar publik <small>dipilih acak supaya tidak terlihat spam; kosongkan bila tidak perlu</small></span>
+          {(v.public_replies ?? []).map((r, i) => <div key={i} className="ad-row"><textarea rows={1} value={r} maxLength={300} aria-label={`Balasan ${i + 1}`} onChange={e => set({ public_replies: (v.public_replies ?? []).map((x, n) => n === i ? e.target.value.replace(/\n/g, " ") : x) })} /><button className="outline-button" onClick={() => set({ public_replies: (v.public_replies ?? []).filter((_, n) => n !== i) })} aria-label="Hapus balasan"><X size={14} /></button></div>)}
+          {(v.public_replies ?? []).length < 10 && <button type="button" className="cx-link ad-add" onClick={() => set({ public_replies: [...(v.public_replies ?? []), ""] })}><Plus size={13} /> Tambah variasi</button>}</div>
+        <label className="cx-f wide"><span>4 · DM pembuka <small>{"{nama}"} = username</small></span><textarea rows={3} maxLength={900} value={v.opening ?? ""} onChange={e => set({ opening: e.target.value })} /></label>
         <label className="cx-f"><span>Label tombol</span><input value={v.button_label ?? ""} maxLength={20} onChange={e => set({ button_label: e.target.value })} placeholder="Kirim link" /></label>
-        <label className="cx-f ad-check"><input type="checkbox" checked={v.require_follow ?? true} onChange={e => set({ require_follow: e.target.checked })} /><span><b>4 · Wajib follow dulu</b> sebelum link dikirim</span></label>
+        <label className="cx-f ad-check"><input type="checkbox" checked={v.require_follow ?? true} onChange={e => set({ require_follow: e.target.checked })} /><span><b>5 · Wajib follow dulu</b> sebelum link dikirim</span></label>
         {(v.require_follow ?? true) && <><label className="cx-f wide"><span>Pesan jika belum follow</span><textarea rows={2} maxLength={900} value={v.follow_prompt ?? ""} onChange={e => set({ follow_prompt: e.target.value })} /></label>
           <label className="cx-f"><span>Tombol cek ulang</span><input value={v.follow_button ?? ""} maxLength={20} onChange={e => set({ follow_button: e.target.value })} placeholder="Sudah follow" /></label></>}
-        <label className="cx-f wide"><span>5 · Pesan link</span><textarea rows={2} maxLength={640} value={v.link_message ?? ""} onChange={e => set({ link_message: e.target.value })} /></label>
+        <label className="cx-f wide"><span>6 · Pesan link</span><textarea rows={2} maxLength={640} value={v.link_message ?? ""} onChange={e => set({ link_message: e.target.value })} /></label>
         <label className="cx-f"><span>URL <b>*</b></span><input value={v.link_url ?? ""} onChange={e => set({ link_url: e.target.value })} placeholder="https://forior.id/pricelist" inputMode="url" /></label>
         <label className="cx-f"><span>Label tombol link</span><input value={v.link_label ?? ""} maxLength={20} onChange={e => set({ link_label: e.target.value })} placeholder="Buka link" /></label>
       </div>
@@ -175,6 +207,6 @@ function Editor({ value: v, posts, ready, onChange, onSave, onClose }: { value: 
         </div>
       </aside>
     </div>
-    <div className="cp-modal-actions"><label className="ad-check"><input type="checkbox" checked={v.active ?? true} onChange={e => set({ active: e.target.checked })} /> Aktif</label><button className="outline-button" onClick={onClose}>Batal</button><button className="primary-button" onClick={onSave}><Check size={15} /> Simpan</button></div>
+    <div className="cp-modal-actions">{tried && problem && <p className="x-error ad-problem" role="alert">{problem}</p>}<label className="ad-check"><input type="checkbox" checked={v.active ?? true} onChange={e => set({ active: e.target.checked })} /> Aktif</label><button className="outline-button" onClick={onClose}>Batal</button><button className="primary-button" onClick={submit}><Check size={15} /> Simpan</button></div>
   </div></div>;
 }
