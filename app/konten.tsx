@@ -97,7 +97,7 @@ export function KontenPage() {
 
   const load = useCallback(async () => {
     if (!ws) return;
-    const { data, error } = await supabase.from("ig_posts").select(FIELDS).eq("workspace_id", ws).order("publish_at", { ascending: false, nullsFirst: true }).order("created_at", { ascending: false }).limit(300);
+    const { data, error } = await supabase.from("ig_posts").select(FIELDS).eq("workspace_id", ws).order("created_at", { ascending: false }).limit(300);
     if (readCloud().workspaceId !== ws) return;
     setFailed(!!error); if (!error) setPosts((data ?? []) as Post[]);
   }, [ws]);
@@ -109,7 +109,11 @@ export function KontenPage() {
   useEffect(() => { if (!busy) return; const t = setInterval(load, 8000); return () => clearInterval(t); }, [busy, load]);
 
   const count = (t: Tab) => posts?.filter(p => tabOf(p.status) === t).length ?? 0;
-  const shown = useMemo(() => { const l = (posts ?? []).filter(p => tabOf(p.status) === tab); return tab === "scheduled" ? l.reverse() : l; }, [posts, tab]);
+  // Ideas: newest first, also when a time is already filled in. Scheduled: what goes out next first. Posted: latest first.
+  const shown = useMemo(() => {
+    const l = (posts ?? []).filter(p => tabOf(p.status) === tab), t = (v: string | null) => Date.parse(v ?? "") || 0;
+    return tab === "draft" ? l : tab === "scheduled" ? l.sort((a, b) => t(a.publish_at) - t(b.publish_at)) : l.sort((a, b) => t(b.published_at ?? b.publish_at) - t(a.published_at ?? a.publish_at));
+  }, [posts, tab]);
   const open = (p?: Post) => { notify(""); /* the last message would cover the editor buttons */ setEdit(p ? { id: p.id, title: p.title, caption: p.caption, when: p.publish_at ? local(new Date(p.publish_at)) : "", was: p.status, items: p.media.map(m => ({ key: m, path: m, url: urlOf(m), video: isVideo(m) })) }
     : { title: "", caption: "", when: "", items: [], was: "draft" }); };
   useEffect(() => {
@@ -138,7 +142,7 @@ export function KontenPage() {
         <button className="kt-open" disabled={!editable} onClick={() => open(p)} aria-label={`Buka ${p.title}`}>
           <span className="kt-thumb">{p.media[0] && !p.media_deleted ? (isVideo(p.media[0]) ? <video src={`${urlOf(p.media[0])}#t=0.1`} muted playsInline preload="metadata" /> : <img src={urlOf(p.media[0])} alt="" loading="lazy" />) : <Icon size={26} />}{K && <i><Icon size={13} /> {K[0]}{p.media.length > 1 ? ` · ${p.media.length}` : ""}</i>}</span>
           <b>{p.title}</b>
-          <small>{p.status === "draft" ? missing(p) : p.status === "published" ? `Tayang ${when(p.published_at)}` : p.status === "processing" || p.status === "publishing" ? <><Loader2 size={13} className="kt-spin" /> Sedang diposting…</> : p.status === "failed" ? "Gagal tayang" : when(p.publish_at)}</small>
+          <small>{p.status === "draft" ? <>{missing(p)}{p.publish_at && <><br />Rencana {when(p.publish_at)}, belum dijadwalkan</>}</> : p.status === "published" ? `Tayang ${when(p.published_at)}` : p.status === "processing" || p.status === "publishing" ? <><Loader2 size={13} className="kt-spin" /> Sedang diposting…</> : p.status === "failed" ? "Gagal tayang" : when(p.publish_at)}</small>
         </button>
         {p.media.length > 0 && !p.media_deleted && <button className="kt-zoom" onClick={() => setView({ title: p.title, index: 0, items: p.media.map(m => ({ url: urlOf(m), video: isVideo(m) })) })} aria-label={`Perbesar ${p.title}`} title="Perbesar"><Maximize2 size={16} /></button>}
         {p.status === "failed" && <p className="x-error"><AlertTriangle size={14} /> {p.error}</p>}
