@@ -9,7 +9,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
 import { automationOf, choiceOf, followGateMessage, linkMessage, matchChoice, matchComment, matchDm, matchStarter, NEEDED, newComments, newDms, norm, openingMessage, parseWebhook, pickable, pickReply, plain, pollSince, readStarters, signatureOk, starterButtons, wantsLink, WEBHOOK_FIELDS, withChoice, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
-import { answerName, findPhone, greeting, isAck, isDecline, leadNotice, leadTexts, onlyAsks, personInChat, quietUntil, waitingDms, waitingNotice } from "./lead.ts";
+import { answerName, findPhone, greeting, hello, isAck, isDecline, leadNotice, leadTexts, onlyAsks, personInChat, quietUntil, waitingDms, waitingNotice } from "./lead.ts";
 
 const GRAPH = "https://graph.facebook.com/v26.0";
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 });
@@ -151,6 +151,8 @@ async function handle(c: Ctx, e: WebhookEvent) {
   const [last] = await sql`select automation_id, kind, detail, exists (select 1 from public.dm_events l where l.workspace_id = d.workspace_id and l.ig_user = d.ig_user and l.kind = 'link_sent' and l.at > d.at) as answered
     from public.dm_events d where workspace_id = ${c.ws}::uuid and ig_user = ${e.sender} and kind in ('dm_sent', 'gated') and at > now() - interval '7 days' order by at desc limit 1`;
   const a = c.autos.find(x => x.id === last?.automation_id), said = e.burst || e.text, name = e.username ?? "";
+  // What they wrote before our question ("saya Budi dari …") belongs to the lead too.
+  const told = [last?.kind === "dm_sent" && !last.answered && last.detail, said].filter(Boolean).join("\n");
   const byKeyword = matchDm(c.autos, said), again = !!byKeyword && onlyAsks(said, byKeyword.keywords);
   const lead = again || (a?.choices?.length && matchChoice(a, e.text, false) !== null) ? undefined : await openLead(c, e.sender);
   if (lead && await leadReply(c, lead, said)) return;
@@ -160,16 +162,20 @@ async function handle(c: Ctx, e: WebhookEvent) {
     if (i !== null) {
       // "Kost" goes with Rumah, but the admin should read what they said.
       const own = norm(said).includes(norm(a.choices[i].label)) ? "" : answerName(said);
-      return await deliverLink(c, a, e.sender, i, name, said, own === "Lainnya" ? "" : own);
+      return await deliverLink(c, a, e.sender, i, name, told, own === "Lainnya" ? "" : own);
     }
     const before = last.kind === "gated" ? a.choices.findIndex(x => x.label === last.detail) : -1;
     if (!last.answered && wantsLink(a, e.text)) return await deliverLink(c, a, e.sender, before < 0 ? null : before, name);
     // "Kost", "ruko 3 lantai": not on the buttons, but they did answer. Better the general link than silence.
     const other = a.choices.findIndex(x => x.other);
-    if (!last.answered && last.kind === "dm_sent" && other >= 0 && !again && !isAck(said) && !isDecline(said)) return await deliverLink(c, a, e.sender, other, name, said, answerName(said));
+    if (!last.answered && last.kind === "dm_sent" && other >= 0 && !again && !isAck(said) && !isDecline(said)) return await deliverLink(c, a, e.sender, other, name, told, answerName(said));
   } else if (a && wantsLink(a, e.text)) return await deliverLink(c, a, e.sender, null, name);
   // In a running conversation the keyword must be the whole request: "harga segini bisa nego?" is for a person.
-  if (byKeyword && (!last || again)) { const { err } = await send(c, { id: e.sender }, openingMessage(byKeyword, name), byKeyword); await log(c, err ? "error" : "dm_sent", byKeyword, e.sender, err ?? ""); }
+  if (byKeyword && (!last || again)) {
+    // "Saya Budi dari Villa Senja, mau minta harga": they answered already, so do not ask.
+    const known = byKeyword.choices?.length ? matchChoice(byKeyword, said, true) : null;
+    if (known !== null) return await deliverLink(c, { ...byKeyword, choices: byKeyword.choices!.map(x => ({ ...x, message: `${hello(name)}\n\n${x.message}` })) }, e.sender, known, name, said);
+    const { err } = await send(c, { id: e.sender }, openingMessage(byKeyword, name), byKeyword); await log(c, err ? "error" : "dm_sent", byKeyword, e.sender, err ?? (again ? "" : said)); }
 }
 
 const each = async (c: Ctx, events: WebhookEvent[]) => { for (const e of events) try { await handle(c, e); } catch (err) { console.error(err); await log(c, "error", null, "", err instanceof Error ? err.message : String(err)); } };

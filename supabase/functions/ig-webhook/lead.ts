@@ -32,6 +32,8 @@ export function onlyAsks(text: string, keywords: string[]): boolean {
   for (const k of [...keywords].map(norm).sort((a, b) => b.length - a.length)) t = t.replaceAll(` ${k} `, "  ");
   return t.split(" ").every(w => !w || FILLER.has(w));
 }
+/** Greets someone who already said what they have, so their pricelist does not arrive without a word. */
+export const hello = (username: string) => `Hai ${username ? `@${username}` : "Kak"}! Terima kasih sudah menghubungi kami 🙏`;
 /** What someone answered outside the buttons, short enough to name the lead ("Kost"); a whole sentence is just "Lainnya". */
 export const answerName = (said: string) => { const l = said.split("\n").map(x => x.trim()).find(x => x && !isAck(x)) ?? ""; return l && l.split(/\s+/).length <= 4 && l.length <= 40 && !/\d{5}/.test(l) ? l[0].toUpperCase() + l.slice(1) : "Lainnya"; };
 /** They would rather not give a number (now): then it is not asked a second time. */
@@ -42,6 +44,7 @@ export const isAck = (text: string) => { const w = norm(text).split(" ").filter(
 /** Whether one of our own messages was written by an automation. Anything else means a person is in the chat. */
 export function isBotText(autos: (Automation & { lead?: Partial<LeadTexts> | null })[], text: string): boolean {
   const t = norm(text), mark = "zznamezz";
+  if (/^hai \S+( \S+)? terima kasih sudah menghubungi kami\b/.test(t)) return true; // hello()
   return autos.some(a => {
     const l = leadTexts(a.lead), o = openingMessage(a, mark), g = followGateMessage(a);
     const links = [null, ...(a.choices ?? []).map((_, i) => i)].map(i => { const m = linkMessage(withChoice(a, i)); return "attachment" in m ? m.attachment.payload.text : ""; });
