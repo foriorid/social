@@ -10,7 +10,8 @@ import { notify } from "./modules";
 import { QuoteBuilder } from "./quote-builder";
 import { PricelistPage } from "./pricelist";
 import { PortfolioLinksPage } from "./portfolio-links";
-import { navigate } from "./lib/hashnav";
+import { navigate, useDetail } from "./lib/hashnav";
+import { PhotoPlannerPage } from "./business";
 import { useStored } from "./lib/store";
 
 const BUCKET = "quotes";
@@ -113,11 +114,17 @@ function HtmlQuotes() {
   </>;
 }
 
-/** Penawaran: the builder (quotations made in Hub) and, as before, ready-made HTML files shown as they are. */
+const TABS = [["planner", "Photo Planner"], ["builder", "Builder"], ["pricelist", "Pricelist"], ["portfolio", "Portofolio"], ["html", "Upload HTML"]] as const;
+export type QuoteMode = (typeof TABS)[number][0];
+
+/** Penawaran, in the order of the work: plan the shoot, then quote it. Ready-made HTML files are shown as they are. */
 export function QuotePage() {
-  const [mode, setMode] = useStored<"builder" | "pricelist" | "portfolio" | "html">("quoteMode", "builder");
+  const [mode, setMode] = useStored<QuoteMode>("quoteMode", "builder");
+  const [openId] = useDetail("Penawaran");
+  // A link to one quotation (or "+ Penawaran baru") always means the builder, whatever tab was open last.
+  useEffect(() => { if (openId) setMode("builder"); }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="module-page qb-page">
-    <div className="qb-seg qb-mode" role="tablist" aria-label="Jenis penawaran"><button role="tab" aria-selected={mode === "builder"} className={mode === "builder" ? "on" : ""} onClick={() => setMode("builder")}><b>Builder</b></button><button role="tab" aria-selected={mode === "pricelist"} className={mode === "pricelist" ? "on" : ""} onClick={() => setMode("pricelist")}><b>Pricelist</b></button><button role="tab" aria-selected={mode === "portfolio"} className={mode === "portfolio" ? "on" : ""} onClick={() => setMode("portfolio")}><b>Portofolio</b></button><button role="tab" aria-selected={mode === "html"} className={mode === "html" ? "on" : ""} onClick={() => setMode("html")}><b>Upload HTML</b></button></div>
-    {mode === "builder" ? <QuoteBuilder /> : mode === "portfolio" ? <PortfolioLinksPage /> : mode === "pricelist" ? <PricelistPage openQuote={id => { setMode("builder"); navigate("Penawaran", id); }} /> : <HtmlQuotes />}
+    <div className="qb-seg qb-mode" role="tablist" aria-label="Penawaran">{TABS.map(([id, label]) => <button key={id} role="tab" aria-selected={mode === id} className={mode === id ? "on" : ""} onClick={() => setMode(id)}><b>{label}</b></button>)}</div>
+    {mode === "planner" ? <PhotoPlannerPage openGallery={id => navigate("Photo Delivery", id)} /> : mode === "builder" ? <QuoteBuilder /> : mode === "portfolio" ? <PortfolioLinksPage /> : mode === "pricelist" ? <PricelistPage openQuote={id => { setMode("builder"); navigate("Penawaran", id); }} /> : <HtmlQuotes />}
   </div>;
 }
