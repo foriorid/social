@@ -157,6 +157,7 @@ async function own(req: Request, body: Record<string, unknown>): Promise<Respons
     const [k] = await sql`select decrypted_secret as v from vault.decrypted_secrets where name = 'backup_cron_key'`;
     if (!k?.v || k.v !== cronKey) return json({ error: "Kunci cron salah." }, 401);
     const all = await accounts({});
+    if (body.job === "posts") return json(await Promise.all(all.map(async a => ({ username: a.username, ...await (await posts(a, "")).json() }))));
     if (body.job === "check") return json(await Promise.all(all.map(async a => { const { verifyToken: _v, ...r } = await check(a, a.ws); return r; })));
     return json(await Promise.all(all.map(async a => { try { return [a.username, await poll(a)]; } catch (e) { console.error("poll", a.username, e); return [a.username, "error"]; } })));
   }
