@@ -10,9 +10,9 @@ import { STAGES, guidebookName, isVideo, stageOf, toSrt, videoGuidebook } from "
 import { parseLines } from "./lib/logic";
 import { addApproval, useSettings, useStored, useTasks } from "./lib/store";
 import { AiButton, AiError, BackButton, notify, useAI } from "./modules";
-import { patchItem, usePlan, type AssetRef, type CampaignContent, type CampaignData, type Scene } from "./plan-data";
+import { patchItem, usePlan, type AssetRef, type CampaignContent, type CampaignData, type Scene, readPlan } from "./plan-data";
 import { ImageTile, SAMPLE_PHOTOS } from "./ui";
-import { SlideCanvas, TEMPLATES, brandOf, normalizeLook, renderPng, type Look } from "./slide";
+import { designInFeedCreator } from "./plan";
 import { fillFromStock } from "./stock-ui";
 
 const SAMPLES = Object.values(SAMPLE_PHOTOS);
@@ -63,29 +63,24 @@ function ContentPicker({ campaign, current, onPick, onClose }: { campaign: Campa
   </div></div>;
 }
 
-export function StudioPage({ target, onOpenPlan, embedded }: { target: { campaignId: string; day: number } | null; onOpenPlan: (ref?: { campaignId: string; day: number }) => void; embedded?: boolean }) {
+/** Production queue, and the storyboard editor for Reels. Feed and Carousel posts are designed in Feed Creator. */
+export function StudioPage({ onOpenPlan }: { onOpenPlan: (ref?: { campaignId: string; day: number }) => void }) {
   const [plan] = usePlan();
   const [settings] = useSettings();
   const [tasks] = useTasks();
   const [folders] = useStored<{ id: string }[]>("driveFolders", []);
-  const [campaignId, setCampaignId] = useState(target?.campaignId ?? plan.campaigns.find(c => !c.archived)?.id ?? plan.campaigns[0]?.id ?? "");
-  const [day, setDay] = useState(target?.day ?? 1);
-  const [mode, setMode] = useState<"board" | "edit">(target || embedded ? "edit" : "board");
-  useEffect(() => { if (target) { setCampaignId(target.campaignId); setDay(target.day); setMode("edit"); } }, [target]);
+  const [campaignId, setCampaignId] = useState(plan.campaigns.find(c => !c.archived)?.id ?? plan.campaigns[0]?.id ?? "");
+  const [day, setDay] = useState(1);
+  const [mode, setMode] = useState<"board" | "edit">("board");
   const campaign = plan.campaigns.find(c => c.id === campaignId) ?? plan.campaigns[0];
   const item = campaign?.items.find(x => x.day === day) ?? campaign?.items[0];
-  const [rawLook, setRawLook] = useStored<Partial<Look>>(`look:${campaign?.id}:${item?.day}`, {});
-  const brand = brandOf(campaign?.account ?? "", plan.brandKits?.[campaign?.account ?? ""], settings);
-  const look = normalizeLook(rawLook, brand);
-  const setLook = (fn: (o: Look) => Look) => setRawLook(fn(look));
   const [index, setIndex] = useState(0);
   const [tab, setTab] = useState("Isi");
   const [picker, setPicker] = useState<"" | "campaign" | "content" | "drive">("");
   const [assetType, setAssetType] = useState("Semua"), [assetQuery, setAssetQuery] = useState("");
   const [dragFrom, setDragFrom] = useState<number | null>(null);
-  const [exporting, setExporting] = useState(false);
   const ai = useAI();
-  if (!embedded && mode === "board") return <ProductionBoard onOpen={(c, d) => { setCampaignId(c); setDay(d); setIndex(0); setMode("edit"); }} onOpenPlan={onOpenPlan} />;
+  if (mode === "board") return <ProductionBoard onOpen={(c, x) => { if (!isVideo(x.format) && x.board?.length) return designInFeedCreator(c, x); setCampaignId(c.id); setDay(x.day); setIndex(0); setMode("edit"); }} onOpenPlan={onOpenPlan} />;
   const pickers = campaign && <>
     {picker === "campaign" && <CampaignPicker campaigns={plan.campaigns} accounts={plan.accounts} current={campaign.id} onClose={() => setPicker("")} onPick={id => { setCampaignId(id); setDay(plan.campaigns.find(c => c.id === id)?.items[0]?.day ?? 1); setIndex(0); setPicker("content"); }} />}
     {picker === "content" && <ContentPicker campaign={campaign} current={item?.day ?? 0} onClose={() => setPicker("")} onPick={d => { setDay(d); setIndex(0); setPicker(""); }} />}
@@ -110,18 +105,12 @@ export function StudioPage({ target, onOpenPlan, embedded }: { target: { campaig
   const photos = [...linked.filter(a => a.kind === "Foto").map(a => a.thumb), ...SAMPLES];
   const photoOf = (s: Scene, n: number) => s.image || photos[n % photos.length];
   const submit = () => { addApproval({ ref: { campaignId: campaign.id, day: item.day }, title: `${item.format} — ${item.title}`, by: video ? "Video Editor" : "Graphic Designer", type: `${campaign.account} · hasil produksi`, body: `${board.map(s => `• ${s.label} — ${s.text || s.visual}`).join("\n")}\n\nCaption:\n${item.caption}\n\n${item.hashtags ?? ""}` }); set({ status: "Review" }); notify("Hasil produksi masuk ke antrean approval."); };
-  const exportSlides = async (all: boolean) => {
-    setExporting(true); let missing = 0;
-    try { for (const n of all ? board.map((_, k) => k) : [i]) { const { blob, photoMissing } = await renderPng({ scene: board[n], index: n, total: board.length, look, brand }, photoOf(board[n], n)); if (photoMissing) missing++; saveFile(blob, `${item.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${pad(n + 1)}.png`); } }
-    finally { setExporting(false); }
-    notify(missing ? `${missing} slide diekspor tanpa foto karena foto tidak bisa dimuat untuk ekspor. Unduh fotonya dari Drive lalu tempel manual.` : all ? "Semua slide diekspor sebagai PNG." : "Slide diekspor sebagai PNG.");
-  };
   const rewrite = () => ai.run("slide", async () => { const t = await askAI({ tier: "light", role: "Content Writer", label: "Pertajam teks slide", maxTokens: 200, prompt: `Konten: ${item.title}.${item.objective ? ` Tujuan: ${item.objective}.` : ""}\nTulis ulang teks untuk ${scene.label} agar lebih tajam, maksimal 12 kata. Teks sekarang: "${scene.text}". Konteks visual: ${scene.visual}. Balas hanya teksnya.` }); edit({ text: parseLines(t)[0] || scene.text }); });
-  const tabs = video ? ["Isi", "Naskah", "Paket Produksi", "AI Assist"] : ["Isi", "Desain", "Naskah", "AI Assist"];
+  const tabs = ["Isi", "Naskah", "Paket Produksi", "AI Assist"];
   const activeTab = tabs.includes(tab) ? tab : "Isi";
-  const tabIcon: Record<string, React.ReactNode> = { Isi: <Sparkles size={15} />, Naskah: <FileText size={15} />, "Paket Produksi": <Film size={15} />, Desain: <Layers3 size={15} />, "AI Assist": <Sparkles size={15} /> };
+  const tabIcon: Record<string, React.ReactNode> = { Isi: <Sparkles size={15} />, Naskah: <FileText size={15} />, "Paket Produksi": <Film size={15} />, "AI Assist": <Sparkles size={15} /> };
   const guidebook = () => videoGuidebook(campaign, item, { name: settings.brandName, handle: settings.handle });
-  const overlay = look.tone === "light" ? "linear-gradient(180deg,rgba(255,255,255,.92),rgba(255,255,255,.15) 45%,rgba(255,255,255,.94))" : look.tone === "brand" ? "linear-gradient(180deg,rgba(106,63,208,.88),rgba(106,63,208,.2) 45%,rgba(60,30,140,.94))" : "linear-gradient(180deg,rgba(20,12,45,.6),rgba(20,12,45,.05) 45%,rgba(20,12,45,.9))";
+  const overlay = "linear-gradient(180deg,rgba(20,12,45,.6),rgba(20,12,45,.05) 45%,rgba(20,12,45,.9))";
   const link = (ref: AssetRef) => set({ assets: [...linked.filter(a => a.id !== ref.id), ref] });
   const useAsset = (a: AssetRef) => {
     if (!scene) return notify(`Buat ${unit} dulu, lalu pilih aset untuknya.`);
@@ -129,19 +118,20 @@ export function StudioPage({ target, onOpenPlan, embedded }: { target: { campaig
     notify(`${a.name} dipakai di ${scene.label}.`);
   };
   const allAssets = [...linked, ...samples];
-  const shownAssets = assetType === "Template" ? [] : allAssets.filter(a => (assetType === "Semua" || a.kind === assetType) && a.name.toLowerCase().includes(assetQuery.toLowerCase()));
+  const shownAssets = allAssets.filter(a => (assetType === "Semua" || a.kind === assetType) && a.name.toLowerCase().includes(assetQuery.toLowerCase()));
   const uploadUrl = folders[0] ? `https://drive.google.com/drive/folders/${folders[0].id}` : "https://drive.google.com/drive/my-drive";
 
-  return <div className={`module-page f-page st-page ${embedded ? "st-embedded" : ""}`}>
-    {!embedded && <BackButton label="Antrian produksi" onClick={() => setMode("board")} />}
-    {!embedded && <section className="panel st-top">
+  return <div className={`module-page f-page st-page`}>
+    <BackButton label="Antrian produksi" onClick={() => setMode("board")} />
+    <section className="panel st-top">
       <label>Campaign</label>{campaignButton}
       <label>Konten</label>
       <button className="st-select" onClick={() => setPicker("content")} aria-label="Pilih konten"><span className="st-select-icon"><Play size={16} /></span><span><b>{pad(item.day)} · {item.title || "Tanpa judul"}</b><small>{item.format} · {board.length} {unit}</small></span><ChevronDown size={18} /></button>
       <div className="st-top-actions"><button className="outline-button" onClick={() => onOpenPlan({ campaignId: campaign.id, day: item.day })}><FileText size={15} /> Buka brief</button><button className="primary-button" onClick={submit} disabled={!board.length}><Check size={15} /> Ajukan approval</button></div>
-    </section>}
+    </section>
 
-    {!board.length ? <section className="panel f-emptyboard"><h3>Konten ini belum punya storyboard</h3><p>Studio bekerja dari storyboard di brief. Minta agen menulisnya, atau mulai dari {unit} kosong.</p><div className="x-row"><button className="primary-button" onClick={() => enqueue(campaign.id, item.day, false, "brief")} disabled={working}><Play size={15} /> {working ? "Agen sedang menulis…" : "Minta agen menulis brief + storyboard"}</button><button className="outline-button" onClick={() => setBoard([{ label: video ? "0-3 dtk" : "Slide 1", visual: "", text: item.title, audio: "" }])}><Plus size={15} /> Mulai manual</button></div></section>
+    {!video && board.length ? <section className="panel f-emptyboard"><h3>{item.format} didesain di Feed Creator</h3><p>{board.length} slide dari Content Plan ikut terbawa: teks, foto, dan caption.</p><button className="primary-button" onClick={() => designInFeedCreator(campaign, item)}><Layers3 size={15} /> Desain di Feed Creator</button></section>
+    : !board.length ? <section className="panel f-emptyboard"><h3>Konten ini belum punya storyboard</h3><p>Studio bekerja dari storyboard di brief. Minta agen menulisnya, atau mulai dari {unit} kosong.</p><div className="x-row"><button className="primary-button" onClick={() => enqueue(campaign.id, item.day, false, "brief")} disabled={working}><Play size={15} /> {working ? "Agen sedang menulis…" : "Minta agen menulis brief + storyboard"}</button><button className="outline-button" onClick={() => setBoard([{ label: video ? "0-3 dtk" : "Slide 1", visual: "", text: item.title, audio: "" }])}><Plus size={15} /> Mulai manual</button></div></section>
     : <div className="st-grid">
       <aside className="panel st-scenes" aria-label={video ? "Daftar scene" : "Daftar slide"}>
         <div className="st-panel-head"><h3>{video ? "Scene / Segmen" : "Slide"}</h3><span className="muted-chip">{board.length} {unit}</span></div>
@@ -155,9 +145,7 @@ export function StudioPage({ target, onOpenPlan, embedded }: { target: { campaig
       <section className="panel st-preview">
         <button className="st-nav" onClick={() => setIndex(Math.max(0, i - 1))} disabled={i === 0} aria-label="Sebelumnya"><ChevronLeft size={18} /></button>
         <div className="st-preview-body">
-          {video ? <div className="f-phone"><div className="f-phone-screen" style={{ backgroundImage: `url("${photoOf(scene, i)}")` }}><div style={{ background: overlay }}><b>FORIOR</b><div><strong>{scene.text || "Teks layar"}</strong><small>{scene.label}</small><span className="st-progress"><i style={{ width: `${((i + 1) / board.length) * 100}%` }} /></span><small>{i + 1} / {board.length}</small></div></div></div></div>
-          : <SlideCanvas className="st-slide" input={{ scene, index: i, total: board.length, look, brand }} photo={photoOf(scene, i)} />}
-          {!video && <div className="x-row f-center"><button className="outline-button" onClick={() => exportSlides(false)} disabled={exporting}><Download size={15} /> PNG slide ini</button><button className="primary-button" onClick={() => exportSlides(true)} disabled={exporting}><Download size={15} /> {exporting ? "Mengekspor…" : "PNG semua"}</button></div>}
+          <div className="f-phone"><div className="f-phone-screen" style={{ backgroundImage: `url("${photoOf(scene, i)}")` }}><div style={{ background: overlay }}><b>FORIOR</b><div><strong>{scene.text || "Teks layar"}</strong><small>{scene.label}</small><span className="st-progress"><i style={{ width: `${((i + 1) / board.length) * 100}%` }} /></span><small>{i + 1} / {board.length}</small></div></div></div></div>
         </div>
         <button className="st-nav" onClick={() => setIndex(Math.min(board.length - 1, i + 1))} disabled={i === board.length - 1} aria-label="Berikutnya"><ChevronRight size={18} /></button>
       </section>
@@ -172,19 +160,6 @@ export function StudioPage({ target, onOpenPlan, embedded }: { target: { campaig
           {video && <div className="f-field"><label htmlFor="sc-audio">Audio</label><input id="sc-audio" value={scene.audio} onChange={e => edit({ audio: e.target.value })} /></div>}
           <div className="x-row"><AiButton className="outline-button st-ai" label="Pertajam teks" busy={ai.busy === "slide"} onClick={rewrite} /><button className="outline-button x-danger" onClick={() => { setBoard(board.filter((_, n) => n !== i)); setIndex(Math.max(0, i - 1)); }} disabled={board.length < 2}><Trash2 size={14} /> Hapus {unit}</button></div><AiError message={ai.error} />
         </>}
-        {activeTab === "Desain" && <div className="st-design">
-          <label className="f-label">TEMPLATE</label>
-          <div className="st-tpls">{TEMPLATES.map(t => <button key={t.id} className={look.template === t.id ? "active" : ""} onClick={() => setLook(o => ({ ...o, template: t.id }))} title={t.hint}><SlideCanvas className="st-tpl-canvas" input={{ scene, index: i, total: board.length, look: { ...look, template: t.id, ratio: "4:5" }, brand }} photo={photoOf(scene, i)} /><span>{t.name}</span></button>)}</div>
-          <label className="f-label">RASIO</label>
-          <div className="f-options">{(["4:5", "1:1", "9:16"] as const).map(r => <button key={r} className={look.ratio === r ? "active" : ""} onClick={() => setLook(o => ({ ...o, ratio: r }))}>{r === "4:5" ? "4:5 Feed" : r === "1:1" ? "1:1 Square" : "9:16 Story"}</button>)}</div>
-          <label className="f-label">WARNA</label>
-          <div className="st-swatches">{([["dark", "Gelap", brand.dark], ["light", "Terang", brand.light], ["brand", "Brand", brand.accent]] as const).map(([v, l, c]) => <button key={v} className={look.tone === v ? "active" : ""} onClick={() => setLook(o => ({ ...o, tone: v }))}><i style={{ background: c }} />{l}</button>)}</div>
-          <div className="st-two"><div><label className="f-label">FONT JUDUL</label><div className="f-options">{(["serif", "sans"] as const).map(f => <button key={f} className={look.font === f ? "active" : ""} onClick={() => setLook(o => ({ ...o, font: f }))} style={{ fontFamily: f === "serif" ? "Georgia, serif" : "inherit" }}>{f === "serif" ? "Serif" : "Sans"}</button>)}</div></div>
-            <div><label className="f-label">PERATAAN</label><div className="f-options">{(["left", "center"] as const).map(a2 => <button key={a2} className={look.align === a2 ? "active" : ""} onClick={() => setLook(o => ({ ...o, align: a2 }))}>{a2 === "left" ? "Kiri" : "Tengah"}</button>)}</div></div></div>
-          <label className="f-label" htmlFor="st-scale">UKURAN TEKS · {Math.round(look.scale * 100)}%</label>
-          <input id="st-scale" type="range" min={0.7} max={1.4} step={0.05} value={look.scale} onChange={e => setLook(o => ({ ...o, scale: Number(e.target.value) }))} />
-          <p className="x-empty">Warna dan nama brand diambil dari Brand Kit {campaign.account}. Ubah di Content Plan → klien → Brand Kit.</p>
-        </div>}
         {activeTab === "Naskah" && <>
           <pre className="x-output">{board.map(s => `[${s.label}] ${s.text}`).join("\n")}</pre>
           <div className="x-row"><button className="outline-button" onClick={() => copy(board.map(s => s.text).filter(Boolean).join("\n"), "Naskah")}><Copy size={14} /> Salin naskah</button>{video && <button className="outline-button" onClick={() => saveFile(new Blob([toSrt(board)], { type: "text/plain" }), "subtitle.srt")}><Download size={14} /> Subtitle .srt</button>}</div>
@@ -214,17 +189,16 @@ export function StudioPage({ target, onOpenPlan, embedded }: { target: { campaig
     <section className="panel st-assets">
       <div className="st-assets-head">
         <div><h3>Aset Produksi</h3><p>Pilih dan gunakan aset untuk {scene ? `${unit} “${scene.label}”` : `${unit} ini`}.</p></div>
-        <div className="f-chips">{["Semua", "Foto", "Video", "Audio", ...(video ? [] : ["Template"])].map(t => <button key={t} className={assetType === t ? "active" : ""} onClick={() => setAssetType(t)}>{t}</button>)}</div>
+        <div className="f-chips">{["Semua", "Foto", "Video", "Audio"].map(t => <button key={t} className={assetType === t ? "active" : ""} onClick={() => setAssetType(t)}>{t}</button>)}</div>
         <div className="st-assets-tools"><div className="search-field"><Search size={15} /><input value={assetQuery} onChange={e => setAssetQuery(e.target.value)} placeholder="Cari aset…" aria-label="Cari aset" /></div><button className="outline-button" onClick={() => setPicker("drive")}><FolderIcon /> Drive</button><a className="primary-button" href={uploadUrl} target="_blank" rel="noreferrer" title="Unggah file ke folder Google Drive Anda"><Upload size={15} /> Upload</a></div>
       </div>
       <div className="st-asset-row">
         <button className="st-asset st-asset-add" onClick={() => setPicker("drive")}><Plus size={24} /><b>Tambah aset</b></button>
-        {assetType === "Template" ? TEMPLATES.map(t => <button key={t.id} className={`st-asset st-template ${look.template === t.id ? "active" : ""}`} onClick={() => setLook(o => ({ ...o, template: t.id }))}><SlideCanvas className="st-tpl-canvas" input={{ scene: scene ?? { label: t.name, visual: "", text: t.name, audio: "" }, index: 0, total: Math.max(1, board.length), look: { ...look, template: t.id, ratio: "4:5" }, brand }} photo={scene ? photoOf(scene, i) : SAMPLES[0]} /><span>{t.name}</span></button>)
-        : shownAssets.map(a => { const inUse = scene && (scene.image === a.thumb || scene.audio === a.name); return <div key={a.id} className={`st-asset ${inUse ? "active" : ""}`}>
+        {shownAssets.map(a => { const inUse = scene && (scene.image === a.thumb || scene.audio === a.name); return <div key={a.id} className={`st-asset ${inUse ? "active" : ""}`}>
           <button className="st-asset-use" onClick={() => useAsset(a)} title={`Pakai ${a.name}`}>{a.kind === "Audio" ? <span className="st-asset-audio"><Music size={26} /></span> : <img src={a.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" />}<span className="st-asset-name">{a.kind === "Video" && <Film size={12} />} {a.name}</span></button>
           {!a.id.startsWith("sample-") && <button className="st-asset-x" aria-label={`Lepas ${a.name}`} onClick={() => set({ assets: linked.filter(x => x.id !== a.id) })}><X size={13} /></button>}
         </div>; })}
-        {assetType !== "Template" && !shownAssets.length && <p className="x-empty">Belum ada aset {assetType === "Semua" ? "" : assetType.toLowerCase() + " "}untuk konten ini. Klik Tambah aset untuk memilih dari Google Drive.</p>}
+        {!shownAssets.length && <p className="x-empty">Belum ada aset {assetType === "Semua" ? "" : assetType.toLowerCase() + " "}untuk konten ini. Klik Tambah aset untuk memilih dari Google Drive.</p>}
       </div>
     </section>
 
@@ -242,7 +216,7 @@ function FolderIcon() { return <svg width="16" height="16" viewBox="0 0 24 24" a
 const LANES = [["Siap produksi", "Brief Siap", "Brief & storyboard sudah siap. Buat draft desain dari stok."], ["Dikerjakan", "Produksi", "Sedang didesain / diedit."], ["Siap review", "Review", "Menunggu approval internal atau klien."]] as const;
 
 /** Production queue across campaigns: what is ready to make, in progress, and waiting for review. */
-function ProductionBoard({ onOpen, onOpenPlan }: { onOpen: (campaignId: string, day: number) => void; onOpenPlan: (ref?: { campaignId: string; day: number }) => void }) {
+function ProductionBoard({ onOpen, onOpenPlan }: { onOpen: (c: CampaignData, x: CampaignContent) => void; onOpenPlan: (ref?: { campaignId: string; day: number }) => void }) {
   const [plan] = usePlan();
   const [filter, setFilter] = useStored("studioFilter", "");
   const campaigns = plan.campaigns.filter(c => !c.archived && (!filter || c.id === filter));
@@ -252,7 +226,7 @@ function ProductionBoard({ onOpen, onOpenPlan }: { onOpen: (campaignId: string, 
     const n = fillFromStock(c, x);
     patchItem(c.id, x.day, { status: "Produksi" });
     notify(n ? `Draft dibuat: ${n} scene diisi dari stok. Koreksi foto yang kurang pas.` : c.stock?.files.length ? "Draft dibuat. Semua scene sudah bergambar." : "Draft dibuat. Tautkan folder stok di Content Plan agar foto terisi otomatis.");
-    onOpen(c.id, x.day);
+    onOpen(c, readPlan().campaigns.find(y => y.id === c.id)?.items.find(y => y.day === x.day) ?? x); // with the photos just filled in
   };
   return <div className="module-page pb">
     <div className="pb-bar">
@@ -265,7 +239,7 @@ function ProductionBoard({ onOpen, onOpenPlan }: { onOpen: (campaignId: string, 
         <ImageTile kind={thumb} className="pb-thumb" />
         <div><b>{x.title}</b><small>{c.account} · {c.name}</small>
           <span className="cx-row"><em className={`cx-fmt cx-f-${x.format.toLowerCase()}`}>{x.format}</em><small>{board.length ? `${pics}/${board.length} bergambar` : "belum ada storyboard"}</small>{x.publishDate && <small>· {x.publishDate}</small>}</span></div>
-        <div className="pb-actions">{stage === "Brief Siap" ? <button className="primary-button" onClick={() => draft(c, x)}><Sparkles size={14} /> Buat draft</button> : <button className="outline-button" onClick={() => onOpen(c.id, x.day)}>Buka</button>}<button className="outline-button" onClick={() => onOpenPlan({ campaignId: c.id, day: x.day })} aria-label={`Brief ${x.title}`}><FileText size={14} /></button></div>
+        <div className="pb-actions">{stage === "Brief Siap" ? <button className="primary-button" onClick={() => draft(c, x)}><Sparkles size={14} /> Buat draft</button> : <button className="outline-button" onClick={() => onOpen(c, x)}>Buka</button>}<button className="outline-button" onClick={() => onOpenPlan({ campaignId: c.id, day: x.day })} aria-label={`Brief ${x.title}`}><FileText size={14} /></button></div>
       </article>; })}{!list.length && <p className="x-empty">Kosong</p>}</div>
     </section>; })}</div>
   </div>;

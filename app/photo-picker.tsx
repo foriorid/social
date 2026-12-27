@@ -21,7 +21,8 @@ async function loadGalleries(): Promise<Project[]> {
     .map(r => ({ id: r.id, title: r.title ?? "Project", sub: `${r.finals!.length} foto final`, cover: drive(r.finals![0].id, 320), photos: r.finals!.map(p => ({ thumb: drive(p.id, 320), query: `drive=${encodeURIComponent(p.id)}` })) }));
 }
 
-async function download(p: Photo, title: string): Promise<File> {
+/** One photo as a file. `query` is "drive=<id>", "showcase=<url>" or an inline data: picture. */
+export async function download(p: { query: string }, title: string): Promise<File> {
   const { data } = await supabase.auth.getSession();
   const r = p.query.startsWith("data:") ? await fetch(p.query) : await fetch(`${appOrigin()}/api/photo/?${p.query}`, { headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` } });
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? "Foto belum bisa diambil. Coba lagi.");

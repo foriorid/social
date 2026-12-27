@@ -1,9 +1,14 @@
 // Feed Creator history: every design with its original photo, so it can be reopened and edited.
 // Kept in this browser (IndexedDB) because the photos are full-size originals and never leave the device.
+import type { Scene } from "../plan-data";
 import type { FeedDesign } from "./feedtext";
+import type { PlanRef } from "./slides";
 
-export type FeedItem = { id: string; ws: string; name: string; design: FeedDesign; at: number; thumb: Blob; sent?: boolean };
-export const MAX_ITEMS = 24;
+export type FeedSlide = { id: string; name: string; design: FeedDesign; scene?: Scene };
+/** `slides` is missing on designs from before carousels: one photo, stored under the item's own id. */
+export type FeedItem = { id: string; ws: string; name: string; design: FeedDesign; at: number; thumb: Blob; sent?: boolean; slides?: FeedSlide[]; plan?: PlanRef & { title: string; caption: string } };
+export const slidesOf = (i: Pick<FeedItem, "id" | "name" | "design" | "slides">): FeedSlide[] => i.slides ?? [{ id: i.id, name: i.name, design: i.design }];
+export const MAX_ITEMS = 24, MAX_PHOTOS = 60;
 const DB = "forior-feed-history";
 
 const ask = <T>(r: IDBRequest<T>) => new Promise<T>((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -18,21 +23,27 @@ async function tx<T>(mode: IDBTransactionMode, work: (items: IDBObjectStore, pho
   finally { db.close(); }
 }
 
-/** The designs beyond the newest MAX_ITEMS of a workspace. */
-export const overflow = (list: Pick<FeedItem, "id" | "at">[], max = MAX_ITEMS) => [...list].sort((a, b) => b.at - a.at).slice(max).map(i => i.id);
+/** The oldest designs beyond the limits of a workspace (photos are full-size, so they are counted too). The newest always stays. */
+export function overflow<T extends { id: string; at: number; slides?: unknown[] }>(list: T[], max = MAX_ITEMS, maxPhotos = MAX_PHOTOS): T[] {
+  let photos = 0;
+  return [...list].sort((a, b) => b.at - a.at).filter((i, n) => { photos += i.slides?.length ?? 1; return n > 0 && (n >= max || photos > maxPhotos); });
+}
 
 export async function listFeed(ws: string): Promise<FeedItem[]> {
   const all = await tx("readonly", items => ask(items.getAll() as IDBRequest<FeedItem[]>));
   return all.filter(i => i.ws === ws).sort((a, b) => b.at - a.at);
 }
 export const photoOf = (id: string) => tx("readonly", (_, photos) => ask(photos.get(id) as IDBRequest<Blob | undefined>));
-export const removeFeed = (id: string) => tx("readwrite", async (items, photos) => { items.delete(id); photos.delete(id); });
+const drop = (items: IDBObjectStore, photos: IDBObjectStore, i: FeedItem) => { items.delete(i.id); for (const s of slidesOf(i)) photos.delete(s.id); };
+export const removeFeed = (item: FeedItem) => tx("readwrite", async (items, photos) => drop(items, photos, item));
 
-/** Saves a design (and, the first time, its photo), then drops the oldest ones over the limit. */
-export const saveFeed = (item: FeedItem, photo?: Blob) => tx("readwrite", async (items, photos) => {
-  items.put(item); if (photo) photos.put(photo, item.id);
+/** Saves a design with the photos that are new, forgets photos of removed slides, then drops the oldest designs over the limit. */
+export const saveFeed = (item: FeedItem, added: { id: string; blob: Blob }[]) => tx("readwrite", async (items, photos) => {
+  const before = await ask(items.get(item.id) as IDBRequest<FeedItem | undefined>), keep = new Set(slidesOf(item).map(s => s.id));
+  if (before) for (const s of slidesOf(before)) if (!keep.has(s.id)) photos.delete(s.id);
+  items.put(item); for (const p of added) photos.put(p.blob, p.id);
   const all = await ask(items.getAll() as IDBRequest<FeedItem[]>);
-  for (const id of overflow(all.filter(i => i.ws === item.ws))) { items.delete(id); photos.delete(id); }
+  for (const old of overflow(all.filter(i => i.ws === item.ws))) drop(items, photos, old);
 });
 
 /** Sign-out on a shared device removes the photos too. */

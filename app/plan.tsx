@@ -1,10 +1,10 @@
 "use client";
 
 // Content Plan: pick a client and a batch, see its content as a calendar, timeline or list, and open one
-// content item into Brief + Storyboard (Reels) or Brief + Desain (Feed, Carousel). Clients are plan.accounts and batches are plan.campaigns.
+// content item into Brief + Storyboard (Reels) or Brief + Slide (Feed, Carousel; designed in Feed Creator). Clients are plan.accounts and batches are plan.campaigns.
 import { confirmDialog } from "./lib/confirm";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Palette, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock, Code2, Copy, FileText, Film, Image as ImageIcon, Layers3, List, MoreHorizontal, Pencil, Play, Plus, Printer, Search, Send, Share2, Sparkles, Trash2, Users, X, Zap } from "lucide-react";
+import { Palette, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock, Code2, Copy, FileText, Film, Image as ImageIcon, Layers3, List, MoreHorizontal, Pencil, Play, Plus, Printer, Search, Send, Share2, Sparkles, Trash2, Users, X, Zap } from "lucide-react";
 import { driveThumb } from "./assets";
 import { BRIEF_GOALS, ctaFor, joinCaption, parseRef, splitCaption } from "./lib/brief";
 import { photosFor } from "./lib/stock";
@@ -13,10 +13,11 @@ import { KIND_LABEL, PIPELINE, STAGES, clock, dateOf, isVideo, monthGrid, nextSt
 import { addApproval, useIdeas, useStored, useTasks, writeStored, type Task } from "./lib/store";
 import { goalsOf } from "./plan-data";
 import { BackButton, notify, useAiReady } from "./modules";
-import { campaignHtml, defaultKind, patchCampaign, patchItem, storyboardHtml, usePlan, type CampaignContent, type CampaignData, type CampaignKind, type Scene } from "./plan-data";
+import { campaignHtml, defaultKind, patchCampaign, patchItem, storyboardHtml, usePlan, type CampaignContent, type CampaignData, type CampaignKind, type Scene, readPlan } from "./plan-data";
 import { BrandKitCard, BrandKitModal } from "./brandkit";
 import { CLIENT_LABEL, ClientFeedback, ReviewPanel, clientStatusOf, useReviewLink } from "./review";
-import { StudioPage } from "./studio";
+import { handOff, SLIDE_PRESETS } from "./lib/slides";
+import { navigate } from "./lib/hashnav";
 import { FillButton, ScenePicker, StockCard } from "./stock-ui";
 import { ImageTile } from "./ui";
 
@@ -25,14 +26,6 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const FORMATS: CampaignContent["format"][] = ["Reels", "Carousel", "Feed"];
 const FORMAT_ICON = { Reels: Play, Carousel: Layers3, Feed: ImageIcon } as const;
 const GOALS = ["Awareness", "Engagement", "Lead generation", "Bookings", "Sales conversion", "Edukasi", "Brand building"];
-/** Ready-made carousel structures (label, title, subtitle); text is a starting point to edit. */
-const SLIDE_PRESETS: { name: string; hint: string; slides: [string, string, string][] }[] = [
-  { name: "Facilities Highlight", hint: "fitur unggulan berurutan", slides: [["Cover", "5 Fasilitas Favorit", "Yang bikin tamu betah"], ["Fasilitas 1", "Private Pool", "Kolam renang pribadi"], ["Fasilitas 2", "Ruang Keluarga", "Luas untuk kumpul"], ["Fasilitas 3", "Dapur Lengkap", "Siap masak bersama"], ["Fasilitas 4", "Playroom", "Anak-anak senang"], ["Penutup", "Cek tanggal tersedia", "DM atau klik link di bio"]] },
-  { name: "Room Tour", hint: "tur ruang demi ruang", slides: [["Cover", "Room Tour", "Lihat setiap sudutnya"], ["Living", "Living Room", ""], ["Dining", "Dining Area", ""], ["Kamar", "Master Bedroom", ""], ["Kamar mandi", "Bathroom", ""], ["Outdoor", "Outdoor & View", ""], ["Penutup", "Siap menginap?", "Booking sekarang"]] },
-  { name: "Tips & Insight", hint: "edukasi bernomor", slides: [["Cover", "4 Tips Staycation Hemat", "Simpan untuk liburan berikutnya"], ["Tip 1", "Pilih hari kerja", ""], ["Tip 2", "Ajak rombongan", ""], ["Tip 3", "Masak sendiri", ""], ["Tip 4", "Booking jauh hari", ""], ["Penutup", "Mau coba?", "Tanya tanggal kosong"]] },
-  { name: "Promo & Offer", hint: "penawaran + CTA", slides: [["Cover", "Promo Akhir Tahun", "Terbatas"], ["Penawaran", "Diskon menginap", "Syarat berlaku"], ["Benefit", "Gratis sarapan", ""], ["Penutup", "Klaim sekarang", "DM kami"]] },
-  { name: "Lifestyle & Experience", hint: "suasana & momen", slides: [["Cover", "Slow Morning", "Satu hari di villa"], ["Pagi", "Kopi dengan view", ""], ["Siang", "Berenang santai", ""], ["Malam", "BBQ bersama", ""], ["Penutup", "Rencanakan momenmu", ""]] }
-];
 const DAYS = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 const targetOf = (c: CampaignData) => c.target ?? 30;
@@ -79,8 +72,15 @@ function Picker({ label, icon, children, open, onToggle, wide }: { label: React.
 }
 
 /** Brief, storyboard and design for one content item, as a full page. */
-function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: CampaignData; item: CampaignContent; onBack: () => void; onOpenStudio: () => void }) {
-  const [storedTab, setTab] = useStored<"Brief" | "Storyboard" | "Desain">("cxTab", "Brief");
+/** Opens a Feed or Carousel post in Feed Creator with its slide texts and photos. */
+export function designInFeedCreator(campaign: CampaignData, item: CampaignContent) {
+  const kit = readPlan().brandKits?.[campaign.account], handle = kit?.handle?.trim();
+  handOff({ ref: { campaignId: campaign.id, day: item.day }, title: item.title, caption: `${item.caption}\n\n${item.hashtags ?? ""}`.trim(), handle: handle && (handle.startsWith("@") ? handle : `@${handle}`), brand: kit?.name || undefined, board: item.board ?? [] });
+  navigate("Feed Creator");
+}
+
+function ContentDetail({ campaign, item, onBack }: { campaign: CampaignData; item: CampaignContent; onBack: () => void }) {
+  const [storedTab, setTab] = useStored<"Brief" | "Storyboard">("cxTab", "Brief");
   const [tasks] = useTasks();
   const [ideas, setIdeas] = useIdeas();
   const [refUrl, setRefUrl] = useState("");
@@ -105,8 +105,7 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
   const stepInfo = step ? PIPELINE.find(s => s.kind === step) : null;
   const photos = (item.assets ?? []).filter(a => a.kind === "Foto");
   const stage = stageOf(item.status);
-  // Reels are planned as a storyboard; Feed and Carousel go straight to design.
-  const tabs = video ? (["Brief", "Storyboard"] as const) : (["Brief", "Desain"] as const);
+  const tabs = ["Brief", "Storyboard"] as const, boardName = video ? "Storyboard" : "Slide";
   const tab = (tabs as readonly string[]).includes(storedTab) ? storedTab : "Brief";
   const goals = [...new Set([...BRIEF_GOALS, ...goalsOf(campaign), ...(item.objective ? [item.objective] : [])])];
   const stockPhotos = campaign.stock?.files.length ? photosFor(item.title, campaign.stock.files).slice(0, 12) : [];
@@ -163,7 +162,7 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
       </div>
     </header>
 
-    <div className="cx-tabs" role="tablist">{tabs.map(t => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{t === "Brief" ? <FileText size={15} /> : t === "Storyboard" ? <Clapperboard size={15} /> : <Pencil size={15} />} {t}{t === "Storyboard" && board.length ? <small>{board.length}</small> : null}</button>)}</div>
+    <div className="cx-tabs" role="tablist">{tabs.map(t => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{t === "Brief" ? <FileText size={15} /> : video ? <Clapperboard size={15} /> : <Layers3 size={15} />} {t === "Storyboard" ? boardName : t}{t === "Storyboard" && board.length ? <small>{board.length}</small> : null}</button>)}</div>
 
     {(active || failed || (stepInfo && tab === "Brief")) && <section className={`cx-agent ${failed && !active ? "bad" : ""}`}>
       <Sparkles size={18} /><div><b>{active ? `${active.agent} — ${active.status === "running" ? "sedang mengerjakan" : "dalam antrean"}` : failed ? "Agen gagal" : `Langkah berikut: ${stepInfo!.output}`}</b><small>{active ? "Hasil muncul di halaman ini otomatis." : failed ? failed.error : stepInfo!.job}</small></div>
@@ -199,7 +198,7 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
 
     {tab === "Storyboard" && <div className="cx-sb">
       <aside className="panel cx-card cx-sb-maker">
-        <h3><Sparkles size={18} /> Buat Storyboard</h3>
+        <h3><Sparkles size={18} /> Buat {boardName}</h3>
         <div className="cx-seg" role="group" aria-label="Cara membuat"><button className={mode === "ai" ? "active" : ""} onClick={() => setMode("ai")}>Generate by AI</button><button className={mode === "manual" ? "active" : ""} onClick={() => setMode("manual")}>Buat Manual</button></div>
         {mode === "ai" ? <>
           <div className="cx-field"><label htmlFor="sb-concept">Deskripsikan {video ? "video" : "konten"} yang diinginkan</label><textarea id="sb-concept" rows={5} maxLength={500} value={item.concept ?? ""} onChange={e => set({ concept: e.target.value })} placeholder={video ? "Room tour villa, fokus living & pool, gaya cinematic, untuk staycation keluarga." : "5 fasilitas favorit villa: pool, billiard, sauna, playroom, dapur."} /><small>{(item.concept ?? "").length} / 500</small></div>
@@ -209,7 +208,7 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
             <label>Gaya<select value={item.style ?? "Cinematic"} onChange={e => set({ style: e.target.value })}>{["Cinematic", "Natural", "Energetic", "Minimalis", "Edukatif"].map(d => <option key={d}>{d}</option>)}</select></label>
           </div>
           {photos.length > 0 && <div className="cx-field"><label>Referensi ({photos.length})</label><div className="cx-refs small">{photos.slice(0, 4).map(a => <img key={a.id} src={a.thumb} alt={a.name} referrerPolicy="no-referrer" />)}</div></div>}
-          <button className="primary-button cx-wide" onClick={generate} disabled={!!active}><Sparkles size={16} /> {active ? "Agen sedang menulis…" : board.length ? "Generate ulang" : "Generate Storyboard"}</button>
+          <button className="primary-button cx-wide" onClick={generate} disabled={!!active}><Sparkles size={16} /> {active ? "Agen sedang menulis…" : board.length ? "Generate ulang" : `Generate ${boardName}`}</button>
           <p className="cx-hint">Satu panggilan AI (±Rp 9) menulis brief, {unit}, caption, dan hashtag sekaligus.</p>
         </> : <>
           <p className="cx-hint">Tambah, ubah, dan urutkan {unit} langsung di kartu. {video ? "Durasi tiap scene menyusun timeline otomatis." : "Urutan kartu = urutan slide."}</p>
@@ -219,9 +218,9 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
       </aside>
 
       <section className="cx-sb-main">
-        <div className="cx-sb-head"><h3><Clapperboard size={18} /> Storyboard <span>({board.length} {unit})</span></h3><div className="cx-row"><FillButton campaign={campaign} item={item} />{video && total > 0 && <span className="cx-chip">Total ± {total} detik</span>}<button className="outline-button" onClick={addScene}><Plus size={14} /> Tambah {unit}</button></div></div>
+        <div className="cx-sb-head"><h3>{video ? <Clapperboard size={18} /> : <Layers3 size={18} />} {boardName} <span>({board.length} {unit})</span></h3><div className="cx-row"><FillButton campaign={campaign} item={item} />{video && total > 0 && <span className="cx-chip">Total ± {total} detik</span>}<button className="outline-button" onClick={addScene}><Plus size={14} /> Tambah {unit}</button>{!video && <button className="primary-button" disabled={!board.length} onClick={() => designInFeedCreator(campaign, item)}><Palette size={15} /> Desain di Feed Creator</button>}</div></div>
         {(review.row?.feedback[String(item.day)]?.comments ?? []).some(c => c.scene !== undefined) && <ClientFeedback day={item.day} review={review} boardLabels={board.map(s => s.label)} />}
-        {!board.length ? <div className="panel cx-empty"><Clapperboard size={28} /><h3>Belum ada storyboard</h3><p>Generate dengan AI dari deskripsi di kiri, atau mulai manual.</p></div>
+        {!board.length ? <div className="panel cx-empty"><Clapperboard size={28} /><h3>Belum ada {boardName.toLowerCase()}</h3><p>Generate dengan AI dari deskripsi di kiri, atau mulai manual.</p></div>
           : <ol className={`cx-scenes ${video ? "v" : "s"}`}>{board.map((s, i) => <li key={i} className="panel cx-scene">
             <div className="cx-scene-img" style={s.image ? { backgroundImage: `url("${s.image}")` } : undefined}>
               <b>{pad(i + 1)}</b>{video && <span><Play size={11} /> {clock(times[i].start)} – {clock(times[i].end)}</span>}
@@ -244,13 +243,12 @@ function ContentDetail({ campaign, item, onBack, onOpenStudio }: { campaign: Cam
       </section>
     </div>}
 
-    {tab === "Desain" && <div className="cx-design"><StudioPage target={{ campaignId: campaign.id, day: item.day }} embedded onOpenPlan={() => setTab("Brief")} /><p className="cx-hint">Butuh layar lebih luas? <button className="cx-link" onClick={onOpenStudio}>Buka di Production Studio</button></p></div>}
   </div>;
 }
 
 const blankForm = { account: "", name: "", start: "", end: "", goals: [] as string[], kind: "" as CampaignKind | "", brief: "", target: 15 };
 
-export function ContentPlanPage({ onOpenStudio, onShare, target, onTargetDone }: { onOpenStudio: (campaignId: string, day: number) => void; onShare: (data: CampaignData) => void; target?: Ref | null; onTargetDone?: () => void }) {
+export function ContentPlanPage({ onShare, target, onTargetDone }: { onShare: (data: CampaignData) => void; target?: Ref | null; onTargetDone?: () => void }) {
   const [plan, setPlan] = usePlan();
   const [tasks] = useTasks();
   const ready = useAiReady();
@@ -291,7 +289,7 @@ export function ContentPlanPage({ onOpenStudio, onShare, target, onTargetDone }:
   const count = (s: Stage, list = rows) => list.filter(r => stageOf(r.x.status) === s).length;
   const done = count("Terjadwal") + count("Dipublish");
 
-  if (openCampaign && openItem) return <div className="module-page cx"><ContentDetail campaign={openCampaign} item={openItem} onBack={() => setOpen(null)} onOpenStudio={() => onOpenStudio(openCampaign.id, openItem.day)} /></div>;
+  if (openCampaign && openItem) return <div className="module-page cx"><ContentDetail campaign={openCampaign} item={openItem} onBack={() => setOpen(null)} /></div>;
 
   const pickClient = (a: string) => { setClient(a); setBatchId(""); setPop(""); setQ(""); };
   const pickBatch = (id: string) => { setBatchId(id); setPop(""); setQ(""); const c = plan.campaigns.find(x => x.id === id); const first = c?.start ?? c?.items.map(dateOf).filter(Boolean).sort()[0]; if (first) setMonth({ y: Number(first.slice(0, 4)), m: Number(first.slice(5, 7)) - 1 }); };

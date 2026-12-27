@@ -40,7 +40,7 @@ export function BrandKitModal({ account, kit, onSave, onClose }: { account: stri
   const save = () => { const clean: BrandKit = {}; for (const [k, v] of Object.entries(d)) if (typeof v === "string" && v.trim()) (clean as Record<string, string>)[k] = v.trim(); onSave(clean); };
   return <div className="modal-backdrop" onClick={onClose}><div className="quick-modal cp-modal bk-modal" role="dialog" aria-label={`Brand Kit ${account}`} onClick={e => e.stopPropagation()}>
     <button className="modal-close" onClick={onClose} aria-label="Tutup"><X size={18} /></button>
-    <div className="cp-modal-head"><span className="modal-icon"><Palette size={21} /></span><div><h2>Brand Kit · {account}</h2><p>Dipakai AI saat menulis judul, brief, dan caption, dan oleh editor carousel untuk warna dan nama brand.</p></div></div>
+    <div className="cp-modal-head"><span className="modal-icon"><Palette size={21} /></span><div><h2>Brand Kit · {account}</h2><p>Dipakai AI saat menulis judul, brief, dan caption, dan oleh Feed Creator untuk nama brand dan akun Instagram.</p></div></div>
     <div className="bk-body">
       <div className="cp-form">
         <div className="settings-field cp-wide"><label>LOGO</label><div className="bk-logo">
