@@ -63,7 +63,7 @@ export function KontenPage() {
 
   const load = useCallback(async () => {
     if (!ws) return;
-    const { data, error } = await supabase.from("ig_posts").select(FIELDS).eq("workspace_id", ws).order("publish_at", { ascending: false, nullsFirst: true }).limit(300);
+    const { data, error } = await supabase.from("ig_posts").select(FIELDS).eq("workspace_id", ws).order("publish_at", { ascending: false, nullsFirst: true }).order("created_at", { ascending: false }).limit(300);
     if (readCloud().workspaceId !== ws) return;
     setFailed(!!error); if (!error) setPosts((data ?? []) as Post[]);
   }, [ws]);
@@ -74,8 +74,8 @@ export function KontenPage() {
 
   const count = (t: Tab) => posts?.filter(p => tabOf(p.status) === t).length ?? 0;
   const shown = useMemo(() => { const l = (posts ?? []).filter(p => tabOf(p.status) === tab); return tab === "scheduled" ? l.reverse() : l; }, [posts, tab]);
-  const open = (p?: Post) => setEdit(p ? { id: p.id, title: p.title, caption: p.caption, when: p.publish_at ? local(new Date(p.publish_at)) : "", was: p.status, items: p.media.map(m => ({ key: m, path: m, url: urlOf(m), video: isVideo(m) })) }
-    : { title: "", caption: "", when: "", items: [], was: "draft" });
+  const open = (p?: Post) => { notify(""); /* the last message would cover the editor buttons */ setEdit(p ? { id: p.id, title: p.title, caption: p.caption, when: p.publish_at ? local(new Date(p.publish_at)) : "", was: p.status, items: p.media.map(m => ({ key: m, path: m, url: urlOf(m), video: isVideo(m) })) }
+    : { title: "", caption: "", when: "", items: [], was: "draft" }); };
   const remove = async (p: Post) => {
     if (!await confirmDialog(p.status === "published" ? `Hapus “${p.title}” dari daftar? Posting di Instagram tidak ikut terhapus.` : `Hapus “${p.title}”?`)) return;
     const { data, error } = await supabase.from("ig_posts").delete().eq("id", p.id).select("id");
