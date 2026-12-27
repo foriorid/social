@@ -3119,6 +3119,8 @@ html[data-theme="dark"] .ad-pick { background:#17131f; border-color:#2c2640; } h
 .qt-preview { display:block; margin-top:6px; color:var(--muted); font-size:13px; word-break:break-all; }
 .qt-error { margin:0; color:#c0392b; font-size:14px; }
 .qt-icon { background:none; border:0; cursor:pointer; color:var(--muted); padding:6px; }
+.pl-open { justify-self:start; text-align:left; min-height:36px; }
+.dc-list { margin-top:18px; } .dc-list button, .dc-list a { min-height:40px; } .dc-list li > svg { flex:none; color:#7a48d8; }
 .qt-list { list-style:none; margin:0; padding:0; display:grid; gap:10px; }
 .qt-list li { display:flex; align-items:center; gap:12px; padding:12px; border:1px solid var(--line, #e5e5e5); border-radius:12px; }
 .qt-info { flex:1; min-width:0; display:grid; gap:2px; }

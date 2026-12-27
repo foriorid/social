@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { ChevronRight, ExternalLink, FolderOpen, FolderPlus, Link2, RefreshCw, Search, Trash2, X } from "lucide-react";
-import { callServer, isSignedIn, readCloudKeys } from "./lib/cloud";
+import { activeWorkspace, callServer, isSignedIn, readCloudKeys } from "./lib/cloud";
+import { DocumentsPanel } from "./documents";
 import { driveFolderId } from "./lib/flow";
 import { getSettings, useSettings, useStored } from "./lib/store";
 import { useCloud } from "./modules";
@@ -56,7 +57,7 @@ export async function indexStock(folderId: string, onProgress?: (n: number) => v
 
 function useFolders() { return useStored<DriveFolder[]>("driveFolders", []); }
 
-/** Folder browser shared by the Asset Library page and the pickers in Content Plan / Studio. */
+/** Folder browser shared by Brand & Dokumen and the pickers in Content Plan / Studio. */
 export function DriveBrowser({ onPick, pickLabel }: { onPick?: (ref: AssetRef) => void; pickLabel?: string }) {
   const [folders, setFolders] = useFolders();
   const [settings] = useSettings();
@@ -105,7 +106,18 @@ export function DriveBrowser({ onPick, pickLabel }: { onPick?: (ref: AssetRef) =
   </div>;
 }
 
+/** Brand & Dokumen: documents for clients (owner and admins), and the Drive photos and footage (whole team). */
 export function AssetLibraryPage() {
+  const [cloud] = useCloud();
+  const [tab, setTab] = useState<"docs" | "media">("docs");
+  if (activeWorkspace(cloud)?.role === "editor") return <div className="module-page f-page"><MediaLibrary /></div>;
+  return <div className="module-page f-page">
+    <div className="qb-seg qb-mode" role="tablist" aria-label="Brand & Dokumen">{([["docs", "Dokumen"], ["media", "Foto & video"]] as const).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}><b>{l}</b></button>)}</div>
+    {tab === "docs" ? <DocumentsPanel /> : <MediaLibrary />}
+  </div>;
+}
+
+function MediaLibrary() {
   const [folders] = useFolders();
   const [plan] = usePlan();
   const withStock = plan.campaigns.filter(c => c.stock?.files.length);
@@ -115,7 +127,7 @@ export function AssetLibraryPage() {
   for (const x of campaign?.items ?? []) for (const sc of x.board ?? []) if (sc.assetId) (usedIn[sc.assetId] ??= []).includes(`#${x.day}`) || usedIn[sc.assetId].push(`#${x.day}`);
   const files = (campaign?.stock?.files ?? []).filter(f => (kind === "Semua" || f.kind === kind) && (!tag || f.tags.includes(tag)));
   const tags = campaign ? [...new Set(campaign.stock!.files.flatMap(f => f.tags))].sort() : [];
-  return <div className="module-page f-page">
+  return <>
     <section className="panel sk-lib"><div className="agent-section-heading"><div><h3>Stok campaign</h3><p>Folder Drive yang ditautkan ke tiap campaign (Content Plan → panel campaign → Stok materi). Dipakai untuk mengisi storyboard dan draft desain otomatis.</p></div></div>
       {!withStock.length ? <p className="x-empty">Belum ada campaign dengan folder stok. Tautkan di Content Plan → pilih campaign → Stok materi.</p> : <>
         <div className="sk-lib-bar"><select aria-label="Campaign" value={campaign?.id} onChange={e => { setPick(e.target.value); setTag(""); }}>{withStock.map(c => <option key={c.id} value={c.id}>{c.account} — {c.name} ({c.stock!.files.length})</option>)}</select>
@@ -125,8 +137,8 @@ export function AssetLibraryPage() {
         {files.length > 300 && <p className="cx-hint">Menampilkan 300 dari {files.length} file. Pakai filter tag.</p>}
       </>}
     </section>
-    <section className="panel"><div className="agent-section-heading"><div><h3>Asset Library</h3><p>Semua aset diambil langsung dari Google Drive. Aplikasi hanya menyimpan tautan, jadi tidak ada file besar yang diunggah ke server.</p></div><span className="muted-chip">{folders.length} folder terhubung</span></div>
+    <section className="panel"><div className="agent-section-heading"><div><h3>Aset Google Drive</h3><p>Semua aset diambil langsung dari Google Drive. Aplikasi hanya menyimpan tautan, jadi tidak ada file besar yang diunggah ke server.</p></div><span className="muted-chip">{folders.length} folder terhubung</span></div>
       <DriveBrowser />
     </section>
-  </div>;
+  </>;
 }
