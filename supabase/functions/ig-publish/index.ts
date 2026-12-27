@@ -111,6 +111,7 @@ Deno.serve(async req => {
     if (body.action === "disconnect") {
       const [t] = await sql`delete from private.ig_tokens where workspace_id = ${ws}::uuid returning secret_id`;
       if (t) await sql`delete from vault.secrets where id = ${t.secret_id}`;
+      await sql`update public.ig_accounts set ig_user_id = null, dm_ready = false, updated_at = now() where workspace_id = ${ws}::uuid`;
       return json({ ok: true });
     }
     if (body.action === "connect") {
@@ -131,6 +132,9 @@ Deno.serve(async req => {
       const [old] = await sql`select secret_id from private.ig_tokens where workspace_id = ${ws}::uuid`;
       if (old) { await sql`select vault.update_secret(${old.secret_id}::uuid, ${token})`; await sql`update private.ig_tokens set ig_user_id = ${ig}, username = ${username}, expires_at = ${expires}, updated_at = now() where workspace_id = ${ws}::uuid`; }
       else { const [s] = await sql`select vault.create_secret(${token}, ${`ig:${ws}`}) as id`; await sql`insert into private.ig_tokens (workspace_id, secret_id, ig_user_id, username, expires_at) values (${ws}::uuid, ${s.id}::uuid, ${ig}, ${username}, ${expires})`; }
+      // Auto DM listens on the same account. Refused when the token may only post: posting still works, Auto DM stays off.
+      const dm = await call("POST", `${ig}/subscribed_apps`, { subscribed_fields: "comments,messages,messaging_postbacks" }).then(() => true, e => { console.error("ig subscribe", ws, e instanceof Error ? e.message : e); return false; });
+      await sql`insert into public.ig_accounts (workspace_id, ig_user_id, dm_ready) values (${ws}::uuid, ${ig}, ${dm}) on conflict (workspace_id) do update set ig_user_id = excluded.ig_user_id, dm_ready = excluded.dm_ready, updated_at = now()`;
       return json({ account: { username, expiresAt: expires } });
     }
     return fail("input", "Aksi tidak dikenal.");

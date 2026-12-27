@@ -71,11 +71,14 @@ export function AutoDmPage() {
   const toggle = async (r: Row) => { const { error } = await supabase.from("dm_automations").update({ active: !r.active }).eq("id", r.id); if (error) return notify(error.message); load(); };
   const remove = async (r: Row) => { if (!await confirmDialog(`Hapus automation “${r.name}”? Statistiknya ikut terhapus.`)) return; const { error } = await supabase.from("dm_automations").delete().eq("id", r.id); if (error) return notify(error.message); load(); };
 
-  const active = rows.some(r => r.active), ready = !!conn?.username && !conn.missing.length && conn.commentsOk && conn.dmOk;
+  // Instagram lists comments even without the permission, so its refusals (which name the permission) count too.
+  const lacks = (p: string) => !!conn && (conn.missing.includes(p) || !!conn.error?.includes(p));
+  const commentsOk = !!conn?.username && conn.commentsOk && !lacks("instagram_manage_comments"), dmOk = !!conn?.username && conn.dmOk && !lacks("instagram_manage_messages");
+  const active = rows.some(r => r.active), ready = commentsOk && dmOk;
   const steps = conn ? [
     { ok: !!conn.username, label: conn.username ? `Tersambung ke @${conn.username}` : "Instagram belum tersambung", hint: "Sambungkan sekali di halaman Konten. Auto DM memakai sambungan yang sama." },
-    { ok: !!conn.username && conn.commentsOk && !conn.missing.includes("instagram_manage_comments"), label: "Izin membaca dan membalas komentar", hint: conn.username ? "Token belum punya izin instagram_manage_comments. Buat token baru dengan izin itu, lalu sambungkan ulang di Konten." : "" },
-    { ok: !!conn.username && conn.dmOk && !conn.missing.includes("instagram_manage_messages"), label: "Izin mengirim DM", hint: conn.username ? "Butuh izin instagram_manage_messages, dan “Allow access to messages” aktif di aplikasi Instagram (Settings → Messages → Message controls)." : "" },
+    { ok: commentsOk, label: "Izin membaca dan membalas komentar", hint: conn.username ? "Token belum punya izin instagram_manage_comments. Ikuti “Cara menambah izin” di bawah." : "" },
+    { ok: dmOk, label: "Izin mengirim DM", hint: conn.username ? lacks("instagram_manage_messages") ? "Token belum punya izin instagram_manage_messages. Ikuti “Cara menambah izin” di bawah." : "Pastikan “Allow access to messages” aktif di aplikasi Instagram (Settings → Messages and story replies → Message controls)." : "" },
     { ok: active, label: active ? "Komentar dan DM dicek tiap menit" : "Belum ada automation aktif", hint: "Pengecekan mulai jalan setelah ada automation yang aktif." }
   ] : [];
   const total = Object.values(stats).reduce((t, s) => ({ triggered: t.triggered + s.triggered, link_sent: t.link_sent + s.link_sent, gated: t.gated + s.gated }), { triggered: 0, link_sent: 0, gated: 0 });
@@ -102,6 +105,13 @@ export function AutoDmPage() {
         {!conn && !connErr && <p className="x-empty">Memeriksa…</p>}
         {connErr && <p className="x-error">{connErr}</p>}
         {conn && <ul className="ad-steps">{steps.map(s => <li key={s.label} className={s.ok ? "ok" : ""}>{s.ok ? <CheckCircle2 size={16} /> : <Circle size={16} />}<span><b>{s.label}</b>{!s.ok && s.hint && <small>{s.hint}</small>}</span></li>)}</ul>}
+        {conn?.username && !ready && <details className="ad-guide" open><summary>Cara menambah izin</summary><ol>
+          <li>Buka <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer">developers.facebook.com/apps</a> → aplikasi Anda → <b>Use cases → Customize → API setup with Unified login</b>.</li>
+          <li>Di <b>Configure your app</b>, buka konfigurasinya → <b>Edit permissions</b> → tambahkan <b>instagram_manage_comments</b> dan <b>instagram_manage_messages</b>.</li>
+          <li>Di <b>Generate access tokens</b>, klik <b>Generate token</b> untuk @{conn.username}, setujui semua izin, lalu salin tokennya.</li>
+          <li>Di halaman <b>Konten</b>, klik <b>Putuskan</b>, tempel token baru, lalu <b>Sambungkan</b>.</li>
+          <li>Kembali ke sini dan klik <b>Periksa lagi</b>.</li>
+        </ol></details>}
         {conn?.username && (conn.error || conn.pollError) && <details className="ad-guide"><summary>Pesan dari Instagram</summary><p className="ad-raw">{conn.error || conn.pollError}</p></details>}
         <div className="ad-conn-act">{conn && !conn.username && <button className="primary-button" onClick={() => navigate("Konten")}>Buka Konten</button>}<button className="outline-button" disabled={checking} onClick={check}><RefreshCw size={14} /> {checking ? "Memeriksa…" : "Periksa lagi"}</button></div>
         {conn?.username && <details className="ad-guide"><summary>Balasan instan lewat webhook (opsional)</summary>
