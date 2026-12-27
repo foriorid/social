@@ -4,7 +4,7 @@
 // Automations and stats live in Supabase; the `ig-webhook` Edge Function runs them with the account connected in Konten.
 import { confirmDialog } from "./lib/confirm";
 import { useCallback, useEffect, useState } from "react";
-import { Bell, AtSign, Check, CheckCircle2, Circle, Copy, Lock, MessageCircle, Pencil, Plus, RefreshCw, Send, Trash2, UserCheck, X, Zap } from "lucide-react";
+import { Bell, AtSign, Check, CheckCircle2, Circle, Copy, MessageCircle, Plus, RefreshCw, Trash2, X, ChevronRight } from "lucide-react";
 import { activeWorkspace, SUPABASE_URL, readCloud, supabase } from "./lib/cloud";
 import { navigate, useDetail } from "./lib/hashnav";
 import { KeyField, notify, useCloud } from "./modules";
@@ -72,7 +72,7 @@ export function AutoDmPage() {
     setEdit(null); notify("Automation disimpan."); load();
   };
   const toggle = async (r: Row) => { const { error } = await supabase.from("dm_automations").update({ active: !r.active }).eq("id", r.id); if (error) return notify(error.message); load(); };
-  const remove = async (r: Row) => { if (!await confirmDialog(`Hapus automation “${r.name}”? Statistiknya ikut terhapus.`)) return; const { error } = await supabase.from("dm_automations").delete().eq("id", r.id); if (error) return notify(error.message); load(); };
+  const remove = async (r: Row) => { if (!await confirmDialog(`Hapus automation “${r.name}”? Statistiknya ikut terhapus.`)) return; const { error } = await supabase.from("dm_automations").delete().eq("id", r.id); if (error) return notify(error.message); setEdit(null); load(); };
 
   // Instagram lists comments even without the permission, so its refusals (which name the permission) count too.
   const lacks = (p: string) => !!conn && (conn.missing.includes(p) || !!conn.error?.includes(p));
@@ -88,7 +88,7 @@ export function AutoDmPage() {
 
   return <div className="module-page ad">
     <div className="ad-head">
-      <div className="ad-kpis"><div><Zap size={18} /><b>{total.triggered}</b><small>Komentar memicu (30 hari)</small></div><div><Lock size={18} /><b>{total.gated}</b><small>Diminta follow dulu</small></div><div><Send size={18} /><b>{total.link_sent}</b><small>Link terkirim</small></div></div>
+      <p>{total.link_sent ? `${total.link_sent} link terkirim dalam 30 hari terakhir` : "Balas komentar dan DM Instagram secara otomatis"}</p>
       <button className="primary-button" onClick={() => setEdit(blank())}><Plus size={16} /> Automation baru</button>
     </div>
     <div className="ad-layout">
@@ -96,18 +96,19 @@ export function AutoDmPage() {
         {state === "loading" && <p className="x-empty">Memuat…</p>}
         {state === "error" && <p className="x-error">Belum bisa memuat Auto DM. <button className="cx-link" onClick={load}>Coba lagi</button></p>}
         {state === "ready" && !rows.length && <div className="panel cx-empty"><MessageCircle size={30} /><h3>Belum ada automation</h3><p>Contoh: orang komentar <b>PRICELIST</b> di Reels → otomatis dapat DM → wajib follow → link pricelist terkirim.</p><button className="primary-button" onClick={() => setEdit(blank())}><Plus size={16} /> Buat automation pertama</button></div>}
-        {rows.map(r => { const s = stats[r.id] ?? { triggered: 0, dm_sent: 0, gated: 0, link_sent: 0, error: 0 }; return <article key={r.id} className={`panel ad-card ${r.active ? "" : "off"}`}>
-          <div className="ad-card-head"><div><h3>{r.name}</h3><div className="ad-kw">{r.keywords.map(k => <em key={k}>{k}</em>)}<small>{!r.media_ids.length ? "Semua postingan" : r.media_ids.length === 1 && posts[r.media_ids[0]] ? `Khusus “${posts[r.media_ids[0]]}”` : `${r.media_ids.length} postingan tertentu`}</small>{r.require_follow && <small><UserCheck size={12} /> wajib follow</small>}{r.dm_keywords && <small>juga lewat DM</small>}{r.lead && <small>diteruskan ke admin</small>}</div></div>
-            <label className="ad-switch" title={r.active ? "Aktif" : "Nonaktif"}><input type="checkbox" checked={r.active} onChange={() => toggle(r)} /><span /></label></div>
-          <div className="ad-funnel"><span><b>{s.triggered}</b>komentar</span><span><b>{s.dm_sent}</b>DM terkirim</span><span><b>{s.gated}</b>minta follow</span><span><b>{s.link_sent}</b>link terkirim</span>{s.error > 0 && <span className="bad"><b>{s.error}</b>gagal</span>}</div>
-          <div className="ad-actions"><button className="outline-button" onClick={() => setEdit(r)}><Pencil size={14} /> Edit</button><button className="outline-button x-danger" onClick={() => remove(r)}><Trash2 size={14} /></button></div>
+        {rows.map(r => { const s = stats[r.id], where = !r.media_ids.length ? "Semua postingan" : r.media_ids.length === 1 && posts[r.media_ids[0]] ? `“${posts[r.media_ids[0]]}”` : `${r.media_ids.length} postingan`; return <article key={r.id} className={`panel ad-item ${r.active ? "" : "off"}`}>
+          <button className="ad-open" onClick={() => setEdit(r)}><span><b>{r.name}</b>
+            <span className="ad-kw">{r.keywords.slice(0, 3).map(k => <em key={k}>{k}</em>)}{r.keywords.length > 3 && <small title={r.keywords.slice(3).join(", ")}>+{r.keywords.length - 3}</small>}</span>
+            <small>{[where, r.dm_keywords && "DM", r.require_follow && "wajib follow", r.lead && "diteruskan ke admin"].filter(Boolean).join(" · ")}{!!s?.link_sent && <> · <strong>{s.link_sent} link terkirim</strong></>}{!!s?.error && <i> · {s.error} gagal</i>}</small></span><ChevronRight size={18} /></button>
+          <label className="ad-switch" title={r.active ? "Aktif" : "Nonaktif"}><input type="checkbox" aria-label={`Aktifkan ${r.name}`} checked={r.active} onChange={() => toggle(r)} /><span /></label>
         </article>; })}
       </section>
       <aside className="ad-side">{conn && <AdminPanel key={ws} ws={ws} conn={conn} leads={rows.some(r => r.active && r.lead)} onSaved={check} />}<section className="panel ad-setup">
-        <h3><AtSign size={18} /> Koneksi Instagram</h3>
+        {!ready && <h3><AtSign size={18} /> Koneksi Instagram</h3>}
         {!conn && !connErr && <p className="x-empty">Memeriksa…</p>}
         {connErr && <p className="x-error">{connErr}</p>}
-        {conn && <ul className="ad-steps">{steps.map(s => <li key={s.label} className={s.ok ? "ok" : ""}>{s.ok ? <CheckCircle2 size={16} /> : <Circle size={16} />}<span><b>{s.label}</b>{!s.ok && s.hint && <small>{s.hint}</small>}</span></li>)}</ul>}
+        {ready && <p className="ad-okline"><CheckCircle2 size={17} /> <span>Tersambung ke <b>@{conn!.username}</b></span></p>}
+        {conn && !ready && <ul className="ad-steps">{steps.map(s => <li key={s.label} className={s.ok ? "ok" : ""}>{s.ok ? <CheckCircle2 size={16} /> : <Circle size={16} />}<span><b>{s.label}</b>{!s.ok && s.hint && <small>{s.hint}</small>}</span></li>)}</ul>}
         {conn?.username && !ready && <details className="ad-guide" open><summary>Cara menambah izin</summary><ol>
           <li>Buka <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer">developers.facebook.com/apps</a> → aplikasi Anda → <b>Use cases → Customize → API setup with Unified login</b>.</li>
           <li>Di <b>Configure your app</b>, buka konfigurasinya → <b>Edit permissions</b> → tambahkan <b>instagram_manage_comments</b> dan <b>instagram_manage_messages</b>.</li>
@@ -116,8 +117,8 @@ export function AutoDmPage() {
           <li>Kembali ke sini dan klik <b>Periksa lagi</b>.</li>
         </ol></details>}
         {conn?.username && (conn.error || conn.pollError) && <details className="ad-guide"><summary>Pesan dari Instagram</summary><p className="ad-raw">{conn.error || conn.pollError}</p></details>}
-        <div className="ad-conn-act">{conn && !conn.username && <button className="primary-button" onClick={() => navigate("Konten")}>Buka Konten</button>}<button className="outline-button" disabled={checking} onClick={check}><RefreshCw size={14} /> {checking ? "Memeriksa…" : "Periksa lagi"}</button></div>
-        {conn?.username && <details className="ad-guide"><summary>Balasan instan lewat webhook (opsional)</summary>
+        <div className="ad-conn-act">{conn && !conn.username && <button className="primary-button" onClick={() => navigate("Konten")}>Buka Konten</button>}<button className={ready ? "cx-link" : "outline-button"} disabled={checking} onClick={check}><RefreshCw size={14} /> {checking ? "Memeriksa…" : "Periksa lagi"}</button></div>
+        {conn?.username && <details className="ad-guide"><summary>Lanjutan: balasan instan</summary>
           <p>{conn.lastEventAt ? `Aktif. Terakhir menerima kabar dari Meta ${new Date(conn.lastEventAt).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : "Tanpa ini, balasan terkirim paling lambat sekitar 1–2 menit setelah komentar. Dengan webhook, balasan terkirim dalam hitungan detik."}</p>
           <ol>
             <li>Buka <a href={conn.appId ? `https://developers.facebook.com/apps/${conn.appId}/` : "https://developers.facebook.com/apps"} target="_blank" rel="noreferrer">aplikasi Meta Anda</a> → <b>App settings → Basic</b>, salin <b>App secret</b>, lalu simpan di sini.</li>
@@ -131,7 +132,7 @@ export function AutoDmPage() {
         </details>}
       </section></aside>
     </div>
-    {edit && <Editor key={edit.id ?? "new"} value={edit} ws={ws} kind={activeWorkspace(cloud)?.kind === "personal" ? "personal" : "business"} posts={posts} ready={!conn || ready} onChange={setEdit} onSave={save} onClose={() => setEdit(null)} />}
+    {edit && <Editor key={edit.id ?? "new"} value={edit} ws={ws} kind={activeWorkspace(cloud)?.kind === "personal" ? "personal" : "business"} posts={posts} ready={!conn || ready} onChange={setEdit} onSave={save} onClose={() => setEdit(null)} onDelete={edit.id ? () => remove(edit as Row) : undefined} />}
   </div>;
 }
 
@@ -148,12 +149,11 @@ function AdminPanel({ ws, conn, leads, onSaved }: { ws: string; conn: Conn; lead
   };
   return <section className="panel ad-setup ad-admin">
     <h3><Bell size={18} /> Pemberitahuan admin</h3>
-    <label className="cx-f"><span>Nomor WhatsApp admin</span><input value={phone} onChange={e => setPhone(e.target.value)} inputMode="tel" placeholder="0812 3456 7890" /></label>
-    <label className="cx-f ad-check"><input type="checkbox" checked={alert} onChange={e => setAlert(e.target.checked)} /><span>Beri tahu kalau ada DM yang 15 menit belum dibalas</span></label>
-    <p className="cx-hint">Dikirim ke {[phone.trim() && conn.fonnte && "WhatsApp admin", conn.discord && "Discord"].filter(Boolean).join(" dan ") || "… (belum ada tujuan)"}.{!conn.fonnte && phone.trim() ? " WhatsApp butuh token Fonnte di Settings › Integrasi." : ""}{!leads ? " Lead baru dikirim kalau sebuah automation meneruskannya ke admin." : ""}</p>
-    {conn.waSelf && <p className="x-empty">Nomor admin sama dengan nomor pengirim Fonnte. Pesannya masuk ke chat Anda sendiri dan biasanya tidak berbunyi. Andalkan Discord, atau isi nomor lain.</p>}
+    <label className="cx-f"><span>WhatsApp admin</span><input value={phone} onChange={e => setPhone(e.target.value)} inputMode="tel" placeholder="0812 3456 7890" /></label>
+    <label className="cx-f ad-check"><input type="checkbox" checked={alert} onChange={e => setAlert(e.target.checked)} /><span>Ingatkan DM yang 15 menit belum dibalas</span></label>
+    <p className="cx-hint">{conn.waSelf && !dirty ? "WhatsApp ini juga nomor pengirim, jadi pesannya tidak berbunyi. Pakai Discord atau isi nomor lain." : `Dikirim ke ${[typed && conn.fonnte && "WhatsApp", conn.discord && "Discord"].filter(Boolean).join(" dan ") || "… (belum ada tujuan)"}.${!conn.fonnte && typed ? " WhatsApp butuh token Fonnte di Settings › Integrasi." : ""}${!leads ? " Aktifkan “Teruskan ke admin” di salah satu automation untuk menerima lead." : ""}`}</p>
     {err && <p className="x-error" role="alert">{err}</p>}
-    <div className="ad-conn-act"><button className="primary-button" disabled={!dirty || !!busy} onClick={() => call("settings", "Pengaturan admin disimpan.")}>{busy === "settings" ? "Menyimpan…" : "Simpan"}</button><button className="outline-button" disabled={dirty || !!busy || (!conn.discord && !(conn.adminWa && conn.fonnte))} onClick={() => call("test", "Pesan tes terkirim.")}>{busy === "test" ? "Mengirim…" : "Kirim tes"}</button></div>
+    <div className="ad-conn-act">{dirty ? <button className="primary-button" disabled={!!busy} onClick={() => call("settings", "Pengaturan admin disimpan.")}>{busy === "settings" ? "Menyimpan…" : "Simpan"}</button> : (conn.discord || (conn.adminWa && conn.fonnte)) && <button className="outline-button" disabled={!!busy} onClick={() => call("test", "Pesan tes terkirim.")}>{busy === "test" ? "Mengirim…" : "Kirim tes"}</button>}</div>
   </section>;
 }
 
@@ -181,14 +181,14 @@ function PostPicker({ ws, value, titles, onChange }: { ws: string; value: string
   </div>;
 }
 
-function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose }: { value: Partial<Row>; ws: string; kind: "business" | "personal"; posts: Record<string, string>; ready: boolean; onChange: (v: Partial<Row>) => void; onSave: () => void; onClose: () => void }) {
+function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose, onDelete }: { value: Partial<Row>; ws: string; kind: "business" | "personal"; posts: Record<string, string>; ready: boolean; onChange: (v: Partial<Row>) => void; onSave: () => void; onClose: () => void; onDelete?: () => void }) {
   const set = (p: Partial<Row>) => onChange({ ...v, ...p });
   const [kw, setKw] = useState(""), [kept, setKept] = useState<string[]>([]), [docs, setDocs] = useState<Doc[]>([]);
   useEffect(() => { listDocs().then(setDocs); }, []);
   const [only, setOnly] = useState(!v.id || !!v.media_ids?.length); // chosen posts, or every post
-  const scope = (one: boolean) => { if (one === only) return; setOnly(one); if (one) set({ media_ids: kept }); else { setKept(v.media_ids ?? []); set({ media_ids: [] }); } };
+  const scope = (one: boolean) => { if (one === only) return; setOnly(one); if (one) setPicking(true); if (one) set({ media_ids: kept }); else { setKept(v.media_ids ?? []); set({ media_ids: [] }); } };
   const problem = only && !v.media_ids?.length ? "Pilih minimal satu postingan, atau ganti ke “Semua postingan”." : validate(v);
-  const [tried, setTried] = useState(false);
+  const [tried, setTried] = useState(false), [picking, setPicking] = useState(!v.id || !v.media_ids?.length);
   const submit = () => { setTried(true); if (!problem) onSave(); };
   const asks = !!v.choices?.length, picks = v.choices ?? [];
   const setPick = (i: number, p: Partial<Choice>) => set({ choices: picks.map((c, n) => (n === i ? { ...c, ...p } : c)) });
@@ -207,7 +207,8 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose }:
         {!v.id && <div className="cx-f wide"><span>Mulai dari contoh <small>isinya bisa diubah</small></span><div className="cx-chipsel">{DM_TEMPLATES[kind].map(t => <button type="button" key={t.id} className={v.name === t.fields.name ? "active" : ""} onClick={() => { const price = t.id === "pricelist" && docs.find(d => d.kind === "pricelist" && d.level !== "lux"), url = price ? docLink(price.slug) : ""; set({ ...t.fields, link_url: t.fields.link_url || url, choices: (t.fields.choices ?? []).map(c => ({ ...c, link_url: c.link_url || url })) }); }}>{t.label}</button>)}</div></div>}
         <label className="cx-f wide"><span>Nama automation <b>*</b></span><input value={v.name ?? ""} maxLength={80} onChange={e => set({ name: e.target.value })} placeholder="Pricelist foto interior" /></label>
         <div className="cx-f wide"><span>1 · Berlaku di</span><div className="cx-segs two">{([[true, "Postingan tertentu"], [false, "Semua postingan"]] as const).map(([one, l2]) => <button type="button" key={l2} aria-pressed={only === one} className={only === one ? "active" : ""} onClick={() => scope(one)}>{l2}</button>)}</div>
-          {only && <PostPicker ws={ws} value={v.media_ids ?? []} titles={posts} onChange={media_ids => set({ media_ids })} />}</div>
+          {only && !picking && <div className="ad-picked"><b>{v.media_ids?.length} postingan dipilih</b><button type="button" className="outline-button" onClick={() => setPicking(true)}>Ubah</button></div>}
+          {only && picking && <PostPicker ws={ws} value={v.media_ids ?? []} titles={posts} onChange={media_ids => set({ media_ids })} />}</div>
         <div className="cx-f wide"><span>2 · Kata kunci komentar <b>*</b> <small>Enter untuk menambah</small></span>
           <div className="cx-chipsel">{(v.keywords ?? []).map(k => <button type="button" key={k} className="active" onClick={() => set({ keywords: (v.keywords ?? []).filter(x => x !== k) })}>{k} <X size={12} /></button>)}<input value={kw} onChange={e => setKw(e.target.value)} onKeyDown={e => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addKw(); } }} onBlur={addKw} placeholder="PRICELIST, harga, info" aria-label="Tambah kata kunci" /></div></div>
         <div className="cx-f"><span>Cara cocok</span><div className="cx-segs two">{([["contains", "Mengandung kata"], ["exact", "Persis sama"]] as const).map(([m, l2]) => <button type="button" key={m} className={(v.match_mode ?? "contains") === m ? "active" : ""} onClick={() => set({ match_mode: m })}>{l2}</button>)}</div></div>
@@ -251,6 +252,6 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose }:
         </div>
       </aside>
     </div>
-    <div className="cp-modal-actions">{tried && problem && <p className="x-error ad-problem" role="alert">{problem}</p>}<label className="ad-check"><input type="checkbox" checked={v.active ?? true} onChange={e => set({ active: e.target.checked })} /> Aktif</label><button className="outline-button" onClick={onClose}>Batal</button><button className="primary-button" onClick={submit}><Check size={15} /> Simpan</button></div>
+    <div className="cp-modal-actions">{onDelete && <button className="outline-button x-danger ad-del" onClick={onDelete} aria-label="Hapus automation" title="Hapus automation"><Trash2 size={15} /></button>}{tried && problem && <p className="x-error ad-problem" role="alert">{problem}</p>}<label className="ad-check"><input type="checkbox" checked={v.active ?? true} onChange={e => set({ active: e.target.checked })} /> Aktif</label><button className="outline-button" onClick={onClose}>Batal</button><button className="primary-button" onClick={submit}><Check size={15} /> Simpan</button></div>
   </div></div>;
 }
