@@ -4,9 +4,11 @@
 // "Asli" keeps its size and shape; an Instagram ratio only crops (never enlarges). AI Magic uses the
 // workspace's Claude key on the server (creator-api), so no key lives in the browser.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Download, Eye, EyeOff, ImagePlus, Loader2, Redo2, RefreshCw, Send, Sparkles, Undo2 } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Download, Eye, EyeOff, ImagePlus, Loader2, Redo2, RefreshCw, Send, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { askAIDocs, AiSetupError } from "./lib/ai";
-import { notify } from "./modules";
+import { notify, useCloud } from "./modules";
+import { confirmDialog } from "./lib/confirm";
+import { listFeed, photoOf, removeFeed, saveFeed, type FeedItem } from "./lib/feedhistory";
 import { sendToKonten } from "./konten";
 import { fitsFeed } from "../supabase/functions/ig-publish/publish";
 import { STOCK, stockUrl } from "./lib/photos";
@@ -14,7 +16,7 @@ import "./lib/feedtpl"; // registers the Hospitality and Luxury templates
 import { templateFonts } from "./lib/feedtpl";
 import { applyPreset, applyTemplate, TEMPLATES, type Template, BASE_WEIGHT, cropRect, cssFont, DEFAULT_DESIGN, drawFeed, FONTS, fontUrl, normalizeDesign, outputSize, placeAt, positionPreset, PRESETS, snap, type Align, type Divider, type ElStyle, type FeedDesign, type Field, type Ratio } from "./lib/feedtext";
 
-type Photo = { url: string; name: string; img: HTMLImageElement; w: number; h: number };
+type Photo = { url: string; blob: Blob; name: string; img: HTMLImageElement; w: number; h: number };
 type Idea = { headline: string; body: string; tagline: string };
 const DRAFT_KEY = "forior-feed-draft";
 const LIMIT: Record<Field, number> = { headline: 60, body: 120, tagline: 40, handle: 30 };
@@ -27,8 +29,9 @@ const ALIGNS: [Align, typeof AlignLeft, string][] = [["left", AlignLeft, "kiri"]
 const POS = ["top-left", "top", "top-right", "middle-left", "middle", "middle-right", "bottom-left", "bottom", "bottom-right"];
 const POS_LABEL = ["Kiri atas", "Atas", "Kanan atas", "Kiri tengah", "Tengah", "Kanan tengah", "Kiri bawah", "Bawah", "Kanan bawah"];
 
-function loadImage(url: string, name: string): Promise<Photo> {
-  return new Promise((res, rej) => { const img = new Image(); img.decoding = "async"; img.onload = () => res({ url, name, img, w: img.naturalWidth, h: img.naturalHeight }); img.onerror = () => rej(new Error("Foto tidak bisa dibuka.")); img.src = url; });
+function loadImage(blob: Blob, name: string): Promise<Photo> {
+  const url = URL.createObjectURL(blob);
+  return new Promise((res, rej) => { const img = new Image(); img.decoding = "async"; img.onload = () => res({ url, blob, name, img, w: img.naturalWidth, h: img.naturalHeight }); img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Foto tidak bisa dibuka.")); }; img.src = url; });
 }
 
 /** A ≤1024 px JPEG of the crop, for AI Magic (cheap to send, enough to read the mood). */
@@ -91,7 +94,27 @@ function TemplateThumb({ t, d, src, active, onPick, tick }: { t: Template; d: Fe
   return <button type="button" className={`fc-tpl${active ? " on" : ""}`} aria-pressed={active} onClick={onPick}><canvas ref={ref} /><span>{t.name}</span></button>;
 }
 
+/** Shape of the empty photo area for each ratio ("Asli" follows the photo, so a common landscape stands in). */
+const BLANK: Record<Ratio, string> = { asli: "3 / 2", "4:5": "4 / 5", "1:1": "1 / 1", "3:4": "3 / 4", "9:16": "9 / 16" };
+/** Stands in for the photo in the template previews until one is picked. */
+function blankPhoto() {
+  const c = document.createElement("canvas"); c.width = 480; c.height = 320;
+  const x = c.getContext("2d")!, g = x.createLinearGradient(0, 0, 480, 320); g.addColorStop(0, "#8d80a8"); g.addColorStop(1, "#3b2f57"); x.fillStyle = g; x.fillRect(0, 0, 480, 320); return c;
+}
+
+function HistoryItem({ item, active, onOpen, onRemove }: { item: FeedItem; active: boolean; onOpen: () => void; onRemove: () => void }) {
+  const [src, setSrc] = useState("");
+  useEffect(() => { const u = URL.createObjectURL(item.thumb); setSrc(u); return () => URL.revokeObjectURL(u); }, [item.thumb]);
+  const title = item.design.headline.replace(/\s+/g, " ").trim() || item.name;
+  return <div className={`fc-past-item${active ? " on" : ""}`}>
+    <button type="button" onClick={onOpen} aria-label={`Buka ${title}`} aria-current={active}>{src && <img src={src} alt="" />}<b>{title}</b><small>{active ? "Sedang dibuka" : new Date(item.at).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}{item.sent ? " · di Konten" : ""}</small></button>
+    <button type="button" className="fc-past-x" onClick={onRemove} aria-label={`Hapus ${title}`}><Trash2 size={14} /></button>
+  </div>;
+}
+
 export function FeedCreatorPage() {
+  const [cloud] = useCloud();
+  const ws = cloud.workspaceId ?? "local";
   const [d, setD] = useState<FeedDesign>(DEFAULT_DESIGN);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [tab, setTab] = useState<"konten" | "desain">("konten");
@@ -144,7 +167,7 @@ export function FeedCreatorPage() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const thumbSrc = useMemo(() => {
-    if (!photo) return null; const s = Math.min(1, 520 / Math.max(photo.w, photo.h)), c = document.createElement("canvas");
+    if (!photo) return typeof document === "undefined" ? null : blankPhoto(); const s = Math.min(1, 520 / Math.max(photo.w, photo.h)), c = document.createElement("canvas");
     c.width = Math.round(photo.w * s); c.height = Math.round(photo.h * s); c.getContext("2d")!.drawImage(photo.img, 0, 0, c.width, c.height); return c;
   }, [photo]);
   useEffect(() => {
@@ -168,12 +191,55 @@ export function FeedCreatorPage() {
     drawFeed(preview.current, photo.img, photo.w, photo.h, d, Math.round(cw * dpr), Math.round(ch * dpr));
   });
 
+  // History: the open design is saved by itself shortly after each change, and right away when leaving the page.
+  const [past, setPast] = useState<FeedItem[]>([]);
+  const entry = useRef<{ id: string; ws: string; key: string; stored: boolean; sent: boolean } | null>(null);
+  const full = useRef(false);
+  const space = useRef(ws); space.current = ws;
+  const refresh = () => { const w = space.current; return listFeed(w).then(l => { if (w === space.current) setPast(l); }, () => {}); }; // private window without storage: no history, the editor still works
+  useEffect(() => { setPast([]); refresh(); }, [ws]); // eslint-disable-line react-hooks/exhaustive-deps
+  const remember = async (force = false) => {
+    const e = entry.current, design = cur.current, key = JSON.stringify(design);
+    if (!e || !photo || !thumbSrc || (!force && e.key === key)) return;
+    e.key = key;
+    const { sw, sh } = cropRect(thumbSrc.width, thumbSrc.height, design.ratio, design.cropX, design.cropY), c = document.createElement("canvas");
+    drawFeed(c, thumbSrc, thumbSrc.width, thumbSrc.height, design, 320, Math.round(320 * sh / sw));
+    const thumb = await new Promise<Blob | null>(r => c.toBlob(r, "image/jpeg", 0.82));
+    if (!thumb) return;
+    try { await saveFeed({ id: e.id, ws: e.ws, name: photo.name, design, at: Date.now(), thumb, sent: e.sent }, e.stored ? undefined : photo.blob); e.stored = true; await refresh(); }
+    catch { if (!full.current) { full.current = true; notify("Histori tidak bisa disimpan: ruang penyimpanan browser penuh. Hapus beberapa histori lama."); } }
+  };
+  const latest = useRef(remember); latest.current = remember;
+  useEffect(() => { if (!photo) return; const t = setTimeout(() => latest.current(), 1200); return () => clearTimeout(t); }, [photo, d]);
+  useEffect(() => () => { latest.current(); }, []);
+
+  const start = async (blob: Blob, name: string) => {
+    try { const p = await loadImage(blob, name); await latest.current(); entry.current = { id: crypto.randomUUID(), ws, key: "", stored: false, sent: false }; setPhoto(p); setIdeas(null); } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
+  };
   const pick = async (f: File | undefined) => {
     if (!f) return;
     if (!f.type.startsWith("image/")) return notify("Pilih file foto (JPG, PNG, WebP).");
-    try { setPhoto(await loadImage(URL.createObjectURL(f), f.name.replace(/\.[^.]+$/, ""))); setIdeas(null); } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
+    await start(f, f.name.replace(/\.[^.]+$/, ""));
   };
-  const sample = async () => { const s = STOCK[2]; try { setPhoto(await loadImage(stockUrl(s.file), s.file.replace(/\.[^.]+$/, ""))); } catch (e) { notify(e instanceof Error ? e.message : String(e)); } };
+  const sample = async () => { const s = STOCK[2]; const r = await fetch(stockUrl(s.file)).catch(() => null); if (!r?.ok) return notify("Foto contoh tidak bisa dibuka."); await start(await r.blob(), s.file.replace(/\.[^.]+$/, "")); };
+  const reopen = async (i: FeedItem) => {
+    if (entry.current?.id === i.id) return;
+    try {
+      const blob = await photoOf(i.id); if (!blob) throw new Error("Foto untuk desain ini sudah tidak ada di perangkat ini.");
+      const p = await loadImage(blob, i.name), design = normalizeDesign(i.design);
+      await latest.current();
+      entry.current = { id: i.id, ws: i.ws, key: JSON.stringify(design), stored: true, sent: !!i.sent };
+      hist.current = { past: [], future: [], last: 0 };
+      setD(design); setTset(TEMPLATES.find(t => t.id === design.template)?.set ?? ""); setIdeas(null); setPhoto(p);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
+  };
+  const forget = async (i: FeedItem) => {
+    if (!await confirmDialog("Hapus desain ini dari histori? Yang sudah dikirim ke Konten tidak ikut terhapus.")) return;
+    if (entry.current?.id === i.id) { entry.current = null; setPhoto(null); setIdeas(null); }
+    try { await removeFeed(i.id); full.current = false; } catch { notify("Belum bisa dihapus. Coba lagi."); }
+    refresh();
+  };
 
   const runAI = async () => {
     if (!photo) return;
@@ -222,6 +288,7 @@ export function FeedCreatorPage() {
       c.width = c.height = 0;
       if (!blob) throw new Error("Browser gagal membuat file. Coba foto lebih kecil.");
       await sendToKonten(blob, d.headline.trim() || photo.name);
+      if (entry.current) { entry.current.sent = true; await latest.current(true); }
     } catch (e) { notify(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
   };
 
@@ -243,20 +310,6 @@ export function FeedCreatorPage() {
   void fontTick; // re-render (and so redraw) once fonts load
 
   const fileInput = <input ref={file} type="file" accept="image/*" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = ""; }} />;
-  if (!photo) return <div className="module-page fc-page">
-    <div className="fc-head"><p>Tambahkan teks ke foto untuk Instagram tanpa mengubah bentuk dan kualitas foto asli.</p></div>
-    <section className="panel fc-empty">
-      <span className="fc-empty-ic"><ImagePlus size={26} /></span>
-      <h3>Pilih foto</h3>
-      <p>Foto diproses di perangkat ini dan baru diunggah kalau Anda menekan “Kirim ke Konten”. Hasil disimpan di resolusi asli; rasio Instagram hanya memotong, tidak memperbesar.</p>
-      <div className="fc-empty-actions">
-        <button className="primary-button" onClick={() => file.current?.click()}><ImagePlus size={15} /> Pilih dari perangkat</button>
-        <button className="outline-button" onClick={sample}>Coba dengan foto contoh</button>
-      </div>
-      {fileInput}
-    </section>
-  </div>;
-
   const field = (f: Field, multi = false) => <div className="fc-field" key={f}>
     <div className="fc-label"><label htmlFor={`fc-${f}`}>{LABEL[f]}</label><span>{d[f].length} / {LIMIT[f]}</span>
       <button type="button" className="fc-eye" aria-label={d.show[f] ? `Sembunyikan ${LABEL[f]}` : `Tampilkan ${LABEL[f]}`} aria-pressed={!d.show[f]} onClick={() => set({ show: { ...d.show, [f]: !d.show[f] } })}>{d.show[f] ? <Eye size={15} /> : <EyeOff size={15} />}</button></div>
@@ -291,9 +344,14 @@ export function FeedCreatorPage() {
   return <div className="module-page fc-page">
     <div className="fc-head">
       <p>Satu foto · teks digambar di resolusi asli</p>
-      <button className="outline-button" onClick={() => file.current?.click()}><RefreshCw size={14} /> Ganti foto</button>
+      {photo && <button className="outline-button" onClick={() => file.current?.click()}><RefreshCw size={14} /> Ganti foto</button>}
       {fileInput}
     </div>
+
+    {past.length > 0 && <section className="panel fc-past" aria-label="Histori desain">
+      <div className="fc-past-head"><b>Histori</b><span>{past.length} desain tersimpan otomatis di browser ini</span></div>
+      <div className="fc-past-list">{past.map(i => <HistoryItem key={i.id} item={i} active={!!photo && entry.current?.id === i.id} onOpen={() => reopen(i)} onRemove={() => forget(i)} />)}</div>
+    </section>}
 
     <div className="fc-grid">
       <section className="panel fc-stage">
@@ -304,17 +362,21 @@ export function FeedCreatorPage() {
             <button className="icon-button" aria-label="Ulangi (Ctrl+Shift+Z)" title="Ulangi (Ctrl+Shift+Z)" onClick={redo} disabled={!hist.current.future.length}><Redo2 size={16} /></button>
           </div>
         </div>
-        <div className="fc-canvas-box" ref={box} style={crop ? { aspectRatio: `${crop.sw} / ${crop.sh}` } : undefined}>
-          <canvas ref={preview} className="fc-canvas" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Pratinjau. Seret untuk memindahkan teks." />
+        <div className="fc-canvas-box" ref={box} style={{ aspectRatio: crop ? `${crop.sw} / ${crop.sh}` : BLANK[d.ratio] }} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); pick(e.dataTransfer.files[0]); }}>
+          {!photo ? <div className="fc-blank">
+            <span className="fc-empty-ic"><ImagePlus size={26} /></span><h3>Belum ada foto</h3>
+            <div className="fc-empty-actions"><button className="primary-button" onClick={() => file.current?.click()}><ImagePlus size={15} /> Pilih foto</button><button className="outline-button" onClick={sample}>Foto contoh</button></div>
+            <p>Foto baru diunggah kalau Anda menekan “Kirim ke Konten”.</p>
+          </div> : <canvas ref={preview} className="fc-canvas" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Pratinjau. Seret untuk memindahkan teks." />}
           {guide && <i className="fc-guide" aria-hidden="true" />}
         </div>
         {cropAxis && slider(cropAxis === "x" ? "Geser foto ↔" : "Geser foto ↕", Math.round((cropAxis === "x" ? d.cropX : d.cropY) * 100), 0, 100, v => set(cropAxis === "x" ? { cropX: v / 100 } : { cropY: v / 100 }), "%")}
         <div className="fc-save">
           {out && <p className="fc-out"><b>{out.w.toLocaleString("id-ID")} × {out.h.toLocaleString("id-ID")} px</b> · {out.reduced ? "diperkecil karena batas browser HP" : d.ratio === "asli" ? "ukuran & bentuk asli" : "dipotong, tidak diperbesar"}</p>}
           <div className="fc-seg fc-format" role="group" aria-label="Format">{(["jpg", "png"] as const).map(x => <button key={x} aria-pressed={format === x} title={x === "jpg" ? "JPG kualitas 95%" : "PNG tanpa kompresi (file besar)"} className={format === x ? "on" : ""} onClick={() => setFormat(x)}>{x.toUpperCase()}</button>)}</div>
-          <button className="outline-button fc-save-btn" onClick={save} disabled={!!busy}>{busy === "save" ? <Loader2 size={15} className="lg-spin" /> : <Download size={15} />} Simpan HD</button>
+          <button className="outline-button fc-save-btn" onClick={save} disabled={!!busy || !photo}>{busy === "save" ? <Loader2 size={15} className="lg-spin" /> : <Download size={15} />} Simpan HD</button>
           <button className="primary-button fc-save-btn" onClick={send} disabled={!!busy || !postable}>{busy === "send" ? <Loader2 size={15} className="lg-spin" /> : <Send size={15} />} {busy === "send" ? "Mengirim…" : "Kirim ke Konten"}</button>
-          {!postable && <p className="fc-out">Posting otomatis butuh rasio Feed 4:5, 1:1, atau landscape.</p>}
+          {photo && !postable && <p className="fc-out">Posting otomatis butuh rasio Feed 4:5, 1:1, atau landscape.</p>}
         </div>
       </section>
 
@@ -325,7 +387,7 @@ export function FeedCreatorPage() {
           <div className="fc-ai">
             <Sparkles size={18} />
             <div><b>AI Magic</b><span>{ideas?.mood ? `Suasana: ${ideas.mood}` : "Baca foto, usulkan teks, gaya, dan posisi."}</span></div>
-            <button className="outline-button" onClick={runAI} disabled={busy === "ai"}>{busy === "ai" ? <Loader2 size={14} className="lg-spin" /> : <Sparkles size={14} />} {ideas ? "Ulangi" : "Buat teks"}</button>
+            <button className="outline-button" onClick={runAI} disabled={!photo || busy === "ai"}>{busy === "ai" ? <Loader2 size={14} className="lg-spin" /> : <Sparkles size={14} />} {ideas ? "Ulangi" : "Buat teks"}</button>
           </div>
           {ideas && <div className="fc-ideas">{ideas.list.map((it, i) => <button key={i} className={d.headline === it.headline ? "on" : ""} onClick={() => set(it)}><b>{it.headline.replace("\n", " / ")}</b><span>{it.body}</span></button>)}</div>}
           <div className="fc-sub">Template</div>

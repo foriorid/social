@@ -2,8 +2,8 @@
 
 // Konten: the short way from idea to Instagram. One card = title, files, caption, time. Ide → Terjadwal → Tayang.
 // The `ig-publish` Edge Function posts what is due; this page only writes rows and uploads files.
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, AtSign, CalendarClock, Check, ExternalLink, Film, ImageIcon, Images, Lightbulb, Loader2, MessageCircle, Plus, Send, Trash2, Unplug, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, AtSign, CalendarClock, Check, ChevronLeft, ChevronRight, ExternalLink, Film, ImageIcon, Images, Lightbulb, Loader2, Maximize2, MessageCircle, Plus, Send, Trash2, Unplug, Upload, X } from "lucide-react";
 import { confirmDialog } from "./lib/confirm";
 import { SUPABASE_URL, activeWorkspace, readCloud, supabase } from "./lib/cloud";
 import { navigate, useDetail } from "./lib/hashnav";
@@ -62,6 +62,24 @@ export async function sendToKonten(jpeg: Blob, title: string) {
   navigate("Konten", data.id);
 }
 
+type View = { title: string; items: { url: string; video: boolean }[]; index: number };
+/** Full-size look at a post's files, uncropped: arrows, swipe or keyboard to move, Esc or a tap outside to close. */
+function Lightbox({ view, onChange }: { view: View; onChange: (v: View | null) => void }) {
+  const { items, index } = view, i = items[index], many = items.length > 1, x = useRef<number | null>(null);
+  const go = (d: number) => { if (many) onChange({ ...view, index: (index + d + items.length) % items.length }); };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onChange(null); if (e.key === "ArrowRight") go(1); if (e.key === "ArrowLeft") go(-1); };
+    document.addEventListener("keydown", key); return () => document.removeEventListener("keydown", key);
+  });
+  return <div className="gv-lb kt-lb" role="dialog" aria-modal="true" aria-label={`Pratinjau ${view.title}`} onClick={() => onChange(null)}>
+    <div className="gv-lb-top" onClick={e => e.stopPropagation()}><span>{view.title || "Pratinjau"}{many && <small> · {index + 1}/{items.length}</small>}</span><button autoFocus onClick={() => onChange(null)} aria-label="Tutup pratinjau"><X size={20} /></button></div>
+    <div className="gv-lb-stage" onTouchStart={e => { x.current = e.touches[0].clientX; }} onTouchEnd={e => { const dx = e.changedTouches[0].clientX - (x.current ?? 0); if (Math.abs(dx) > 45) go(dx < 0 ? 1 : -1); }}>
+      {i.video ? <video key={i.url} src={i.url} controls autoPlay playsInline onClick={e => e.stopPropagation()} /> : <img key={i.url} src={i.url} alt={`File ${index + 1}`} onClick={e => e.stopPropagation()} />}
+      {many && <><button className="gv-lb-nav" onClick={e => { e.stopPropagation(); go(-1); }} aria-label="Sebelumnya"><ChevronLeft size={24} /></button><button className="gv-lb-nav right" onClick={e => { e.stopPropagation(); go(1); }} aria-label="Berikutnya"><ChevronRight size={24} /></button></>}
+    </div>
+  </div>;
+}
+
 export function KontenPage() {
   const [cloud] = useCloud();
   const ws = cloud.workspaceId ?? "", role = activeWorkspace(cloud)?.role ?? "editor", canPost = role !== "editor";
@@ -70,6 +88,7 @@ export function KontenPage() {
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>("draft");
   const [edit, setEdit] = useState<Edit | null>(null);
+  const [view, setView] = useState<View | null>(null);
   const [linked, setLinked] = useState<string | null>(null); // "#/konten/<id>": the card another page just made
   const [target] = useDetail("Konten");
   const [dm, setDm] = useState<Set<string>>(new Set()); // Instagram media that already have an Auto DM
@@ -119,9 +138,11 @@ export function KontenPage() {
           <b>{p.title}</b>
           <small>{p.status === "draft" ? missing(p) : p.status === "published" ? `Tayang ${when(p.published_at)}` : p.status === "processing" || p.status === "publishing" ? <><Loader2 size={13} className="kt-spin" /> Sedang diposting…</> : p.status === "failed" ? "Gagal tayang" : when(p.publish_at)}</small>
         </button>
+        {p.media.length > 0 && !p.media_deleted && <button className="kt-zoom" onClick={() => setView({ title: p.title, index: 0, items: p.media.map(m => ({ url: urlOf(m), video: isVideo(m) })) })} aria-label={`Perbesar ${p.title}`} title="Perbesar"><Maximize2 size={16} /></button>}
         {p.status === "failed" && <p className="x-error"><AlertTriangle size={14} /> {p.error}</p>}
         <div className="kt-act">{p.permalink && <a className="outline-button" href={p.permalink} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Lihat di Instagram</a>}{role === "owner" && p.ig_media_id && <button className={`outline-button kt-dm ${dm.has(p.ig_media_id) ? "on" : ""}`} onClick={() => navigate("Auto DM", p.ig_media_id)}><MessageCircle size={14} /> {dm.has(p.ig_media_id) ? "Auto DM aktif" : "Pasang Auto DM"}</button>}{(editable || (canPost && p.status === "published")) && <button className="outline-button x-danger" onClick={() => remove(p)} aria-label={`Hapus ${p.title}`}><Trash2 size={14} /></button>}</div>
       </article>; })}</div>
+    {view && <Lightbox view={view} onChange={setView} />}
     {edit && <Editor value={edit} ws={ws} canPost={canPost} account={account ?? null} onClose={() => setEdit(null)} onSaved={t => { setEdit(null); setTab(t); load(); }} />}
   </div>;
 }
@@ -158,7 +179,7 @@ function Connection({ account, owner, onChange }: { account: Account | null | un
 }
 
 function Editor({ value, ws, canPost, account, onClose, onSaved }: { value: Edit; ws: string; canPost: boolean; account: Account | null; onClose: () => void; onSaved: (t: Tab) => void }) {
-  const [v, setV] = useState(value), [busy, setBusy] = useState(""), [err, setErr] = useState("");
+  const [v, setV] = useState(value), [busy, setBusy] = useState(""), [err, setErr] = useState(""), [view, setView] = useState<View | null>(null);
   const set = (p: Partial<Edit>) => { setV(o => ({ ...o, ...p })); setErr(""); };
   const add = (files: FileList | null) => {
     const list = [...(files ?? [])]; if (!list.length) return;
@@ -190,14 +211,14 @@ function Editor({ value, ws, canPost, account, onClose, onSaved }: { value: Edit
       onSaved(to);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setBusy(""); }
   };
-  return <div className="modal-backdrop" onClick={busy ? undefined : onClose}><div className="quick-modal cp-modal" role="dialog" aria-label="Konten" onClick={e => e.stopPropagation()}>
+  return <>{view && <Lightbox view={view} onChange={setView} />}<div className="modal-backdrop" onClick={busy ? undefined : onClose}><div className="quick-modal cp-modal" role="dialog" aria-label="Konten" onClick={e => e.stopPropagation()}>
     <button className="modal-close" onClick={onClose} disabled={!!busy} aria-label="Tutup"><X size={18} /></button>
     <div className="cp-modal-head"><span className="modal-icon"><Send size={21} /></span><div><h2>{v.id ? "Edit konten" : "Konten baru"}</h2><p>Judul saja sudah cukup untuk menyimpan ide.</p></div></div>
     <div className="kt-form">
       <label className="cx-f wide"><span>Judul</span><input value={v.title} maxLength={120} onChange={e => set({ title: e.target.value })} placeholder="Reels panduan tamu" /></label>
       <div className="cx-f wide"><span>File <small>1 gambar = feed, 2–10 gambar = carousel, 1 video MP4 = reels</small></span>
         <div className="kt-files" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); add(e.dataTransfer.files); }}>
-          {v.items.map((i, n) => <figure key={i.key}>{i.video ? <video src={i.url} muted playsInline controls /> : <img src={i.url} alt={`Slide ${n + 1}`} />}<button type="button" onClick={() => set({ items: v.items.filter(x => x.key !== i.key) })} aria-label={`Hapus file ${n + 1}`}><X size={13} /></button>
+          {v.items.map((i, n) => <figure key={i.key}>{i.video ? <video src={i.url} muted playsInline controls /> : <button type="button" className="kt-view" title="Perbesar" aria-label={`Perbesar gambar ${n + 1}`} onClick={() => setView({ title: v.title, index: n, items: v.items })}><img src={i.url} alt={`Slide ${n + 1}`} /></button>}<button type="button" onClick={() => set({ items: v.items.filter(x => x.key !== i.key) })} aria-label={`Hapus file ${n + 1}`}><X size={13} /></button>
             {v.items.length > 1 && <figcaption><button type="button" disabled={!n} onClick={() => move(n, -1)} aria-label="Geser ke kiri">‹</button>{n + 1}<button type="button" disabled={n === v.items.length - 1} onClick={() => move(n, 1)} aria-label="Geser ke kanan">›</button></figcaption>}</figure>)}
           <label className="kt-add"><Upload size={18} /><span>Tambah file</span><input type="file" multiple accept="image/*,video/mp4" onChange={e => { add(e.target.files); e.target.value = ""; }} /></label>
         </div></div>
@@ -211,5 +232,5 @@ function Editor({ value, ws, canPost, account, onClose, onSaved }: { value: Edit
       {canPost && <button className="outline-button" disabled={!!busy || !account} onClick={() => save("scheduled", true)}>Posting sekarang</button>}
       {canPost && <button className="primary-button" disabled={!!busy || !account} onClick={() => save("scheduled")}><CalendarClock size={15} /> {busy === "scheduled" ? "Mengunggah…" : "Jadwalkan"}</button>}
     </div>
-  </div></div>;
+  </div></div></>;
 }
