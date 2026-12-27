@@ -38,13 +38,13 @@ import type { Quote } from "./lib/quote";
 import { BusinessDashboard, PhotoPlannerPage } from "./business";
 import { CalendarPage } from "./schedule";
 import { SettingsPage } from "./settings";
-import { QuotePage } from "./quote";
+import { QuotePage, type QuoteMode } from "./quote";
 import { greeting } from "./lib/dashboard";
 
 type Platform = "All channels" | "Instagram" | "TikTok" | "YouTube";
 type Range = "Last 7 Days" | "Last 30 Days" | "Last 90 Days";
 
-type NavItem = { name: string; icon: typeof Home; label?: string; child?: boolean; soon?: boolean; fresh?: boolean };
+type NavItem = { name: string; icon: typeof Home; label?: string; soon?: boolean; fresh?: boolean };
 /** Menu per workspace: the personal brand gets social tools; FORIOR puts its client work, in workflow order, under Dashboard. */
 function navGroupsFor(kind: "personal" | "business" | undefined, role?: string): { label: string; items: NavItem[]; flat?: boolean }[] {
   // Make → produce → store first; insight and automation after. Research and Analytics share one "Insight" page.
@@ -56,14 +56,14 @@ function navGroupsFor(kind: "personal" | "business" | undefined, role?: string):
     // Sends DMs in the brand's name, so only the owner sees it.
     ...(role === "owner" ? [{ name: "Auto DM", icon: MessageCircle }] : []),
     // "Segera": only the workspace owner can open these, for testing.
-    { name: "Production Studio", icon: Clapperboard, soon: true },
+    { name: "Production Studio", icon: Clapperboard, label: "Studio", soon: true },
     { name: "Research & Insight", icon: Compass, label: "Insight", soon: true },
     { name: "AI Agent Team", icon: Sparkles, soon: true }
   ];
   if (kind === "business") return [
-    // Workflow order: lead → quotation (Photo Planner sits under it) → shoot → project.
+    // Workflow order: lead → quotation (Photo Planner is a tab in it; editors have no Penawaran, so they get it here) → shoot → project.
     { label: "WORKSPACE", flat: true, items: [{ name: "Dashboard", icon: Home }, { name: "Inbox & Leads", icon: MessageCircle, label: "Leads & Klien" },
-      ...(role === "editor" ? [{ name: "Photo Planner", icon: ClipboardList }] : [{ name: "Penawaran", icon: FileText }, { name: "Photo Planner", icon: ClipboardList, child: true }]),
+      ...(role === "editor" ? [{ name: "Photo Planner", icon: ClipboardList }] : [{ name: "Penawaran", icon: FileText }]),
       { name: "Calendar", icon: CalendarClock, label: "Jadwal Shoot" }, { name: "Photo Delivery", icon: Images, label: "Projects" }] },
     { label: "SOSMED", items: sosmed }
   ];
@@ -302,6 +302,8 @@ function AppShell() {
   const isBiz = ws?.kind === "business";
   const navItems = navGroupsFor(ws?.kind, ws?.role).flatMap(g => g.items);
   // The page comes from the URL hash, so refresh and the back gesture keep the user where they were.
+  const plannerTab = route.slug === slugOf("Photo Planner") && navItems.some(i => i.name === "Penawaran");
+  useEffect(() => { if (plannerTab) { writeStored<QuoteMode>("quoteMode", "planner", "builder"); navigate("Penawaran", null, true); } }, [plannerTab]); // old links and the "+" sheet
   const activeNav = [...navItems.map(i => i.name), "Analytics", "Automation", "Settings"].find(n => slugOf(n) === route.slug) ?? "Dashboard";
   const setActiveNav = (nav: string) => navigate(nav);
   const openGallery = (id: string) => navigate("Photo Delivery", id);
@@ -407,8 +409,8 @@ function AppShell() {
           {navGroupsFor(ws?.kind, ws?.role).map((group) => {
             const open = navOpen === group.label;
             const renderItem = (item: NavItem) => { const Icon = item.icon; return (
-              <button key={item.name} disabled={item.soon && !isOwner} title={item.soon && !isOwner ? "Segera hadir" : undefined} className={`nav-item${item.child ? " child" : ""} ${activeNav === item.name || (item.name === "Research & Insight" && activeNav === "Analytics") ? "active" : ""}`} onClick={() => { setActiveNav(item.name); setMobileNav(false); }}>
-                <Icon size={item.child ? 16 : 18} strokeWidth={1.8} /><span>{item.label ?? item.name}</span>{item.soon && <em className="nav-soon">Segera</em>}{item.fresh && <em className="nav-soon nav-new">Baru</em>}
+              <button key={item.name} disabled={item.soon && !isOwner} title={item.soon && !isOwner ? "Segera hadir" : undefined} className={`nav-item ${activeNav === item.name || (item.name === "Research & Insight" && activeNav === "Analytics") ? "active" : ""}`} onClick={() => { setActiveNav(item.name); setMobileNav(false); }}>
+                <Icon size={18} strokeWidth={1.8} /><span>{item.label ?? item.name}</span>{item.soon && <em className="nav-soon">Segera</em>}{item.fresh && <em className="nav-soon nav-new">Baru</em>}
               </button>
             ); };
             // Single-item groups (Dashboard) stay as a plain item; multi-item groups collapse.
