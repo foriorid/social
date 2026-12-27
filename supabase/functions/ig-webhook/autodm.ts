@@ -40,7 +40,7 @@ const PREFIX = "FORIOR_LINK:";
 export const payloadFor = (id: string) => PREFIX + id;
 export const automationOf = (payload: string) => (payload.startsWith(PREFIX) ? payload.slice(PREFIX.length) : null);
 /** Typed replies that mean "send me the link" (fallback when buttons are not shown). */
-export const wantsLink = (a: Automation, text: string) => { const t = norm(text); return ["link", "kirim link", "mau", "sudah", "sudah follow", "done", norm(a.button_label), norm(a.follow_button)].filter(Boolean).includes(t); };
+export const wantsLink = (a: Automation, text: string) => { const t = norm(text); return ["link", "kirim link", "mau", "sudah", "sudah follow", "done", norm(title(a.button_label, "Kirim link")), norm(title(a.follow_button, "Sudah follow"))].filter(Boolean).includes(t); };
 
 const title = (v: string, d: string) => (v.trim() || d).slice(0, 20); // Instagram cuts button titles at 20 chars
 const fill = (v: string, name: string) => v.replace(/\{nama\}|\{name\}|\{username\}/gi, name ? `@${name}` : "kak").trim();
@@ -73,9 +73,10 @@ export function parseWebhook(body: unknown): WebhookEvent[] {
     const igId = String(e.id ?? "");
     for (const c of (Array.isArray(e.changes) ? e.changes : []) as { field?: string; value?: Record<string, unknown> }[]) {
       const v = c.value ?? {};
-      if (c.field !== "comments" || !v.id) continue;
+      const commentId = v.comment_id ?? v.id; // Unified login sends comment_id, Instagram login sends id
+      if (c.field !== "comments" || !commentId) continue;
       const from = (v.from ?? {}) as { id?: string; username?: string }, media = (v.media ?? {}) as { id?: string };
-      out.push({ kind: "comment", igId, commentId: String(v.id), text: String(v.text ?? ""), fromId: String(from.id ?? ""), fromUsername: String(from.username ?? ""), mediaId: String(media.id ?? "") });
+      out.push({ kind: "comment", igId, commentId: String(commentId), text: String(v.text ?? ""), fromId: String(from.id ?? ""), fromUsername: String(from.username ?? ""), mediaId: String(media.id ?? "") });
     }
     for (const m of (Array.isArray(e.messaging) ? e.messaging : []) as Record<string, any>[]) {
       const sender = String(m.sender?.id ?? "");
@@ -98,3 +99,36 @@ export async function signatureOk(raw: string, header: string | null, appSecret:
   let diff = 0; for (let i = 0; i < hex.length; i++) diff |= hex.charCodeAt(i) ^ got.charCodeAt(i);
   return diff === 0;
 }
+
+/* ---------- Checking by ourselves (every minute), for accounts whose webhook is not set up ---------- */
+type Obj = Record<string, any>;
+const list = (v: unknown): Obj[] => (Array.isArray((v as Obj)?.data) ? (v as Obj).data : []);
+
+/** From when to look: a little before the last check, or just now when the last one is long ago (so switching on never answers old comments). */
+export function pollSince(last: Date | null, now: Date): Date {
+  const age = last ? now.getTime() - last.getTime() : Infinity;
+  return new Date(age <= 15 * 60_000 ? last!.getTime() - 2 * 60_000 : now.getTime() - 2 * 60_000);
+}
+
+/** New comments by others in `media` (each with its latest comments), oldest first. */
+export function newComments(media: Obj[], me: { id: string; username: string }, since: Date): Extract<WebhookEvent, { kind: "comment" }>[] {
+  const out = new Map<string, { at: number; e: Extract<WebhookEvent, { kind: "comment" }> }>();
+  for (const m of media) for (const c of list(m.comments)) {
+    const at = Date.parse(c.timestamp), user = String(c.from?.username ?? c.username ?? "");
+    if (!c.id || !(at > since.getTime()) || user === me.username || String(c.from?.id ?? "") === me.id) continue;
+    out.set(String(c.id), { at, e: { kind: "comment", igId: me.id, commentId: String(c.id), text: String(c.text ?? ""), fromId: String(c.from?.id ?? ""), fromUsername: user, mediaId: String(m.id) } });
+  }
+  return [...out.values()].sort((a, b) => a.at - b.at).map(x => x.e);
+}
+
+/** Conversations whose newest message is a new text from the other person. */
+export function newDms(conversations: Obj[], me: { id: string; username: string }, since: Date): { at: Date; event: Extract<WebhookEvent, { kind: "dm" }> }[] {
+  return conversations.flatMap(c => {
+    const m = list(c.messages).sort((a, b) => Date.parse(b.created_time) - Date.parse(a.created_time))[0], at = Date.parse(m?.created_time);
+    if (!m?.message || !(at > since.getTime()) || !m.from?.id || String(m.from.id) === me.id || m.from.username === me.username) return [];
+    return [{ at: new Date(at), event: { kind: "dm" as const, igId: me.id, sender: String(m.from.id), text: String(m.message) } }];
+  });
+}
+
+export const NEEDED = ["instagram_basic", "instagram_manage_comments", "instagram_manage_messages"];
+export const WEBHOOK_FIELDS = ["comments", "messages", "messaging_postbacks"];

@@ -1,43 +1,42 @@
 "use client";
 
 // Auto DM (ManyChat-style): keyword comment → public reply → DM with a button → follow check → link.
-// Automations and stats live in Supabase; the public `ig-webhook` Edge Function runs them.
+// Automations and stats live in Supabase; the `ig-webhook` Edge Function runs them with the account connected in Konten.
 import { confirmDialog } from "./lib/confirm";
 import { useCallback, useEffect, useState } from "react";
-import { AtSign, Check, CheckCircle2, Circle, Copy, Lock, MessageCircle, Pencil, Plus, Send, Trash2, UserCheck, X, Zap } from "lucide-react";
+import { AtSign, Check, CheckCircle2, Circle, Copy, Lock, MessageCircle, Pencil, Plus, RefreshCw, Send, Trash2, UserCheck, X, Zap } from "lucide-react";
 import { SUPABASE_URL, readCloud, supabase } from "./lib/cloud";
 import { navigate, useDetail } from "./lib/hashnav";
-import { notify, useCloud } from "./modules";
+import { KeyField, notify, useCloud } from "./modules";
 import { followGateMessage, linkMessage, openingMessage, validate, type Automation } from "../supabase/functions/ig-webhook/autodm";
 
 type Row = Automation & { created_at?: string };
 type Stats = Record<string, { triggered: number; dm_sent: number; gated: number; link_sent: number; error: number }>;
+type Conn = { username: string | null; verifyToken: string; secret: boolean; polledAt: string | null; pollError: string | null; lastEventAt: string | null; missing: string[]; commentsOk: boolean; dmOk: boolean; subscribed: boolean; appId: string | null; error: string | null };
 const WEBHOOK = `${SUPABASE_URL}/functions/v1/ig-webhook`;
 const blank = (): Omit<Row, "id"> => ({ name: "", active: true, keywords: [], match_mode: "contains", media_ids: [], dm_keywords: true, public_replies: ["Sudah kami kirim ke DM ya! 📩", "Cek inbox kamu ya 🙌"], opening: "Hai {nama}! Terima kasih sudah komentar 🙏 Tekan tombol di bawah untuk dapat link-nya.", button_label: "Kirim link", require_follow: true, follow_prompt: "Sedikit lagi! Follow akun kami dulu ya, lalu tekan tombol di bawah 👇", follow_button: "Sudah follow", link_message: "Ini link-nya. Terima kasih sudah follow! ✨", link_label: "Buka link", link_url: "https://" });
 const copy = (t: string, what: string) => navigator.clipboard?.writeText(t).then(() => notify(`${what} disalin.`), () => notify("Browser menolak menyalin. Salin manual."));
 
 export function AutoDmPage() {
-  const [cloud] = useCloud();
+  useCloud(); // re-render when the workspace changes
   const ws = readCloud().workspaceId ?? "";
   const [rows, setRows] = useState<Row[]>([]);
   const [stats, setStats] = useState<Stats>({});
-  const [acct, setAcct] = useState<{ ig_user_id: string | null; verify_token: string } | null>(null);
+  const [conn, setConn] = useState<Conn | null>(null), [connErr, setConnErr] = useState(""), [checking, setChecking] = useState(false);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [edit, setEdit] = useState<Partial<Row> | null>(null);
-  const [igId, setIgId] = useState("");
   const [posts, setPosts] = useState<Record<string, string>>({}); // Instagram media id → title in Konten
   const [target] = useDetail("Auto DM"); // "#/auto-dm/<media id>": Konten › Pasang Auto DM
   const load = useCallback(async () => {
     if (!ws) return;
     const since = new Date(Date.now() - 30 * 864e5).toISOString();
-    const [a, r, e, p] = await Promise.all([
-      supabase.from("ig_accounts").select("ig_user_id, verify_token").eq("workspace_id", ws).maybeSingle(),
+    const [r, e, p] = await Promise.all([
       supabase.from("dm_automations").select("*").eq("workspace_id", ws).order("created_at"),
       supabase.from("dm_events").select("automation_id, kind").eq("workspace_id", ws).gte("at", since).limit(10000),
       supabase.from("ig_posts").select("ig_media_id, title").eq("workspace_id", ws).not("ig_media_id", "is", null).order("published_at", { ascending: false }).limit(300)
     ]);
-    if (a.error || r.error || e.error) { setState("error"); return; }
-    setAcct(a.data); setIgId(a.data?.ig_user_id ?? ""); setRows((r.data ?? []) as Row[]);
+    if (r.error || e.error) { setState("error"); return; }
+    setRows((r.data ?? []) as Row[]);
     const s: Stats = {};
     for (const ev of e.data ?? []) { const k = String(ev.automation_id ?? ""); s[k] ??= { triggered: 0, dm_sent: 0, gated: 0, link_sent: 0, error: 0 }; s[k][ev.kind as keyof Stats[string]]++; }
     setStats(s); setPosts(Object.fromEntries((p.data ?? []).map(x => [x.ig_media_id, x.title]))); setState("ready");
@@ -51,12 +50,15 @@ export function AutoDmPage() {
     setEdit(rows.find(r => r.media_ids.includes(target)) ?? { ...blank(), name: posts[target].slice(0, 80), media_ids: [target], dm_keywords: false });
   }, [target, state, posts, rows]);
 
-  const saveAccount = async () => {
-    if (!/^[0-9]{5,25}$/.test(igId.trim())) return notify("Instagram User ID berupa angka, contoh 17841400000000000.");
-    const { error } = acct ? await supabase.from("ig_accounts").update({ ig_user_id: igId.trim(), updated_at: new Date().toISOString() }).eq("workspace_id", ws) : await supabase.from("ig_accounts").insert({ workspace_id: ws, ig_user_id: igId.trim() });
-    if (error) return notify(error.code === "23505" ? "Akun Instagram ini sudah terhubung ke workspace lain." : `Gagal: ${error.message}`);
-    notify("Akun Instagram terhubung."); load();
-  };
+  const check = useCallback(async () => {
+    if (!ws) return;
+    setChecking(true); setConnErr("");
+    const { data, error } = await supabase.functions.invoke("ig-webhook", { body: { action: "check", workspaceId: ws } });
+    if (readCloud().workspaceId !== ws) return;
+    if (error) setConnErr((await (error as { context?: Response }).context?.json().catch(() => null))?.error ?? "Belum bisa memeriksa koneksi. Coba lagi."); else setConn(data as Conn);
+    setChecking(false);
+  }, [ws]);
+  useEffect(() => { setConn(null); check(); }, [check]);
   const save = async () => {
     if (!edit) return;
     const err = validate(edit); if (err) return notify(err);
@@ -69,12 +71,13 @@ export function AutoDmPage() {
   const toggle = async (r: Row) => { const { error } = await supabase.from("dm_automations").update({ active: !r.active }).eq("id", r.id); if (error) return notify(error.message); load(); };
   const remove = async (r: Row) => { if (!await confirmDialog(`Hapus automation “${r.name}”? Statistiknya ikut terhapus.`)) return; const { error } = await supabase.from("dm_automations").delete().eq("id", r.id); if (error) return notify(error.message); load(); };
 
-  const steps = [
-    { ok: !!cloud.keys.meta_token, label: "Token Meta tersimpan", hint: "Settings → AI & Models → Meta Access Token (izin instagram_manage_messages & instagram_manage_comments)." },
-    { ok: !!cloud.keys.meta_app_secret, label: "App Secret tersimpan", hint: "Settings → AI & Models → Meta App Secret." },
-    { ok: !!acct?.ig_user_id, label: "Instagram User ID terhubung", hint: "Isi di bawah." },
-    { ok: rows.some(r => r.active), label: "Minimal satu automation aktif", hint: "Buat automation baru." }
-  ];
+  const active = rows.some(r => r.active), ready = !!conn?.username && !conn.missing.length && conn.commentsOk && conn.dmOk;
+  const steps = conn ? [
+    { ok: !!conn.username, label: conn.username ? `Tersambung ke @${conn.username}` : "Instagram belum tersambung", hint: "Sambungkan sekali di halaman Konten. Auto DM memakai sambungan yang sama." },
+    { ok: !!conn.username && conn.commentsOk && !conn.missing.includes("instagram_manage_comments"), label: "Izin membaca dan membalas komentar", hint: conn.username ? "Token belum punya izin instagram_manage_comments. Buat token baru dengan izin itu, lalu sambungkan ulang di Konten." : "" },
+    { ok: !!conn.username && conn.dmOk && !conn.missing.includes("instagram_manage_messages"), label: "Izin mengirim DM", hint: conn.username ? "Butuh izin instagram_manage_messages, dan “Allow access to messages” aktif di aplikasi Instagram (Settings → Messages → Message controls)." : "" },
+    { ok: active, label: active ? "Komentar dan DM dicek tiap menit" : "Belum ada automation aktif", hint: "Pengecekan mulai jalan setelah ada automation yang aktif." }
+  ] : [];
   const total = Object.values(stats).reduce((t, s) => ({ triggered: t.triggered + s.triggered, link_sent: t.link_sent + s.link_sent, gated: t.gated + s.gated }), { triggered: 0, link_sent: 0, gated: 0 });
 
   return <div className="module-page ad">
@@ -96,23 +99,26 @@ export function AutoDmPage() {
       </section>
       <aside className="panel ad-setup">
         <h3><AtSign size={18} /> Koneksi Instagram</h3>
-        <ul className="ad-steps">{steps.map(s => <li key={s.label} className={s.ok ? "ok" : ""}>{s.ok ? <CheckCircle2 size={16} /> : <Circle size={16} />}<span><b>{s.label}</b>{!s.ok && <small>{s.hint}</small>}</span></li>)}</ul>
-        <label className="cx-f"><span>Instagram User ID</span><div className="sk-link"><input value={igId} onChange={e => setIgId(e.target.value)} placeholder="17841400000000000" inputMode="numeric" /><button className="primary-button" onClick={saveAccount}>Simpan</button></div></label>
-        {acct && <>
-          <div className="ad-copy"><span>Callback URL webhook</span><code>{WEBHOOK}</code><button className="cx-link" onClick={() => copy(WEBHOOK, "Callback URL")}><Copy size={13} /> Salin</button></div>
-          <div className="ad-copy"><span>Verify token</span><code>{acct.verify_token}</code><button className="cx-link" onClick={() => copy(acct.verify_token, "Verify token")}><Copy size={13} /> Salin</button></div>
-        </>}
-        <details className="ad-guide"><summary>Cara menghubungkan (sekali saja)</summary><ol>
-          <li>Akun Instagram harus <b>Business/Creator</b> dan terhubung ke Facebook Page.</li>
-          <li>Di Meta for Developers, buka aplikasi Anda → tambahkan produk <b>Instagram</b> (atau Messenger → Instagram settings).</li>
-          <li>Webhooks → objek <b>Instagram</b> → tempel Callback URL &amp; Verify token di atas → subscribe field <b>comments</b>, <b>messages</b>, <b>messaging_postbacks</b>.</li>
-          <li>Buat token akses (Page token / Instagram token) dengan izin <i>instagram_manage_messages</i>, <i>instagram_manage_comments</i>, <i>pages_manage_metadata</i>, lalu simpan di Settings beserta App Secret.</li>
-          <li>Di aplikasi Instagram: Settings → Messages and story replies → Message controls → <b>Allow access to messages</b> (Connected tools) = aktif.</li>
-          <li>Selama aplikasi Meta masih mode Development, Auto DM hanya berjalan untuk akun yang punya peran di aplikasi itu. Untuk semua pengikut, aplikasi perlu <b>Live</b> (App Review izin di atas).</li>
-        </ol></details>
+        {!conn && !connErr && <p className="x-empty">Memeriksa…</p>}
+        {connErr && <p className="x-error">{connErr}</p>}
+        {conn && <ul className="ad-steps">{steps.map(s => <li key={s.label} className={s.ok ? "ok" : ""}>{s.ok ? <CheckCircle2 size={16} /> : <Circle size={16} />}<span><b>{s.label}</b>{!s.ok && s.hint && <small>{s.hint}</small>}</span></li>)}</ul>}
+        {conn?.username && (conn.error || conn.pollError) && <details className="ad-guide"><summary>Pesan dari Instagram</summary><p className="ad-raw">{conn.error || conn.pollError}</p></details>}
+        <div className="ad-conn-act">{conn && !conn.username && <button className="primary-button" onClick={() => navigate("Konten")}>Buka Konten</button>}<button className="outline-button" disabled={checking} onClick={check}><RefreshCw size={14} /> {checking ? "Memeriksa…" : "Periksa lagi"}</button></div>
+        {conn?.username && <details className="ad-guide"><summary>Balasan instan lewat webhook (opsional)</summary>
+          <p>{conn.lastEventAt ? `Aktif. Terakhir menerima kabar dari Meta ${new Date(conn.lastEventAt).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : "Tanpa ini, balasan terkirim paling lambat sekitar 1–2 menit setelah komentar. Dengan webhook, balasan terkirim dalam hitungan detik."}</p>
+          <ol>
+            <li>Buka <a href={conn.appId ? `https://developers.facebook.com/apps/${conn.appId}/` : "https://developers.facebook.com/apps"} target="_blank" rel="noreferrer">aplikasi Meta Anda</a> → <b>App settings → Basic</b>, salin <b>App secret</b>, lalu simpan di sini.</li>
+            <li><b>Use cases → Customize → API setup with Unified login → Configure webhooks</b>: isi Callback URL dan Verify token di bawah.</li>
+            <li>Aktifkan field <b>comments</b>, <b>messages</b>, dan <b>messaging_postbacks</b>.</li>
+            <li>Aplikasi harus <b>Live</b>. Meta juga mensyaratkan <b>Advanced Access</b> (lewat App Review) untuk webhook komentar.</li>
+          </ol>
+          <KeyField id="autodm-secret" label="META APP SECRET" server="meta_app_secret" placeholder="32 karakter" local="" setLocal={() => {}} hint="Dipakai untuk memastikan kabar benar-benar dari Meta. Tersimpan terenkripsi di server." />
+          <div className="ad-copy"><span>Callback URL</span><code>{WEBHOOK}</code><button className="cx-link" onClick={() => copy(WEBHOOK, "Callback URL")}><Copy size={13} /> Salin</button></div>
+          <div className="ad-copy"><span>Verify token</span><code>{conn.verifyToken}</code><button className="cx-link" onClick={() => copy(conn.verifyToken, "Verify token")}><Copy size={13} /> Salin</button></div>
+        </details>}
       </aside>
     </div>
-    {edit && <Editor value={edit} posts={posts} ready={steps.slice(0, 3).every(s => s.ok)} onChange={setEdit} onSave={save} onClose={() => setEdit(null)} />}
+    {edit && <Editor value={edit} posts={posts} ready={!conn || ready} onChange={setEdit} onSave={save} onClose={() => setEdit(null)} />}
   </div>;
 }
 
@@ -127,7 +133,7 @@ function Editor({ value: v, posts, ready, onChange, onSave, onClose }: { value: 
     <div className="cp-modal-head"><span className="modal-icon"><MessageCircle size={21} /></span><div><h2>{v.id ? "Edit automation" : "Automation baru"}</h2><p>Komentar dengan kata kunci → DM otomatis → cek follow → kirim link.</p></div></div>
     <div className="ad-edit">
       <div className="cx-form">
-        {!ready && <p className="x-empty cx-f wide">Koneksi Instagram untuk Auto DM belum lengkap. Automation bisa disimpan, tapi baru berjalan setelah langkah di “Koneksi Instagram” selesai.</p>}
+        {!ready && <p className="x-empty cx-f wide">Koneksi Instagram belum lengkap. Automation bisa disimpan, tapi baru berjalan setelah langkah di “Koneksi Instagram” selesai.</p>}
         {(v.media_ids ?? []).length > 0 && <div className="cx-f wide"><span>Hanya untuk postingan <small>klik untuk melepas; tanpa postingan = berlaku di semua</small></span><div className="cx-chipsel">{(v.media_ids ?? []).map(m => <button type="button" key={m} className="active" onClick={() => set({ media_ids: (v.media_ids ?? []).filter(x => x !== m) })}>{posts[m] ?? `Post ${m}`} <X size={12} /></button>)}</div></div>}
         <label className="cx-f wide"><span>Nama automation <b>*</b></span><input value={v.name ?? ""} maxLength={80} onChange={e => set({ name: e.target.value })} placeholder="Pricelist foto interior" /></label>
         <div className="cx-f wide"><span>1 · Kata kunci komentar <b>*</b> <small>Enter untuk menambah</small></span>

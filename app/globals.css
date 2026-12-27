@@ -4088,6 +4088,7 @@ a.qb-pf-item { color:inherit; text-decoration:none; }
 .kt-card { position:relative; } .kt-zoom { position:absolute; top:18px; right:18px; width:40px; height:40px; display:grid; place-items:center; border:0; border-radius:50%; background:rgba(20,12,34,.72); color:#fff; }
 .kt-files .kt-view { position:static; display:block; width:104px; height:130px; padding:0; border:0; border-radius:10px; background:none; cursor:zoom-in; }
 .gv-lb.kt-lb { z-index:140; } .kt-lb .gv-lb-stage { padding-bottom:18px; touch-action:pan-y; } .kt-lb .gv-lb-stage video { max-width:100%; max-height:100%; border-radius:10px; }
+.ad-conn-act { display:flex; gap:8px; flex-wrap:wrap; } .ad-raw { word-break:break-word; } .ad-guide p { margin:8px 0; font-size:13px; line-height:1.55; } .ad-setup .ad-guide { display:block; } .ad-setup .ad-guide .ad-copy { margin-top:10px; }
 .kt-form { display:flex; flex-direction:column; gap:14px; }
 .kt-files { display:flex; flex-wrap:wrap; gap:10px; } .kt-files figure { position:relative; width:104px; margin:0; } .kt-files img, .kt-files video { width:104px; height:130px; object-fit:cover; border-radius:10px; background:#1b1235; display:block; }
 .kt-files figure > button { position:absolute; right:4px; top:4px; width:28px; height:28px; display:grid; place-items:center; border:0; border-radius:50%; background:rgba(20,12,34,.78); color:#fff; }
