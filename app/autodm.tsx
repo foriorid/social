@@ -8,6 +8,7 @@ import { AtSign, Check, CheckCircle2, Circle, Copy, Lock, MessageCircle, Pencil,
 import { activeWorkspace, SUPABASE_URL, readCloud, supabase } from "./lib/cloud";
 import { navigate, useDetail } from "./lib/hashnav";
 import { KeyField, notify, useCloud } from "./modules";
+import { docLink, listDocs, type Doc } from "./documents";
 import { DM_TEMPLATES } from "./lib/autodm-templates";
 import { followGateMessage, linkMessage, openingMessage, validate, type Automation, type Pickable } from "../supabase/functions/ig-webhook/autodm";
 
@@ -159,7 +160,8 @@ function PostPicker({ ws, value, titles, onChange }: { ws: string; value: string
 
 function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose }: { value: Partial<Row>; ws: string; kind: "business" | "personal"; posts: Record<string, string>; ready: boolean; onChange: (v: Partial<Row>) => void; onSave: () => void; onClose: () => void }) {
   const set = (p: Partial<Row>) => onChange({ ...v, ...p });
-  const [kw, setKw] = useState(""), [kept, setKept] = useState<string[]>([]);
+  const [kw, setKw] = useState(""), [kept, setKept] = useState<string[]>([]), [docs, setDocs] = useState<Doc[]>([]);
+  useEffect(() => { listDocs().then(setDocs); }, []);
   const [only, setOnly] = useState(!v.id || !!v.media_ids?.length); // chosen posts, or every post
   const scope = (one: boolean) => { if (one === only) return; setOnly(one); if (one) set({ media_ids: kept }); else { setKept(v.media_ids ?? []); set({ media_ids: [] }); } };
   const problem = only && !v.media_ids?.length ? "Pilih minimal satu postingan, atau ganti ke “Semua postingan”." : validate(v);
@@ -174,7 +176,7 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose }:
     <div className="ad-edit">
       <div className="cx-form">
         {!ready && <p className="x-empty cx-f wide">Koneksi Instagram belum lengkap. Automation bisa disimpan, tapi baru berjalan setelah langkah di “Koneksi Instagram” selesai.</p>}
-        {!v.id && <div className="cx-f wide"><span>Mulai dari contoh <small>isinya bisa diubah</small></span><div className="cx-chipsel">{DM_TEMPLATES[kind].map(t => <button type="button" key={t.id} className={v.name === t.fields.name ? "active" : ""} onClick={() => set(t.fields)}>{t.label}</button>)}</div></div>}
+        {!v.id && <div className="cx-f wide"><span>Mulai dari contoh <small>isinya bisa diubah</small></span><div className="cx-chipsel">{DM_TEMPLATES[kind].map(t => <button type="button" key={t.id} className={v.name === t.fields.name ? "active" : ""} onClick={() => { const price = t.id === "pricelist" && docs.find(d => d.kind === "pricelist"); set(price ? { ...t.fields, link_url: docLink(price.slug) } : t.fields); }}>{t.label}</button>)}</div></div>}
         <label className="cx-f wide"><span>Nama automation <b>*</b></span><input value={v.name ?? ""} maxLength={80} onChange={e => set({ name: e.target.value })} placeholder="Pricelist foto interior" /></label>
         <div className="cx-f wide"><span>1 · Berlaku di</span><div className="cx-segs two">{([[true, "Postingan tertentu"], [false, "Semua postingan"]] as const).map(([one, l2]) => <button type="button" key={l2} aria-pressed={only === one} className={only === one ? "active" : ""} onClick={() => scope(one)}>{l2}</button>)}</div>
           {only && <PostPicker ws={ws} value={v.media_ids ?? []} titles={posts} onChange={media_ids => set({ media_ids })} />}</div>
@@ -191,6 +193,7 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose }:
         {(v.require_follow ?? true) && <><label className="cx-f wide"><span>Pesan jika belum follow</span><textarea rows={2} maxLength={900} value={v.follow_prompt ?? ""} onChange={e => set({ follow_prompt: e.target.value })} /></label>
           <label className="cx-f"><span>Tombol cek ulang</span><input value={v.follow_button ?? ""} maxLength={20} onChange={e => set({ follow_button: e.target.value })} placeholder="Sudah follow" /></label></>}
         <label className="cx-f wide"><span>6 · Pesan link</span><textarea rows={2} maxLength={640} value={v.link_message ?? ""} onChange={e => set({ link_message: e.target.value })} /></label>
+        {docs.length > 0 && <div className="cx-f wide"><span>Ambil link dari Brand &amp; Dokumen</span><div className="cx-chipsel">{docs.map(d => <button type="button" key={d.slug} className={v.link_url === docLink(d.slug) ? "active" : ""} onClick={() => set({ link_url: docLink(d.slug) })}>{d.kind === "pricelist" ? "Pricelist" : d.title}</button>)}</div></div>}
         <label className="cx-f"><span>URL <b>*</b></span><input value={v.link_url ?? ""} onChange={e => set({ link_url: e.target.value })} placeholder="https://forior.id/pricelist" inputMode="url" /></label>
         <label className="cx-f"><span>Label tombol link</span><input value={v.link_label ?? ""} maxLength={20} onChange={e => set({ link_label: e.target.value })} placeholder="Buka link" /></label>
       </div>

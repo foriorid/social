@@ -52,7 +52,7 @@ function navGroupsFor(kind: "personal" | "business" | undefined, role?: string):
     { name: "Konten", icon: Send, fresh: true },
     { name: "Content Plan", icon: CalendarDays },
     { name: "Feed Creator", icon: Type, fresh: true },
-    { name: "Asset Library", icon: ImageIcon },
+    { name: "Asset Library", icon: ImageIcon, label: "Brand & Dokumen" },
     // Sends DMs in the brand's name, so only the owner sees it.
     ...(role === "owner" ? [{ name: "Auto DM", icon: MessageCircle }] : []),
     // "Segera": only the workspace owner can open these, for testing.

@@ -47,6 +47,8 @@ export type Quote = {
   brief?: { chat?: string; files: BriefFile[]; summary?: BriefSummary };
   /** "pricelist": a personal pricelist link (Penawaran › Pricelist › Kirim) where the client picks packages. */
   kind?: "quote" | "pricelist" | "portfolio";
+  /** The public pricelist (/dokumen/<slug>/): for anyone, so no client name and nothing to submit, only a chat button per package. */
+  open?: boolean;
   /** Opening message on a pricelist or portfolio link, addressed to the client. */
   intro?: string;
   /** Pricelist link: the packages on offer, copied when the link was made. */
@@ -260,6 +262,7 @@ img{display:block;max-width:100%}svg.i{width:20px;height:20px;stroke:currentColo
 .pjl{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;font-weight:700;color:var(--pi);text-decoration:none}
 .ctab{margin-top:30px;background:var(--ps);border:1px solid #ddd3f0;border-radius:22px;padding:22px 18px;display:grid;gap:14px}.ctab h2{margin:0;font-size:21px;line-height:1.2;color:var(--navy)}.ctab p{margin:0;font-size:14px;color:#4a5160}.ctab a{display:inline-flex;align-items:center;justify-content:center;gap:9px;background:var(--navy);color:#fff;border-radius:14px;padding:14px 18px;font-weight:800;font-size:14.5px;text-decoration:none}
 @media(min-width:720px){.ctab{grid-template-columns:1fr auto;align-items:center;padding:28px}}
+.pkc>.wa-btn{margin-top:14px}.hero.file{min-height:300px;background:linear-gradient(135deg,#1d2c45,#5f4a8b)}.fimg{display:block;width:100%;border-radius:var(--r);margin-top:18px}.fbtns{display:grid;gap:10px;margin:18px 0}@media(min-width:720px){.fbtns{grid-template-columns:repeat(3,1fr)}}.fbtns .wa-btn{margin:0;background:#fff}.fbtns .wa-btn:first-child{background:var(--navy);border-color:var(--navy);color:#fff}
 .grid.pks{display:grid;gap:12px;grid-template-columns:1fr}@media(min-width:720px){.grid.pks{grid-template-columns:1fr 1fr}}
 .pkc{background:#fff;border:1.5px solid var(--line);border-radius:var(--r);padding:16px;box-shadow:var(--sh);transition:border-color .15s,box-shadow .15s}.pkc.on{border-color:var(--navy);box-shadow:0 0 0 3px rgba(29,44,69,.1)}
 .pkc{overflow:hidden}.pkimg{margin:-16px -16px 14px;aspect-ratio:16/10;position:relative}.pkimg .ph{position:absolute;inset:0;border-radius:0}.pkimg .ph::after{display:none}
@@ -385,6 +388,32 @@ ${(p.addons ?? []).map(a => `<label class="pkadd"><input type="checkbox" name="a
 <button type="submit" data-busy="${t.approving}"${opts.preview ? " disabled" : ""}>${ic("check")}<span class="bl">${t.confirmPick}</span></button></div></form>`;
 }
 
+/** The public pricelist: every package with its price, grouped by category, each with its own WhatsApp button. */
+function openPricelistBody(q: Omit<Quote, "brief">, t: typeof T.id): string {
+  const pk = q.packages ?? [], cats = [...new Set(pk.map(p => p.cat ?? ""))];
+  const chat = (name: string) => `https://wa.me/${FORIOR_CONTACT.wa}?text=${encodeURIComponent(`Halo FORIOR, saya lihat pricelist dan tertarik dengan paket ${name}.`)}`;
+  return cats.map(cat => `<div class="sec-head"><div class="sec-num">${ic("camera", "width:18px;height:18px")}</div><div><h2>${esc(cat)}</h2></div></div>
+<div class="grid pks">${pk.filter(p => (p.cat ?? "") === cat).map(p => `<div class="pkc">${url(p.image) ? `<div class="pkimg">${ph(p.image, p.name)}</div>` : ""}
+<div class="pkt"><div><h3>${esc(p.name)}</h3>${p.fit ? `<span class="fit">${esc(p.fit)}</span>` : ""}</div><div class="pkp">${idr(p.price)}<small>${t.perOf} ${esc(p.per)}</small></div></div>
+<ul>${p.includes.map(x => `<li>${ic("check")}<span>${esc(x)}</span></li>`).join("")}${(p.addons ?? []).map(a => `<li>${ic("plus")}<span>${esc(a.name)} · ${idr(a.price)}</span></li>`).join("")}</ul>
+<a class="wa-btn" href="${chat(p.name)}" target="_blank" rel="noopener">${ic("phone")}${t.chat}</a></div>`).join("")}</div>`).join("");
+}
+
+/** The page of an uploaded document (company profile, PDF portfolio…): what it is, open, download, chat. */
+export function renderFileHtml(d: { title: string; size: number; href: string }, pageUrl: string): string {
+  const pdf = /\.pdf$/.test(d.href), ext = d.href.split(".").pop(), href = esc(url(d.href)), name = encodeURIComponent(`${d.title.replace(/[\\/:*?"<>|]+/g, " ").trim()}.${ext}`);
+  const wa = encodeURIComponent(`Halo FORIOR, saya sudah melihat ${d.title}: ${pageUrl}`), size = d.size > 1e6 ? `${(d.size / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(d.size / 1e3))} KB`;
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(`FORIOR — ${d.title}`)}</title><meta name="robots" content="noindex,nofollow"><meta property="og:type" content="website"><meta property="og:title" content="${esc(d.title)}"><meta property="og:description" content="FORIOR · Property Photography &amp; Video">${pdf ? "" : `<meta property="og:image" content="${href}">`}<meta property="og:url" content="${esc(pageUrl)}">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>${CSS}</style></head><body><main class="doc"><section class="hero file"><div class="hero-top"><div class="brand">FORIOR<small>Interior • Architecture • Property Photography &amp; Video</small></div></div>
+<div class="hero-body"><h1>${esc(d.title)}</h1><div class="meta"><span class="chip">${ic("doc")}${pdf ? "PDF" : "Gambar"} · ${size}</span></div></div></section>
+<div class="pad">${pdf ? "" : `<a href="${href}" target="_blank" rel="noopener"><img class="fimg" src="${href}" alt="${esc(d.title)}"></a>`}
+<div class="fbtns"><a class="wa-btn meet" href="${href}" target="_blank" rel="noopener">${ic("doc")}Buka dokumen</a><a class="wa-btn meet" href="${href}?download=${name}">${ic("down")}Unduh</a><a class="wa-btn" href="https://wa.me/${FORIOR_CONTACT.wa}?text=${wa}" target="_blank" rel="noopener">${ic("phone")}Chat WhatsApp</a></div>
+<footer class="footer"><div class="brand">FORIOR<small>Property Photography &amp; Video Services</small></div><div class="contacts"><a href="https://${FORIOR_CONTACT.website}" target="_blank" rel="noopener">${ic("globe")}${FORIOR_CONTACT.website}</a><a href="https://wa.me/${FORIOR_CONTACT.wa}" target="_blank" rel="noopener">${ic("phone")}${FORIOR_CONTACT.phone}</a></div></footer>
+</div></main></body></html>`;
+}
+
 /** The full client page. preview=true: no tracking hints and no script (used inside Hub's sandboxed iframe). */
 export function renderQuoteHtml(q: Omit<Quote, "brief">, opts: { pageUrl?: string; preview?: boolean; sent?: boolean; approval?: QuoteApproval | null } = {}): string {
   const t = T[q.lang] ?? T.id;
@@ -395,8 +424,8 @@ export function renderQuoteHtml(q: Omit<Quote, "brief">, opts: { pageUrl?: strin
   const opsLetter = letters[priced.length] ?? "•";
   const title = [q.eyebrow, q.title].filter(Boolean).join(" — ") || "Quotation";
   const pf = q.kind === "portfolio", n = q.portfolio?.length ?? 0;
-  const desc = pf ? `${n} ${t.projects} · ${t.forYou} ${q.client.name || "—"}${q.client.location ? ` · ${q.client.location}` : ""} · FORIOR` : `${t.prepared} ${q.client.name || "—"} · FORIOR`;
-  const waText = encodeURIComponent(pf ? `${t.pfHello} ${q.title}${opts.pageUrl ? `: ${opts.pageUrl}` : ""}` : `${t.hello} ${q.title}${q.number ? ` (${q.number})` : ""}${opts.pageUrl ? `: ${opts.pageUrl}` : ""}`);
+  const desc = q.open ? `${q.subtitle} · FORIOR` : pf ? `${n} ${t.projects} · ${t.forYou} ${q.client.name || "—"}${q.client.location ? ` · ${q.client.location}` : ""} · FORIOR` : `${t.prepared} ${q.client.name || "—"} · FORIOR`;
+  const waText = encodeURIComponent(q.open ? "Halo FORIOR, saya sudah lihat pricelist dan ingin tanya." : pf ? `${t.pfHello} ${q.title}${opts.pageUrl ? `: ${opts.pageUrl}` : ""}` : `${t.hello} ${q.title}${q.number ? ` (${q.number})` : ""}${opts.pageUrl ? `: ${opts.pageUrl}` : ""}`);
   const date = q.date ? new Date(q.date + "T00:00:00").toLocaleDateString(q.lang === "en" ? "en-GB" : "id-ID", { day: "numeric", month: "long", year: "numeric" }) : "";
   const cover = pf ? lightImg(q.cover || q.portfolio?.[0]?.image, 1080) : url(q.cover) || url(q.sections.flatMap(s => s.items).find(i => url(i.image))?.image);
   return `<!doctype html><html lang="${q.lang === "en" ? "en" : "id"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -407,9 +436,9 @@ export function renderQuoteHtml(q: Omit<Quote, "brief">, opts: { pageUrl?: strin
 <section class="hero">${ph(cover, "")}<div class="hero-top"><div class="brand">FORIOR<small>Interior • Architecture • Property Photography &amp; Video</small></div>${q.badge ? `<span class="badge"><i></i>${esc(q.badge)}</span>` : ""}</div>
 <div class="hero-body">${q.eyebrow ? `<div class="eyebrow">${esc(q.eyebrow)}</div>` : ""}<h1>${esc(q.title || "Quotation")}</h1>${q.subtitle ? `<p class="sub">${esc(q.subtitle)}</p>` : ""}
 <div class="meta">${q.number ? `<span class="chip">${ic("doc")}${t.quoteNo} <b>${esc(q.number)}</b></span>` : ""}${date ? `<span class="chip">${ic("cal")}${esc(date)}</span>` : ""}${q.validDays ? `<span class="chip">${ic("clock")}${t.valid} ${q.validDays} ${t.days}</span>` : ""}</div></div></section>
-<div class="client"><div class="card"><div class="ico">${ic("user")}</div><div><div class="lbl">${q.kind === "pricelist" || pf ? t.forYou : t.prepared}</div><div class="val">${esc(q.client.name || "—")}</div></div></div>${q.client.location ? `<div class="card"><div class="ico">${ic("pin")}</div><div><div class="lbl">${pf ? t.property : t.location}</div><div class="val">${esc(q.client.location)}</div></div></div>` : ""}</div>
+${q.open ? "" : `<div class="client"><div class="card"><div class="ico">${ic("user")}</div><div><div class="lbl">${q.kind === "pricelist" || pf ? t.forYou : t.prepared}</div><div class="val">${esc(q.client.name || "—")}</div></div></div>${q.client.location ? `<div class="card"><div class="ico">${ic("pin")}</div><div><div class="lbl">${pf ? t.property : t.location}</div><div class="val">${esc(q.client.location)}</div></div></div>` : ""}</div>`}
 <div class="pad">
-${pf ? portfolioBody(q, t, waText) : q.kind === "pricelist" ? `${q.intro ? `<div class="card plintro">${esc(q.intro).replace(/\n/g, "<br>")}</div>` : ""}${q.notice ? `<div class="notice">${ic("info")}<div>${esc(q.notice)}</div></div>` : ""}${pricelistBody(q, t, opts)}
+${pf ? portfolioBody(q, t, waText) : q.kind === "pricelist" ? `${q.intro ? `<div class="card plintro">${esc(q.intro).replace(/\n/g, "<br>")}</div>` : ""}${q.notice ? `<div class="notice">${ic("info")}<div>${esc(q.notice)}</div></div>` : ""}${q.open ? openPricelistBody(q, t) : pricelistBody(q, t, opts)}
 ` : `${st.length ? `<div class="stats">${st.map(s => `<div class="stat"><div class="sico">${ic(KIND_ICON[s.kind])}</div><b>${s.value}${s.unit ? ` <small>${esc(s.unit)}</small>` : ""}</b><span>${esc(s.label)}</span></div>`).join("")}</div>` : ""}
 ${q.notice ? `<div class="notice">${ic("info")}<div>${esc(q.notice)}</div></div>` : ""}
 ${main.map(s => sectionHtml(s, letterOf.get(s.id) ?? "•", t)).join("")}

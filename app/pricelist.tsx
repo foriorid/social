@@ -21,7 +21,7 @@ export function usePricelist(): [PricePackage[], (next: PricePackage[] | ((old: 
 /** Where this app is served from (domain root on Vercel, /social on GitHub Pages), for absolute photo URLs. */
 export const appOrigin = () => (typeof window === "undefined" ? "" : `${window.location.origin}${window.location.pathname.replace(/\/[^/]*$/, "")}`);
 const imgSrc = (img?: string) => (img ? (img.startsWith("/") ? appOrigin() + img : img) : "");
-const Thumb = ({ p }: { p: PricePackage }) => p.image ? <img className="pl-thumb" src={imgSrc(p.image)} alt="" loading="lazy" /> : <Thumb p={p} />;
+const Thumb = ({ p }: { p: PricePackage }) => p.image ? <img className="pl-thumb" src={imgSrc(p.image)} alt="" loading="lazy" /> : <span className={`pl-ic ${p.cat}`}><CatIcon cat={p.cat} /></span>;
 const CATS: PriceCat[] = ["Foto", "Video", "Drone", "360"];
 const CatIcon = ({ cat }: { cat: PriceCat }) => cat === "Foto" ? <Camera size={18} /> : cat === "Video" ? <Clapperboard size={18} /> : cat === "Drone" ? <Plane size={18} /> : <Globe2 size={18} />;
 const sub = (p: PricePackage) => p.includes.slice(0, 3).join(" · ");
@@ -53,6 +53,7 @@ export function PricelistPage({ openQuote }: { openQuote?: (id: string) => void 
       </button>; })}</>}
     {sending && <SendPricelistModal list={list} onClose={() => setSending(false)} onSent={q => { setQuotes(l => [q, ...l]); setSending(false); setOpenId(q.id); }} />}
     <h4 className="pl-grp">Paket</h4>
+    <button className="cx-link pl-open" onClick={() => navigate("Asset Library")}>Butuh satu link pricelist untuk semua orang? Buat di Brand &amp; Dokumen</button>
     <p className="pl-note">Harga termasuk transport <b>Jakarta Kota</b>. Lokasi di luar Jakarta otomatis mendapat baris "Transport luar kota" di biaya operasional saat paket dimasukkan ke penawaran.</p>
     {CATS.map(cat => { const items = list.filter(p => p.cat === cat); return items.length ? <div key={cat}>
       <h4 className="pl-grp">{CAT_LABEL[cat]}</h4>

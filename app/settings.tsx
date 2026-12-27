@@ -109,7 +109,7 @@ function WorkspaceTab({ go }: { go: (t: Tab) => void }) {
       <h3 className="sx-h">AI &amp; biaya</h3>
       <button className="sx-sum" onClick={() => go("AI & Models")}><span><small>Bulan ini</small><b>{rupiah(usage.idr)}</b><em>{usage.calls} panggilan</em></span><span><small>Batas per bulan</small><b>{settings.budgetIdr ? rupiah(settings.budgetIdr) : "Tanpa batas"}</b><em>{settings.budgetIdr ? `terpakai ${percent}%` : "—"}</em></span></button>
       <h3 className="sx-h">Integrasi</h3>
-      <div className="sx-list">{[["Anthropic (Claude)", "Semua fitur AI", !!keys.anthropic, "AI & Models"], ["Google Drive", "Asset Library", !!keys.google, "Integrasi"], ["Google Calendar", "Jadwal Shoot", !!(keys.google_client_id && keys.google_client_secret), "Integrasi"], ["Meta / Instagram", "Auto DM, Bedah Akun", !!(keys.meta_token && keys.ig_user_id), "Integrasi"], ["WhatsApp (Fonnte)", "Kirim WA ke klien", !!keys.fonnte, "Integrasi"], ["DOKU", "Pembayaran online klien", !!keys.doku_client && !!keys.doku_secret, "Integrasi"], ["Showcase", "Publish ke showcase.forior.id", !!keys.showcase_sa, "Integrasi"]].map(([t, s, on, to]) =>
+      <div className="sx-list">{[["Anthropic (Claude)", "Semua fitur AI", !!keys.anthropic, "AI & Models"], ["Google Drive", "Brand & Dokumen", !!keys.google, "Integrasi"], ["Google Calendar", "Jadwal Shoot", !!(keys.google_client_id && keys.google_client_secret), "Integrasi"], ["Meta / Instagram", "Auto DM, Bedah Akun", !!(keys.meta_token && keys.ig_user_id), "Integrasi"], ["WhatsApp (Fonnte)", "Kirim WA ke klien", !!keys.fonnte, "Integrasi"], ["DOKU", "Pembayaran online klien", !!keys.doku_client && !!keys.doku_secret, "Integrasi"], ["Showcase", "Publish ke showcase.forior.id", !!keys.showcase_sa, "Integrasi"]].map(([t, s, on, to]) =>
         <button key={t as string} className="sx-row" onClick={() => go(to as Tab)}><span className="sx-x"><b>{t as string}</b><small>{s as string}</small></span><Ok on={on as boolean} /></button>)}</div>
     </>}
   </>;
@@ -202,8 +202,8 @@ function IntegrationsTab({ isEditor }: { isEditor: boolean }) {
   return <>
     {!isEditor && <>
       <h3 className="sx-h">Terhubung ke FORIOR Workspace</h3>
-      <Group icon={<CloudIcon size={17} />} title="Google Drive" sub="Asset Library · API key" status={<Ok on={!!k.google || !!settings.googleApiKey} />}>
-        <KeyField id="gkey" label="GOOGLE API KEY (Asset Library — membaca folder Google Drive)" server="google" placeholder="AIza…" local={settings.googleApiKey} setLocal={v => setSettings(o => ({ ...o, googleApiKey: v }))} hint="Google Cloud Console → Credentials → API key, lalu aktifkan “Google Drive API”. Batasi key hanya ke Google Drive API; Application restrictions biarkan None. Folder harus dibagikan “Siapa saja yang memiliki link”." />
+      <Group icon={<CloudIcon size={17} />} title="Google Drive" sub="Brand & Dokumen · API key" status={<Ok on={!!k.google || !!settings.googleApiKey} />}>
+        <KeyField id="gkey" label="GOOGLE API KEY (Brand & Dokumen — membaca folder Google Drive)" server="google" placeholder="AIza…" local={settings.googleApiKey} setLocal={v => setSettings(o => ({ ...o, googleApiKey: v }))} hint="Google Cloud Console → Credentials → API key, lalu aktifkan “Google Drive API”. Batasi key hanya ke Google Drive API; Application restrictions biarkan None. Folder harus dibagikan “Siapa saja yang memiliki link”." />
       </Group>
       <Group icon={<CalendarDays size={17} />} title="Google Calendar" sub="Jadwal Shoot · OAuth client" status={<Ok on={!!(k.google_client_id && k.google_client_secret)} />}>
         <KeyField id="gcid" label="GOOGLE OAUTH CLIENT ID" server="google_client_id" placeholder="…apps.googleusercontent.com" local="" setLocal={() => {}} hint="Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web application). Aktifkan Google Calendar API." />

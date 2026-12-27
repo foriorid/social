@@ -76,3 +76,19 @@ test("package photos: absolute URLs go on the section; saved lists without photo
   assert.equal(packageSections([{ id: "pro", qty: 1 }], DEFAULT_PRICELIST)[0].image, undefined);
   assert.equal(withDefaultImages([{ ...DEFAULT_PRICELIST[0], image: undefined }])[0].image, "/stock/pricelist/basic.jpg");
 });
+
+test("public pricelist: every price and a chat button, but no client name and nothing to submit", async () => {
+  const { newQuote, renderQuoteHtml } = await import("./quote.ts");
+  const html = renderQuoteHtml({ ...newQuote(), kind: "pricelist" as const, open: true, title: "Paket", number: "", date: "", validDays: 0, client: { name: "", location: "" }, packages: DEFAULT_PRICELIST, sections: [] });
+  for (const p of DEFAULT_PRICELIST) { assert.ok(html.includes(`<h3>${p.name.replace(/&/g, "&amp;")}</h3>`), p.name); assert.ok(html.includes(p.price.toLocaleString("id-ID")), p.name); }
+  assert.doesNotMatch(html, /<form|Disiapkan khusus untuk|class="client"/);
+  assert.match(html, /tertarik%20dengan%20paket%20Pro/);
+});
+
+test("document page: opens and downloads the file, escapes the title", async () => {
+  const { renderFileHtml } = await import("./quote.ts");
+  const html = renderFileHtml({ title: "Compro <b>\"FORIOR\"", size: 2_400_000, href: "https://x.supabase.co/a/b.pdf" }, "https://app.forior.id/dokumen/compro/");
+  assert.doesNotMatch(html, /<b>"FORIOR/);
+  assert.match(html, /href="https:\/\/x\.supabase\.co\/a\/b\.pdf\?download=Compro%20/);
+  assert.match(html, /PDF · 2\.4 MB/);
+});
