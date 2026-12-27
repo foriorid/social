@@ -1,12 +1,16 @@
 // Auto DM rules (comment → DM → follow check → link), shared by the ig-webhook Edge Function and the app.
 // Pure, so it is unit-tested. The function does the network calls; this file decides what to send.
 
+/** One answer to the question in the opening DM, with what that answer gets. */
+export type Choice = { label: string; message: string; link_label: string; link_url: string };
 export type Automation = {
   id: string; name: string; active: boolean;
   keywords: string[]; match_mode: "contains" | "exact"; media_ids: string[]; dm_keywords: boolean;
   public_replies: string[]; opening: string; button_label: string;
   require_follow: boolean; follow_prompt: string; follow_button: string;
   link_message: string; link_label: string; link_url: string;
+  /** Two or more: the opening DM asks, and the answer decides the link. Empty: one link for everybody. */
+  choices?: Choice[];
 };
 
 export type WebhookEvent =
@@ -37,8 +41,19 @@ export function matchDm(autos: Automation[], text: string): Automation | null {
 }
 
 const PREFIX = "FORIOR_LINK:";
-export const payloadFor = (id: string) => PREFIX + id;
-export const automationOf = (payload: string) => (payload.startsWith(PREFIX) ? payload.slice(PREFIX.length) : null);
+export const payloadFor = (id: string, choice?: number | null) => PREFIX + id + (choice == null ? "" : `#${choice}`);
+export const automationOf = (payload: string) => (payload.startsWith(PREFIX) ? payload.slice(PREFIX.length).split("#")[0] : null);
+export const choiceOf = (payload: string) => { const n = /#(\d)$/.exec(payload)?.[1]; return n ? Number(n) : null; };
+/** The automation as it is for one answer: that answer's message and link. */
+export const withChoice = (a: Automation, i: number | null): Automation => { const c = i == null ? undefined : a.choices?.[i]; return c ? { ...a, link_message: c.message, link_label: c.link_label, link_url: c.link_url } : a; };
+/** Which answer a text is: the button itself, or (loose) a short typed reply such as "hotel kak" that fits only one. */
+export function matchChoice(a: Automation, text: string, loose: boolean): number | null {
+  const t = norm(text), labels = (a.choices ?? []).map(c => norm(title(c.label, "")));
+  const exact = labels.findIndex(l => l && l === t); if (exact >= 0) return exact;
+  if (!loose || t.split(" ").length > 3) return null;
+  const fits = labels.flatMap((l, i) => (l.split(" ").some(w => w.length > 3 && ` ${t} `.includes(` ${w} `)) ? [i] : []));
+  return fits.length === 1 ? fits[0] : null;
+}
 /** Typed replies that mean "send me the link" (fallback when buttons are not shown). */
 export const wantsLink = (a: Automation, text: string) => { const t = norm(text); return ["link", "kirim link", "mau", "sudah", "sudah follow", "done", norm(title(a.button_label, "Kirim link")), norm(title(a.follow_button, "Sudah follow"))].filter(Boolean).includes(t); };
 
@@ -50,16 +65,22 @@ export function pickReply(list: string[], rand = Math.random()): string | null {
   return l.length ? l[Math.floor(rand * l.length) % l.length] : null;
 }
 
-export const openingMessage = (a: Automation, username = ""): Message => ({ text: fill(a.opening || "Hai {nama}! Terima kasih sudah komentar. Tekan tombol di bawah untuk dapat link-nya ya.", username), quick_replies: [{ content_type: "text", title: title(a.button_label, "Kirim link"), payload: payloadFor(a.id) }] });
-export const followGateMessage = (a: Automation): Message => ({ text: fill(a.follow_prompt || "Sedikit lagi! Follow akun kami dulu ya, lalu tekan tombol di bawah untuk dapat link-nya.", ""), quick_replies: [{ content_type: "text", title: title(a.follow_button, "Sudah follow"), payload: payloadFor(a.id) }] });
+export const openingMessage = (a: Automation, username = ""): Message => ({ text: fill(a.opening || "Hai {nama}! Terima kasih sudah komentar. Tekan tombol di bawah untuk dapat link-nya ya.", username), quick_replies: a.choices?.length ? a.choices.map((c, i) => ({ content_type: "text" as const, title: title(c.label, `Pilihan ${i + 1}`), payload: payloadFor(a.id, i) })) : [{ content_type: "text", title: title(a.button_label, "Kirim link"), payload: payloadFor(a.id) }] });
+export const followGateMessage = (a: Automation, choice: number | null = null): Message => ({ text: fill(a.follow_prompt || "Sedikit lagi! Follow akun kami dulu ya, lalu tekan tombol di bawah untuk dapat link-nya.", ""), quick_replies: [{ content_type: "text", title: title(a.follow_button, "Sudah follow"), payload: payloadFor(a.id, choice) }] });
 export const linkMessage = (a: Automation): Message => ({ attachment: { type: "template", payload: { template_type: "button", text: (a.link_message || "Ini link-nya. Terima kasih sudah follow!").slice(0, 640), buttons: [{ type: "web_url", url: a.link_url, title: title(a.link_label, "Buka link") }] } } });
 /** Plain-text versions for accounts where buttons/quick replies are refused. */
-export const plain = (m: Message, a: Automation): Message => "text" in m ? { text: `${m.text}\n\nBalas pesan ini dengan kata *LINK*.` } : { text: `${a.link_message || "Ini link-nya:"}\n${a.link_url}` };
+export const plain = (m: Message, a: Automation): Message => "text" in m ? { text: `${m.text}\n\n${(m.quick_replies?.length ?? 0) > 1 ? `Balas dengan salah satu: ${m.quick_replies!.map(q => q.title).join(", ")}.` : "Balas pesan ini dengan kata *LINK*."}` } : { text: `${a.link_message || "Ini link-nya:"}\n${a.link_url}` };
 
 export function validate(a: Partial<Automation>): string | null {
   if (!a.name?.trim()) return "Isi nama automation.";
   if (!a.keywords?.length && !a.media_ids?.length) return "Isi minimal satu kata kunci (atau pilih post tertentu).";
-  if (!/^https:\/\/\S+$/.test(a.link_url ?? "")) return "Link harus diawali https://";
+  if (a.choices?.length) {
+    if (a.choices.length < 2) return "Isi minimal dua pilihan jawaban.";
+    if (a.choices.some(c => !c.label.trim())) return "Isi nama tiap pilihan jawaban.";
+    if (new Set(a.choices.map(c => norm(c.label))).size < a.choices.length) return "Nama pilihan jawaban tidak boleh sama.";
+    const bad = a.choices.find(c => !/^https:\/\/\S+$/.test(c.link_url)); if (bad) return `Link untuk “${bad.label}” harus diawali https://`;
+    if (a.choices.some(c => c.message.length > 640)) return "Pesan terlalu panjang.";
+  } else if (!/^https:\/\/\S+$/.test(a.link_url ?? "")) return "Link harus diawali https://";
   if ((a.opening ?? "").length > 900 || (a.link_message ?? "").length > 640) return "Pesan terlalu panjang.";
   return null;
 }

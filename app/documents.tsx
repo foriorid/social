@@ -7,13 +7,16 @@ import { Copy, ExternalLink, FileText, Loader2, MessageCircle, Plus, RefreshCw, 
 import { activeWorkspace, supabase } from "./lib/cloud";
 import { confirmDialog } from "./lib/confirm";
 import { isSlug, slugify } from "./lib/quote";
+import type { PriceLevel } from "./lib/pricelist";
 import { notify, useCloud } from "./modules";
+import { usePricelist } from "./pricelist";
 
-export type Doc = { slug: string; workspace_id: string; title: string; kind: "pricelist" | "file"; path: string | null; size: number; opens: number; last_open_at: string | null; updated_at: string };
+export type Doc = { slug: string; workspace_id: string; title: string; kind: "pricelist" | "file"; level: PriceLevel; path: string | null; size: number; opens: number; last_open_at: string | null; updated_at: string };
 const BUCKET = "quotes", MAX = 25e6;
 const EXT: Record<string, string> = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 export const docLink = (slug: string) => `${typeof window === "undefined" ? "" : window.location.origin}/dokumen/${slug}/`;
 /** Every document this user manages, for picking a link (Auto DM). */
+export const docName = (d: Doc) => (d.kind === "pricelist" ? `Pricelist ${d.level === "lux" ? "Lux" : "Corp"}` : d.title);
 export const listDocs = async () => ((await supabase.from("documents").select("*").order("created_at")).data ?? []) as Doc[];
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
@@ -32,6 +35,7 @@ export function DocumentsPanel() {
   const [cloud] = useCloud();
   const active = activeWorkspace(cloud), ws = active?.id ?? "";
   const [docs, setDocs] = useState<Doc[] | null>(null), [error, setError] = useState(""), [adding, setAdding] = useState(false), [busy, setBusy] = useState("");
+  const [lux] = usePricelist("lux");
   const replacing = useRef<Doc | null>(null), picker = useRef<HTMLInputElement>(null);
   const load = useCallback(async () => {
     if (!ws) return;
@@ -41,12 +45,14 @@ export function DocumentsPanel() {
   useEffect(() => { setDocs(null); load(); }, [load]);
 
   const copy = async (d: Doc) => { try { await navigator.clipboard.writeText(docLink(d.slug)); notify("Link disalin."); } catch { window.prompt("Salin link ini:", docLink(d.slug)); } };
-  const addPricelist = async () => {
-    setBusy("pricelist");
-    // The short name first; another workspace may already have it.
-    let failed = await supabase.from("documents").insert({ slug: "pricelist", workspace_id: ws, title: "Paket Foto & Video", kind: "pricelist" });
-    if (failed.error?.code === "23505") failed = await supabase.from("documents").insert({ slug: `pricelist-${crypto.randomUUID().slice(0, 4)}`, workspace_id: ws, title: "Paket Foto & Video", kind: "pricelist" });
-    setBusy(""); notify(failed.error ? `Gagal membuat link: ${failed.error.message}` : "Link pricelist umum siap dibagikan."); load();
+  const addPricelist = async (level: PriceLevel) => {
+    setBusy(level);
+    const row = { workspace_id: ws, kind: "pricelist", level, title: level === "lux" ? "Paket Foto & Video Hotel" : "Paket Foto & Video" };
+    // Corp gets the short name (another workspace may already have it); the Lux link should not be easy to guess.
+    const odd = `pricelist-${level === "lux" ? "lux-" : ""}${crypto.randomUUID().slice(0, 6)}`;
+    let failed = await supabase.from("documents").insert({ ...row, slug: level === "lux" ? odd : "pricelist" });
+    if (failed.error?.code === "23505") failed = await supabase.from("documents").insert({ ...row, slug: odd });
+    setBusy(""); notify(failed.error ? `Gagal membuat link: ${failed.error.message}` : `Link pricelist ${level === "lux" ? "Lux" : "Corp"} siap dibagikan.`); load();
   };
   const replace = async (file?: File) => {
     const d = replacing.current; if (!d || !file) return;
@@ -72,12 +78,12 @@ export function DocumentsPanel() {
       <button className="primary-button" onClick={() => setAdding(true)}><Plus size={15} /> Tambah dokumen</button></div>
     {error && <p className="x-error">{error} <button className="cx-link" onClick={load}>Coba lagi</button></p>}
     {!docs && !error && <p className="x-empty">Memuat…</p>}
-    {docs && !error && active?.kind === "business" && !docs.some(d => d.kind === "pricelist") && <button className="pl-send" disabled={!!busy} onClick={addPricelist}><span>{busy === "pricelist" ? <Loader2 size={18} className="lg-spin" /> : <Tags size={18} />}</span><span><b>Buat link pricelist umum</b><small>Semua harga dari Penawaran › Pricelist, selalu ikut harga terbaru</small></span></button>}
+    {docs && !error && active?.kind === "business" && (["corp", "lux"] as const).filter(l => (l === "corp" || lux.length > 0) && !docs.some(d => d.kind === "pricelist" && d.level === l)).map(l => <button key={l} className="pl-send dc-make" disabled={!!busy} onClick={() => addPricelist(l)}><span>{busy === l ? <Loader2 size={18} className="lg-spin" /> : <Tags size={18} />}</span><span><b>Buat link pricelist {l === "lux" ? "Lux (hotel)" : "Corp (umum)"}</b><small>Semua harga dari Penawaran › Pricelist, selalu ikut harga terbaru</small></span></button>)}
     {docs && !error && !docs.length && <p className="x-empty">Belum ada dokumen. Tambahkan company profile, portofolio PDF, atau syarat kerja.</p>}
     {!!docs?.length && <ul className="qt-list dc-list">{docs.map(d => <li key={d.slug}>
       {d.kind === "pricelist" ? <Tags size={20} /> : <FileText size={20} />}
       <div className="qt-info"><b>{d.title}</b><small>{docLink(d.slug).replace(/^https?:\/\//, "")}</small>
-        <small>{d.kind === "pricelist" ? "Mengikuti harga di Penawaran" : `${d.path?.split(".").pop()?.toUpperCase()} · ${sizeText(d.size)} · ${day(d.updated_at)}`} · {d.opens ? `dibuka ${d.opens}×` : "belum dibuka"}</small></div>
+        <small>{d.kind === "pricelist" ? `Level ${d.level === "lux" ? "Lux" : "Corp"}, mengikuti harga di Penawaran` : `${d.path?.split(".").pop()?.toUpperCase()} · ${sizeText(d.size)} · ${day(d.updated_at)}`} · {d.opens ? `dibuka ${d.opens}×` : "belum dibuka"}</small></div>
       <div className="qt-actions">
         <button onClick={() => copy(d)}><Copy size={16} /> Salin link</button>
         <a href={`https://wa.me/?text=${encodeURIComponent(`${d.title}: ${docLink(d.slug)}`)}`} target="_blank" rel="noreferrer" aria-label="Kirim lewat WhatsApp" title="Kirim lewat WhatsApp"><MessageCircle size={16} /></a>

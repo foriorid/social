@@ -132,10 +132,10 @@ Aturan:
 - Lokasi di luar Jakarta → tambahkan "operational" transportasi & akomodasi.
 - JANGAN menulis harga. Jangan mengarang kebutuhan yang tidak ada di pesan/lampiran.`;
 /** The brief prompt with FORIOR's pricelist, so packages and prices come from it instead of being made up. */
-const briefPrompt = (list: PricePackage[]) => `${BRIEF_BASE}
+const briefPrompt = (list: PricePackage[], lux: PricePackage[]) => `${BRIEF_BASE}
 
 PRICELIST FORIOR (harga sudah termasuk transport Jakarta Kota; di luar Jakarta ada biaya transport terpisah):
-${pricelistForPrompt(list)}
+${pricelistForPrompt(list)}${lux.length ? `\nPRICELIST LUX (HANYA untuk hotel, resort, dan properti luxury; untuk properti itu pakai daftar ini, bukan daftar di atas):\n${pricelistForPrompt(lux)}` : ""}
 Tambahkan ke JSON: "packages":[{"id":"id paket dari pricelist","qty":jumlah unit/video/lokasi,"addons":["id add-on"],"note":"alasan singkat, mis. 3 unit 2BR → Pro"}].
 - Pakai paket pricelist bila kebutuhan klien cocok (foto unit/kamar → paket foto sesuai jumlah kamar atau jumlah foto yang diminta; video → Cinematic Video; drone → Drone Photo & Video atau add-on Drone Video bila bersama Cinematic; 360 → Virtual Tour 360).
 - Kebutuhan yang sudah tertutup "packages" JANGAN dibuat lagi di "sections". "sections" hanya untuk kebutuhan di luar pricelist.
@@ -235,7 +235,7 @@ function QuoteEditor({ quote: q, opens, answers, approval, notChosen, onChange, 
 
 // ---------- 1 · Brief ----------
 function BriefTab({ q, set, onDone }: { q: Quote; set: (p: Partial<Quote>) => void; onDone: () => void }) {
-  const [pricelist] = usePricelist();
+  const [corp] = usePricelist(), [lux] = usePricelist("lux"), pricelist = [...corp, ...lux];
   const [files, setFiles] = useState<File[]>([]);
   const [chat, setChat] = useState(q.brief?.chat ?? "");
   const [model, setModel] = useState(CHEAP_MODEL);
@@ -250,7 +250,7 @@ function BriefTab({ q, set, onDone }: { q: Quote; set: (p: Partial<Quote>) => vo
       const docs = await Promise.all(files.map(toDoc));
       if (chat.trim()) docs.unshift({ name: "Pesan klien (WhatsApp)", kind: "text", mediaType: "text/plain", data: chat.trim().slice(0, 100_000) });
       if (docs.reduce((a, d) => a + d.data.length, 0) > 13_500_000) throw new Error("Total dokumen terlalu besar. Kurangi jumlah atau ukuran file (maks ±10 MB).");
-      const text = await askAIDocs({ docs, prompt: briefPrompt(pricelist), model, label: "Penawaran · analisis brief", maxTokens: model === SONNET ? 4000 : 3000 });
+      const text = await askAIDocs({ docs, prompt: briefPrompt(corp, lux), model, label: "Penawaran · analisis brief", maxTokens: model === SONNET ? 4000 : 3000 });
       const d = parseBrief(text);
       setDraft(d);
       const filled = q.sections.some(s => s.items.some(i => i.name || i.price));
@@ -312,10 +312,9 @@ function BriefTab({ q, set, onDone }: { q: Quote; set: (p: Partial<Quote>) => vo
 function ContentTab({ q, set }: { q: Quote; set: (p: Partial<Quote>) => void }) {
   const [open, setOpen] = useState<string | null>(q.sections[0]?.id ?? null);
   const [picking, setPicking] = useState(false);
-  const [pricelist] = usePricelist();
   // Packages go after the sections already there; an empty starter section is replaced.
-  const addPackages = (picked: PickedPackage[]) => {
-    const fresh = packageSections(picked, absoluteImages(pricelist, appOrigin()));
+  const addPackages = (picked: PickedPackage[], list: PricePackage[]) => {
+    const fresh = packageSections(picked, absoluteImages(list, appOrigin()));
     const keep = q.sections.filter(s => s.items.some(i => i.name.trim() || (i.price ?? 0) > 0) || s.pricing === "none");
     set({ sections: [...keep, ...fresh], operational: withTransport(q.operational, q.client.location) });
     setPicking(false); setOpen(fresh[0]?.id ?? null);
@@ -481,7 +480,7 @@ type FsDoc = { name: string; fields?: Record<string, FsValue> };
 const fsStr = (v?: FsValue) => v?.stringValue ?? "";
 const showcaseSlug = (s: string) => s.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
 const docId = (d: FsDoc) => d.name.split("/").pop() ?? "";
-type ShowcaseItem = PortfolioItem & { type: string; at: number };
+export type ShowcaseItem = PortfolioItem & { type: string; at: number };
 /** Every page of a listing; onPage sees each page as it lands. */
 async function fsPages(query: string, onPage?: (docs: FsDoc[]) => void): Promise<FsDoc[]> {
   const all: FsDoc[] = [];
@@ -496,7 +495,7 @@ async function fsPages(query: string, onPage?: (docs: FsDoc[]) => void): Promise
   }
   return all;
 }
-async function loadShowcase(): Promise<ShowcaseItem[]> {
+export async function loadShowcase(): Promise<ShowcaseItem[]> {
   const docs = await fsPages(LIGHT);
   return docs.map(d => {
     const f = d.fields ?? {}, title = fsStr(f.title), type = fsStr(f.type) || "foto", link = fsStr(f.link);
@@ -507,7 +506,7 @@ async function loadShowcase(): Promise<ShowcaseItem[]> {
   }).filter(p => p.title).sort((a, b) => b.at - a.at);
 }
 /** Cover pictures (https or inline data:), delivered page by page. */
-const loadShowcaseImages = (onPage: (images: Record<string, string>) => void) =>
+export const loadShowcaseImages = (onPage: (images: Record<string, string>) => void) =>
   fsPages("&mask.fieldPaths=image", docs => onPage(Object.fromEntries(docs.map(d => [docId(d), fsStr(d.fields?.image)]).filter(([, u]) => /^(https:\/\/|data:image\/)/.test(u)))));
 
 function PortfolioPanel({ quoteId, value, onChange }: { quoteId: string; value: PortfolioItem[]; onChange: (v: PortfolioItem[]) => void }) {
@@ -522,7 +521,7 @@ function PortfolioPanel({ quoteId, value, onChange }: { quoteId: string; value: 
 }
 
 /** One project's cover and gallery, for portfolio links that show several photos per project. */
-async function showcasePhotos(id: string): Promise<{ image: string; gallery: string[] }> {
+export async function showcasePhotos(id: string): Promise<{ image: string; gallery: string[] }> {
   const r = await fetch(SHOWCASE.replace("showcase_projects?pageSize=300&", `showcase_projects/${encodeURIComponent(id)}?`) + "&mask.fieldPaths=image&mask.fieldPaths=gallery");
   if (!r.ok) return { image: "", gallery: [] };
   const f = ((await r.json()) as FsDoc).fields ?? {};

@@ -1,17 +1,21 @@
 // Ready-made Auto DM texts, picked in "Automation baru". Links we cannot know stay empty, so the form asks for them.
 import type { Automation } from "../../supabase/functions/ig-webhook/autodm";
 
-export type DmTemplate = { id: string; label: string; fields: Pick<Automation, "name" | "keywords" | "public_replies" | "opening" | "button_label" | "require_follow" | "follow_prompt" | "follow_button" | "link_message" | "link_label" | "link_url"> };
+export type DmTemplate = { id: string; label: string; fields: Pick<Automation, "name" | "keywords" | "public_replies" | "opening" | "button_label" | "require_follow" | "follow_prompt" | "follow_button" | "link_message" | "link_label" | "link_url" | "choices"> };
 const SHOWCASE = "https://showcase.forior.id", wa = (text: string) => `https://wa.me/6281542048268?text=${encodeURIComponent(text)}`;
 const follow = { follow_prompt: "Sedikit lagi! Follow akun ini dulu ya, lalu tekan tombol di bawah 👇", follow_button: "Sudah follow" };
 
+const corp = "Ini pricelist foto dan video properti FORIOR.\n\nCatatan: harga ini untuk rumah, apartemen, dan villa. Untuk hotel, resort, atau properti luxury harganya berbeda, kabari kami di sini ya.\n\nMau dibantu pilih paket? Balas dengan lokasi dan perkiraan jumlah ruangannya.";
+const home = (label: string) => ({ label, message: corp, link_label: "Buka pricelist", link_url: "" });
 /** Prices, portfolio and booking go to people who are ready to buy: no follow gate there, only on free material. */
 export const DM_TEMPLATES: Record<"business" | "personal", DmTemplate[]> = {
   business: [
     { id: "pricelist", label: "Pricelist", fields: { ...follow, name: "Pricelist foto properti", keywords: ["PRICELIST", "HARGA"], require_follow: false,
       public_replies: ["Pricelist-nya sudah kami kirim ke DM ya, Kak 📩", "Sudah masuk DM ya, Kak. Cek folder Requests kalau belum kelihatan 🙌", "Cek DM ya, Kak. Kalau ada yang mau ditanyakan, langsung balas di sana 😊"],
-      opening: "Hai {nama}! Terima kasih sudah tertarik dengan jasa foto properti FORIOR 🙏\n\nTekan tombol di bawah untuk melihat pricelist-nya.", button_label: "Lihat harga",
-      link_message: "Ini pricelist foto dan video properti FORIOR.\n\nMau dibantu pilih paket? Balas chat ini dengan jenis properti, lokasi, dan perkiraan jumlah ruangannya ya.", link_label: "Buka pricelist", link_url: "" } },
+      opening: "Hai {nama}! Terima kasih sudah tertarik dengan jasa foto properti FORIOR 🙏\n\nBiar pricelist-nya pas, propertinya apa ya? Pilih salah satu di bawah.", button_label: "Lihat harga",
+      link_message: corp, link_label: "Buka pricelist", link_url: "",
+      choices: [home("Rumah"), home("Apartemen"), home("Villa"), { label: "Hotel", link_label: "Chat WhatsApp", link_url: wa("Halo FORIOR, saya dari Instagram. Saya mau minta pricelist untuk hotel."),
+        message: "Siap! Untuk hotel, resort, dan properti luxury kami punya paket khusus.\n\nBoleh balas dengan nama hotel, lokasi, dan area yang mau difoto? Tim kami kirim pricelist-nya. Bisa juga langsung lewat WhatsApp." }] } },
     { id: "portfolio", label: "Portofolio", fields: { ...follow, name: "Portofolio FORIOR", keywords: ["PORTO", "PORTOFOLIO"], require_follow: false,
       public_replies: ["Portofolionya sudah kami kirim ke DM ya, Kak 📩", "Sudah meluncur ke DM, Kak. Selamat melihat-lihat 🙌", "Cek DM ya, Kak. Ada villa, apartemen, hotel, sampai resto 📸"],
       opening: "Hai {nama}! Terima kasih sudah mampir ke FORIOR 🙏\n\nTekan tombol di bawah untuk melihat hasil foto kami: villa, apartemen, hotel, sampai resto.", button_label: "Lihat hasil foto",

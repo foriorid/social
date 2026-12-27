@@ -4,7 +4,7 @@
 // "Asli" keeps its size and shape; an Instagram ratio only crops (never enlarges). AI Magic uses the
 // workspace's Claude key on the server (creator-api), so no key lives in the browser.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Download, Eye, EyeOff, ImagePlus, Loader2, Redo2, RefreshCw, Send, Sparkles, Trash2, Undo2 } from "lucide-react";
+import { Images, AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Download, Eye, EyeOff, ImagePlus, Loader2, Redo2, RefreshCw, Send, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { askAIDocs, AiSetupError } from "./lib/ai";
 import { notify, useCloud } from "./modules";
 import { confirmDialog } from "./lib/confirm";
@@ -12,6 +12,7 @@ import { listFeed, photoOf, removeFeed, saveFeed, type FeedItem } from "./lib/fe
 import { sendToKonten } from "./konten";
 import { fitsFeed } from "../supabase/functions/ig-publish/publish";
 import { STOCK, stockUrl } from "./lib/photos";
+import { PhotoPicker } from "./photo-picker";
 import "./lib/feedtpl"; // registers the Hospitality and Luxury templates
 import { templateFonts } from "./lib/feedtpl";
 import { applyPreset, applyTemplate, TEMPLATES, type Template, BASE_WEIGHT, cropRect, cssFont, DEFAULT_DESIGN, drawFeed, FONTS, fontUrl, normalizeDesign, outputSize, placeAt, positionPreset, PRESETS, snap, type Align, type Divider, type ElStyle, type FeedDesign, type Field, type Ratio } from "./lib/feedtext";
@@ -192,6 +193,7 @@ export function FeedCreatorPage() {
   });
 
   // History: the open design is saved by itself shortly after each change, and right away when leaving the page.
+  const [fetching, setFetching] = useState(false); // picking a photo from a project or the showcase
   const [past, setPast] = useState<FeedItem[]>([]);
   const entry = useRef<{ id: string; ws: string; key: string; stored: boolean; sent: boolean } | null>(null);
   const full = useRef(false);
@@ -309,6 +311,7 @@ export function FeedCreatorPage() {
   }, [d.x, d.y, d.width]);
   void fontTick; // re-render (and so redraw) once fonts load
 
+  const fromProject = <button className="outline-button" onClick={() => setFetching(true)}><Images size={15} /> Dari project</button>;
   const fileInput = <input ref={file} type="file" accept="image/*" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = ""; }} />;
   const field = (f: Field, multi = false) => <div className="fc-field" key={f}>
     <div className="fc-label"><label htmlFor={`fc-${f}`}>{LABEL[f]}</label><span>{d[f].length} / {LIMIT[f]}</span>
@@ -345,6 +348,8 @@ export function FeedCreatorPage() {
     <div className="fc-head">
       <p>Satu foto · teks digambar di resolusi asli</p>
       {photo && <button className="outline-button" onClick={() => file.current?.click()}><RefreshCw size={14} /> Ganti foto</button>}
+      {photo && fromProject}
+      {fetching && <PhotoPicker max={1} onClose={() => setFetching(false)} onPick={([f]) => { setFetching(false); pick(f); }} />}
       {fileInput}
     </div>
 
@@ -365,7 +370,7 @@ export function FeedCreatorPage() {
         <div className="fc-canvas-box" ref={box} style={{ aspectRatio: crop ? `${crop.sw} / ${crop.sh}` : BLANK[d.ratio] }} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); pick(e.dataTransfer.files[0]); }}>
           {!photo ? <div className="fc-blank">
             <span className="fc-empty-ic"><ImagePlus size={26} /></span><h3>Belum ada foto</h3>
-            <div className="fc-empty-actions"><button className="primary-button" onClick={() => file.current?.click()}><ImagePlus size={15} /> Pilih foto</button><button className="outline-button" onClick={sample}>Foto contoh</button></div>
+            <div className="fc-empty-actions"><button className="primary-button" onClick={() => file.current?.click()}><ImagePlus size={15} /> Pilih foto</button>{fromProject}<button className="outline-button" onClick={sample}>Foto contoh</button></div>
             <p>Foto baru diunggah kalau Anda menekan “Kirim ke Konten”.</p>
           </div> : <canvas ref={preview} className="fc-canvas" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Pratinjau. Seret untuk memindahkan teks." />}
           {guide && <i className="fc-guide" aria-hidden="true" />}

@@ -6,6 +6,9 @@ import type { QRow, QSection } from "./quote";
 const rid = () => Math.random().toString(36).slice(2, 10); // same as quote.ts; kept local so this module has no runtime imports
 
 export type PriceCat = "Foto" | "Video" | "Drone" | "360";
+/** Corp: general clients. Lux: hotels, resorts and luxury properties. */
+export type PriceLevel = "corp" | "lux";
+export const LEVEL_LABEL: Record<PriceLevel, string> = { corp: "Corp · Umum", lux: "Lux · Hotel" };
 export type PriceAddon = { id: string; name: string; price: number };
 export type PricePackage = {
   id: string; cat: PriceCat; name: string; price: number;

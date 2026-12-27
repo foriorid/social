@@ -8,7 +8,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
-import { automationOf, followGateMessage, linkMessage, matchComment, matchDm, NEEDED, newComments, newDms, openingMessage, parseWebhook, pickable, pickReply, plain, pollSince, signatureOk, wantsLink, WEBHOOK_FIELDS, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
+import { automationOf, choiceOf, followGateMessage, linkMessage, matchChoice, matchComment, matchDm, NEEDED, newComments, newDms, openingMessage, parseWebhook, pickable, pickReply, plain, pollSince, signatureOk, wantsLink, WEBHOOK_FIELDS, withChoice, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
 
 const GRAPH = "https://graph.facebook.com/v26.0";
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 });
@@ -55,14 +55,17 @@ async function follows(c: Ctx, igsid: string): Promise<boolean | null> {
   return r.ok && typeof r.data.is_user_follow_business === "boolean" ? r.data.is_user_follow_business : null;
 }
 
-async function deliverLink(c: Ctx, a: Automation, sender: string) {
+/** `choice`: which answer they gave, for an automation that asks first; without one it asks (again). */
+async function deliverLink(c: Ctx, auto: Automation, sender: string, choice: number | null = null) {
+  if (auto.choices?.length && !auto.choices[choice ?? -1]) { const { err } = await send(c, { id: sender }, openingMessage(auto), auto); await log(c, err ? "error" : "dm_sent", auto, sender, err ?? ""); return; }
+  const a = withChoice(auto, choice), answer = auto.choices?.[choice ?? -1]?.label ?? "";
   if (a.require_follow) {
     const f = await follows(c, sender);
-    if (f === false) { const { err } = await send(c, { id: sender }, followGateMessage(a), a); await log(c, err ? "error" : "gated", a, sender, err ?? ""); return; }
+    if (f === false) { const { err } = await send(c, { id: sender }, followGateMessage(a, choice), a); await log(c, err ? "error" : "gated", a, sender, err ?? answer); return; }
     if (f === null) await log(c, "error", a, sender, "Status follow tidak terbaca; link tetap dikirim");
   }
   const { err } = await send(c, { id: sender }, linkMessage(a), a);
-  await log(c, err ? "error" : "link_sent", a, sender, err ?? "");
+  await log(c, err ? "error" : "link_sent", a, sender, err ?? answer);
 }
 
 async function handle(c: Ctx, e: WebhookEvent) {
@@ -80,14 +83,21 @@ async function handle(c: Ctx, e: WebhookEvent) {
   }
   if (e.kind === "payload") {
     const id = automationOf(e.payload), a = c.autos.find(x => x.id === id);
-    if (a) await deliverLink(c, a, e.sender);
+    if (a) await deliverLink(c, a, e.sender, choiceOf(e.payload));
     return;
   }
   // A button tap arrives as its text ("Lihat pricelist"): continue the automation this person was last sent (7 days)
   // before looking for keywords, or a button that contains a keyword would start the same automation again.
-  const [last] = await sql`select automation_id from public.dm_events where workspace_id = ${c.ws}::uuid and ig_user = ${e.sender} and kind in ('dm_sent', 'gated') and at > now() - interval '7 days' order by at desc limit 1`;
+  const [last] = await sql`select automation_id, kind, detail, exists (select 1 from public.dm_events l where l.workspace_id = d.workspace_id and l.ig_user = d.ig_user and l.kind = 'link_sent' and l.at > d.at) as answered
+    from public.dm_events d where workspace_id = ${c.ws}::uuid and ig_user = ${e.sender} and kind in ('dm_sent', 'gated') and at > now() - interval '7 days' order by at desc limit 1`;
   const a = c.autos.find(x => x.id === last?.automation_id);
-  if (a && wantsLink(a, e.text)) return await deliverLink(c, a, e.sender);
+  if (a?.choices?.length) {
+    // Once answered, only a tap on another button counts: they may now be telling us the name of their hotel.
+    const i = matchChoice(a, e.text, !last.answered);
+    if (i !== null) return await deliverLink(c, a, e.sender, i);
+    const before = last.kind === "gated" ? a.choices.findIndex(x => x.label === last.detail) : -1;
+    if (!last.answered && wantsLink(a, e.text)) return await deliverLink(c, a, e.sender, before < 0 ? null : before);
+  } else if (a && wantsLink(a, e.text)) return await deliverLink(c, a, e.sender);
   const byKeyword = matchDm(c.autos, e.text);
   if (byKeyword) { const { err } = await send(c, { id: e.sender }, openingMessage(byKeyword), byKeyword); await log(c, err ? "error" : "dm_sent", byKeyword, e.sender, err ?? ""); }
 }
