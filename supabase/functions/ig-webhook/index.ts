@@ -2,13 +2,13 @@
 // - Meta (public, verify_jwt off): GET answers the subscription check with the workspace's verify token; POST must
 //   carry a valid X-Hub-Signature-256 made with the Meta app secret. Optional: it only makes the answers instant.
 // - pg_cron with the shared cron key: job "poll" looks for new comments and DMs every minute.
-// - the signed-in owner: actions "check" (permissions, connection), "posts" (posts to choose from), "settings" and "test" (admin).
+// - the signed-in owner: actions "check" (permissions, connection), "posts" (posts to choose from), "settings" and "test" (admin), and "starters" (buttons in a new chat).
 // Flow: keyword comment → optional public reply → private reply DM with a button → on tap, check follow →
 // follow prompt (button re-checks) or the link → optionally ask place and WhatsApp number, and tell the admin. Rules and message shapes live in autodm.ts.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
-import { automationOf, choiceOf, followGateMessage, linkMessage, matchChoice, matchComment, matchDm, NEEDED, newComments, newDms, openingMessage, parseWebhook, pickable, pickReply, plain, pollSince, signatureOk, wantsLink, WEBHOOK_FIELDS, withChoice, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
+import { automationOf, choiceOf, followGateMessage, linkMessage, matchChoice, matchComment, matchDm, matchStarter, NEEDED, newComments, newDms, openingMessage, parseWebhook, pickable, pickReply, plain, pollSince, readStarters, signatureOk, starterButtons, wantsLink, WEBHOOK_FIELDS, withChoice, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
 import { findPhone, greeting, isDecline, leadNotice, leadTexts, onlyAsks, personInChat, quietUntil, waitingDms, waitingNotice } from "./lead.ts";
 
 const GRAPH = "https://graph.facebook.com/v26.0";
@@ -141,6 +141,8 @@ async function handle(c: Ctx, e: WebhookEvent) {
     if (a) await deliverLink(c, a, e.sender, choiceOf(e.payload));
     return;
   }
+  const starter = matchStarter(c.autos, e.text);
+  if (starter) return await deliverLink(c, starter, e.sender, null, e.username);
   // A button tap arrives as its text ("Lihat pricelist"): continue the automation this person was last sent (7 days)
   // before looking for keywords, or a button that contains a keyword would start the same automation again.
   const [last] = await sql`select automation_id, kind, detail, exists (select 1 from public.dm_events l where l.workspace_id = d.workspace_id and l.ig_user = d.ig_user and l.kind = 'link_sent' and l.at > d.at) as answered
@@ -212,16 +214,30 @@ async function check(acct: Account | undefined, ws: string) {
   // A message to the sending phone itself arrives without a sound, so the owner should know.
   const device = fonnte && row.admin_wa ? await fetch("https://api.fonnte.com/device", { method: "POST", headers: { Authorization: fonnte }, signal: AbortSignal.timeout(8000) }).then(r => r.json()).then(d => findPhone(String(d?.device ?? "")), () => null) : null;
   const base = { adminWa: row.admin_wa, alert: !!row.alert_since, fonnte: !!fonnte, discord: !!discord, waSelf: !!device && device === row.admin_wa, username: acct?.username ?? null, verifyToken: row.verify_token, secret: !!await secret(ws, "meta_app_secret"), polledAt: row.polled_at, pollError: row.dm_error, lastEventAt: row.last_event_at };
-  if (!acct) return { ...base, missing: [], commentsOk: false, dmOk: false, subscribed: false, appId: null, error: null };
-  const [info, comments, dms, sub] = await Promise.all([
+  if (!acct) return { ...base, missing: [], commentsOk: false, dmOk: false, subscribed: false, starters: null, startersError: null, appId: null, error: null };
+  const [info, comments, dms, sub, ice] = await Promise.all([
     graph(acct, `debug_token?input_token=${encodeURIComponent(acct.token)}`),
     graph(acct, `${acct.igId}/media?limit=1&fields=${encodeURIComponent("id,comments.limit(1){id,username}")}`),
     graph(acct, `${acct.igId}/conversations?platform=instagram&limit=1`),
-    graph(acct, `${acct.igId}/subscribed_apps?subscribed_fields=${WEBHOOK_FIELDS.join(",")}`, { method: "POST" })
+    graph(acct, `${acct.igId}/subscribed_apps?subscribed_fields=${WEBHOOK_FIELDS.join(",")}`, { method: "POST" }),
+    graph(acct, `${acct.igId}/messenger_profile?platform=instagram&fields=ice_breakers`)
   ]);
   const scopes = info.ok && Array.isArray(info.data.data?.scopes) ? info.data.data.scopes as string[] : null;
-  return { ...base, missing: scopes ? NEEDED.filter(s => !scopes.includes(s)) : [], commentsOk: comments.ok, dmOk: dms.ok, subscribed: sub.ok, appId: info.data?.data?.app_id ? String(info.data.data.app_id) : null,
+  return { ...base, missing: scopes ? NEEDED.filter(s => !scopes.includes(s)) : [], commentsOk: comments.ok, dmOk: dms.ok, subscribed: sub.ok, starters: ice.ok ? readStarters(ice.data) : null, startersError: ice.ok ? null : ice.error, appId: info.data?.data?.app_id ? String(info.data.data.app_id) : null,
     error: [!comments.ok && `Komentar: ${comments.error}`, !dms.ok && `DM: ${dms.error}`, !sub.ok && `Webhook: ${sub.error}`].filter(Boolean).join(" | ") || null };
+}
+
+/** Puts the automations' questions on Instagram as buttons in a new chat. Buttons made elsewhere are only replaced when asked to. */
+async function starters(acct: Account | undefined, replace: boolean) {
+  if (!acct) return json({ error: "Instagram belum tersambung. Sambungkan di halaman Konten." }, 400);
+  const path = `${acct.igId}/messenger_profile`, want = starterButtons(await automations(acct.ws)), now = await graph(acct, `${path}?platform=instagram&fields=ice_breakers`);
+  if (!now.ok) return json({ error: `Instagram menolak: ${now.error}` }, 502);
+  const has = readStarters(now.data);
+  if (has.foreign && !replace) return json(want.length ? { conflict: has.questions } : { questions: has.questions });
+  if (!want.length && !has.questions.length) return json({ questions: [] });
+  let r = await graph(acct, path, want.length ? { body: { platform: "instagram", ice_breakers: [{ call_to_actions: want }] } } : { method: "DELETE", body: { platform: "instagram", fields: ["ice_breakers"] } });
+  if (!r.ok && want.length) r = await graph(acct, path, { body: { platform: "instagram", ice_breakers: [{ call_to_actions: want, locale: "default" }] } }); // some accounts want a locale
+  return r.ok ? json({ questions: want.map(x => x.question) }) : json({ error: `Instagram menolak: ${r.error}` }, 502);
 }
 
 /** One page of the account's posts, for picking which ones an automation listens to. */
@@ -247,7 +263,7 @@ async function own(req: Request, body: Record<string, unknown>): Promise<Respons
   const { data: who } = await auth.auth.getUser(req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "");
   if (!who.user) return json({ error: "Sesi login tidak valid. Masuk ulang." }, 401);
   const ws = String(body.workspaceId ?? "");
-  if (!["check", "posts", "settings", "test"].includes(String(body.action)) || !/^[0-9a-f-]{36}$/i.test(ws)) return json({ error: "Permintaan tidak dikenal." }, 400);
+  if (!["check", "posts", "settings", "test", "starters"].includes(String(body.action)) || !/^[0-9a-f-]{36}$/i.test(ws)) return json({ error: "Permintaan tidak dikenal." }, 400);
   const [m] = await sql`select 1 from public.workspace_members where workspace_id = ${ws}::uuid and user_id = ${who.user.id}::uuid and role = 'owner'`;
   if (!m) return json({ error: "Hanya Owner yang bisa mengatur Auto DM." }, 403);
   if (body.action === "settings") {
@@ -259,6 +275,7 @@ async function own(req: Request, body: Record<string, unknown>): Promise<Respons
   }
   if (body.action === "test") { const err = await tellAdmin(ws, "🔔 Tes dari FORIOR Workspace: pemberitahuan lead Instagram akan masuk ke sini."); return err ? json({ error: err }, 502) : json({ ok: true }); }
   const [acct] = await accounts({ ws });
+  if (body.action === "starters") return await starters(acct, body.replace === true);
   return body.action === "posts" ? await posts(acct, String(body.after ?? "")) : json(await check(acct, ws));
 }
 

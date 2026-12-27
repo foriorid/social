@@ -13,6 +13,8 @@ export type Automation = {
   choices?: Choice[];
   /** After the link: ask for the place and a WhatsApp number, and tell the admin (texts in lead.ts). null: off. */
   lead?: { ask?: string; ask_phone?: string; thanks?: string; later?: string; greet?: string } | null;
+  /** The question shown as a button in a new chat ("" = none). */
+  starter?: string;
 };
 
 export type WebhookEvent =
@@ -43,8 +45,18 @@ export function matchDm(autos: Automation[], text: string): Automation | null {
   return autos.find(a => a.active && a.dm_keywords && a.keywords.length > 0 && hits(a, text)) ?? null;
 }
 
+/** The automation whose chat button was tapped; without a webhook the tap is only seen as its text. */
+export const matchStarter = (autos: Automation[], text: string) => autos.find(a => a.active && a.starter?.trim() && norm(a.starter) === norm(text)) ?? null;
+
 const PREFIX = "FORIOR_LINK:";
 export const payloadFor = (id: string, choice?: number | null) => PREFIX + id + (choice == null ? "" : `#${choice}`);
+/** What Instagram should show in a new chat: the active automations' questions, oldest first, at most 4. */
+export const starterButtons = (autos: Automation[]) => autos.filter(a => a.active && a.starter?.trim()).slice(0, 4).map(a => ({ question: a.starter!.trim().slice(0, 80), payload: payloadFor(a.id) }));
+/** The buttons Instagram has now, and whether someone else (ManyChat, the Instagram app) made any of them. */
+export function readStarters(data: unknown): { questions: string[]; foreign: boolean } {
+  const all = ((Array.isArray((data as { data?: unknown })?.data) ? (data as { data: Record<string, any>[] }).data : []).flatMap(d => [d, ...(Array.isArray(d.ice_breakers) ? d.ice_breakers : [])]).flatMap(d => (Array.isArray(d.call_to_actions) ? d.call_to_actions : d.question ? [d] : []))) as { question?: string; payload?: string }[];
+  return { questions: [...new Set(all.map(x => String(x.question ?? "")).filter(Boolean))], foreign: all.some(x => !String(x.payload ?? "").startsWith(PREFIX)) };
+}
 export const automationOf = (payload: string) => (payload.startsWith(PREFIX) ? payload.slice(PREFIX.length).split("#")[0] : null);
 export const choiceOf = (payload: string) => { const n = /#(\d)$/.exec(payload)?.[1]; return n ? Number(n) : null; };
 /** The automation as it is for one answer: that answer's message and link. */

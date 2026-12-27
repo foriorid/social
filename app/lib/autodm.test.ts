@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { automationOf, followGateMessage, hits, linkMessage, matchComment, matchDm, newComments, newDms, openingMessage, parseWebhook, payloadFor, pickable, pickReply, automationOf as idOf, choiceOf, matchChoice, withChoice, plain, pollSince, signatureOk, validate, wantsLink, type Automation } from "../../supabase/functions/ig-webhook/autodm.ts";
+import { automationOf, followGateMessage, hits, linkMessage, matchComment, matchDm, newComments, newDms, openingMessage, parseWebhook, payloadFor, pickable, pickReply, automationOf as idOf, choiceOf, matchChoice, withChoice, matchStarter, readStarters, starterButtons, plain, pollSince, signatureOk, validate, wantsLink, type Automation } from "../../supabase/functions/ig-webhook/autodm.ts";
 import { createHmac } from "node:crypto";
 
 const base: Automation = { id: "a1", name: "Pricelist", active: true, keywords: ["PRICELIST", "harga"], match_mode: "contains", media_ids: [], dm_keywords: false, public_replies: ["Cek DM ya!"], opening: "Hai {nama}!", button_label: "Kirim pricelist sekarang juga", require_follow: true, follow_prompt: "", follow_button: "", link_message: "Ini dia", link_label: "Buka", link_url: "https://forior.id/pricelist" };
@@ -124,4 +124,15 @@ test("asking first: one button per answer, and each answer has its own link", ()
   assert.match(validate({ ...a, choices: a.choices!.slice(0, 1) })!, /dua pilihan/);
   assert.match(validate({ ...a, choices: [a.choices![0], { ...a.choices![0], label: "rumah" }] })!, /sama/);
   assert.match(validate({ ...a, choices: [a.choices![0], link("Hotel", "")] })!, /Hotel.*https/);
+});
+
+test("chat buttons: which automations get one, whose tap it is, and buttons made elsewhere", () => {
+  const l: Automation[] = [{ ...base, starter: " Minta pricelist " }, { ...base, id: "off", active: false, starter: "Portofolio" }, { ...base, id: "none" }, ...["a", "b", "c", "d"].map(x => ({ ...base, id: x, starter: `Tanya ${x}` }))];
+  assert.deepEqual(starterButtons(l).map(x => x.question), ["Minta pricelist", "Tanya a", "Tanya b", "Tanya c"]);
+  assert.equal(starterButtons(l)[0].payload, payloadFor("a1"));
+  assert.equal(matchStarter(l, "minta pricelist")?.id, "a1"); assert.equal(matchStarter(l, "Portofolio"), null); assert.equal(matchStarter(l, "👍"), null); assert.equal(matchStarter([base], ""), null);
+  const ours = { data: [{ call_to_actions: starterButtons(l), locale: "default" }] };
+  assert.deepEqual(readStarters(ours), { questions: ["Minta pricelist", "Tanya a", "Tanya b", "Tanya c"], foreign: false });
+  assert.deepEqual(readStarters({ data: [{ ice_breakers: [{ call_to_actions: [{ question: "Info", payload: "mc_1" }] }] }] }), { questions: ["Info"], foreign: true });
+  assert.deepEqual(readStarters({ data: [] }), { questions: [], foreign: false }); assert.deepEqual(readStarters(null), { questions: [], foreign: false });
 });
