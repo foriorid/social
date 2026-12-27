@@ -4,17 +4,18 @@
 // Automations and stats live in Supabase; the `ig-webhook` Edge Function runs them with the account connected in Konten.
 import { confirmDialog } from "./lib/confirm";
 import { useCallback, useEffect, useState } from "react";
-import { AtSign, Check, CheckCircle2, Circle, Copy, Lock, MessageCircle, Pencil, Plus, RefreshCw, Send, Trash2, UserCheck, X, Zap } from "lucide-react";
+import { Bell, AtSign, Check, CheckCircle2, Circle, Copy, Lock, MessageCircle, Pencil, Plus, RefreshCw, Send, Trash2, UserCheck, X, Zap } from "lucide-react";
 import { activeWorkspace, SUPABASE_URL, readCloud, supabase } from "./lib/cloud";
 import { navigate, useDetail } from "./lib/hashnav";
 import { KeyField, notify, useCloud } from "./modules";
 import { docLink, docName, listDocs, type Doc } from "./documents";
+import { findPhone, LEAD_DEFAULTS, leadTexts, localPhone } from "../supabase/functions/ig-webhook/lead";
 import { DM_TEMPLATES } from "./lib/autodm-templates";
 import { followGateMessage, linkMessage, openingMessage, validate, withChoice, type Automation, type Choice, type Pickable } from "../supabase/functions/ig-webhook/autodm";
 
 type Row = Automation & { created_at?: string };
 type Stats = Record<string, { triggered: number; dm_sent: number; gated: number; link_sent: number; error: number }>;
-type Conn = { username: string | null; verifyToken: string; secret: boolean; polledAt: string | null; pollError: string | null; lastEventAt: string | null; missing: string[]; commentsOk: boolean; dmOk: boolean; subscribed: boolean; appId: string | null; error: string | null };
+type Conn = { username: string | null; verifyToken: string; secret: boolean; polledAt: string | null; pollError: string | null; lastEventAt: string | null; missing: string[]; commentsOk: boolean; dmOk: boolean; subscribed: boolean; adminWa: string | null; alert: boolean; fonnte: boolean; discord: boolean; waSelf: boolean; appId: string | null; error: string | null };
 const WEBHOOK = `${SUPABASE_URL}/functions/v1/ig-webhook`;
 const blank = (): Omit<Row, "id"> => ({ name: "", active: true, keywords: [], match_mode: "contains", media_ids: [], dm_keywords: false, public_replies: ["Sudah kami kirim ke DM ya! 📩", "Cek inbox kamu ya 🙌"], opening: "Hai {nama}! Terima kasih sudah komentar 🙏 Tekan tombol di bawah untuk dapat link-nya.", button_label: "Kirim link", require_follow: true, follow_prompt: "Sedikit lagi! Follow akun kami dulu ya, lalu tekan tombol di bawah 👇", follow_button: "Sudah follow", link_message: "Ini link-nya. Terima kasih sudah follow! ✨", link_label: "Buka link", link_url: "https://" });
 const copy = (t: string, what: string) => navigator.clipboard?.writeText(t).then(() => notify(`${what} disalin.`), () => notify("Browser menolak menyalin. Salin manual."));
@@ -96,13 +97,13 @@ export function AutoDmPage() {
         {state === "error" && <p className="x-error">Belum bisa memuat Auto DM. <button className="cx-link" onClick={load}>Coba lagi</button></p>}
         {state === "ready" && !rows.length && <div className="panel cx-empty"><MessageCircle size={30} /><h3>Belum ada automation</h3><p>Contoh: orang komentar <b>PRICELIST</b> di Reels → otomatis dapat DM → wajib follow → link pricelist terkirim.</p><button className="primary-button" onClick={() => setEdit(blank())}><Plus size={16} /> Buat automation pertama</button></div>}
         {rows.map(r => { const s = stats[r.id] ?? { triggered: 0, dm_sent: 0, gated: 0, link_sent: 0, error: 0 }; return <article key={r.id} className={`panel ad-card ${r.active ? "" : "off"}`}>
-          <div className="ad-card-head"><div><h3>{r.name}</h3><div className="ad-kw">{r.keywords.map(k => <em key={k}>{k}</em>)}<small>{!r.media_ids.length ? "Semua postingan" : r.media_ids.length === 1 && posts[r.media_ids[0]] ? `Khusus “${posts[r.media_ids[0]]}”` : `${r.media_ids.length} postingan tertentu`}</small>{r.require_follow && <small><UserCheck size={12} /> wajib follow</small>}</div></div>
+          <div className="ad-card-head"><div><h3>{r.name}</h3><div className="ad-kw">{r.keywords.map(k => <em key={k}>{k}</em>)}<small>{!r.media_ids.length ? "Semua postingan" : r.media_ids.length === 1 && posts[r.media_ids[0]] ? `Khusus “${posts[r.media_ids[0]]}”` : `${r.media_ids.length} postingan tertentu`}</small>{r.require_follow && <small><UserCheck size={12} /> wajib follow</small>}{r.dm_keywords && <small>juga lewat DM</small>}{r.lead && <small>diteruskan ke admin</small>}</div></div>
             <label className="ad-switch" title={r.active ? "Aktif" : "Nonaktif"}><input type="checkbox" checked={r.active} onChange={() => toggle(r)} /><span /></label></div>
           <div className="ad-funnel"><span><b>{s.triggered}</b>komentar</span><span><b>{s.dm_sent}</b>DM terkirim</span><span><b>{s.gated}</b>minta follow</span><span><b>{s.link_sent}</b>link terkirim</span>{s.error > 0 && <span className="bad"><b>{s.error}</b>gagal</span>}</div>
           <div className="ad-actions"><button className="outline-button" onClick={() => setEdit(r)}><Pencil size={14} /> Edit</button><button className="outline-button x-danger" onClick={() => remove(r)}><Trash2 size={14} /></button></div>
         </article>; })}
       </section>
-      <aside className="panel ad-setup">
+      <aside className="ad-side">{conn && <AdminPanel key={ws} ws={ws} conn={conn} leads={rows.some(r => r.active && r.lead)} onSaved={check} />}<section className="panel ad-setup">
         <h3><AtSign size={18} /> Koneksi Instagram</h3>
         {!conn && !connErr && <p className="x-empty">Memeriksa…</p>}
         {connErr && <p className="x-error">{connErr}</p>}
@@ -128,10 +129,32 @@ export function AutoDmPage() {
           <div className="ad-copy"><span>Callback URL</span><code>{WEBHOOK}</code><button className="cx-link" onClick={() => copy(WEBHOOK, "Callback URL")}><Copy size={13} /> Salin</button></div>
           <div className="ad-copy"><span>Verify token</span><code>{conn.verifyToken}</code><button className="cx-link" onClick={() => copy(conn.verifyToken, "Verify token")}><Copy size={13} /> Salin</button></div>
         </details>}
-      </aside>
+      </section></aside>
     </div>
     {edit && <Editor key={edit.id ?? "new"} value={edit} ws={ws} kind={activeWorkspace(cloud)?.kind === "personal" ? "personal" : "business"} posts={posts} ready={!conn || ready} onChange={setEdit} onSave={save} onClose={() => setEdit(null)} />}
   </div>;
+}
+
+/** Who hears about new leads and unanswered DMs. */
+function AdminPanel({ ws, conn, leads, onSaved }: { ws: string; conn: Conn; leads: boolean; onSaved: () => void }) {
+  const [phone, setPhone] = useState(conn.adminWa ? localPhone(conn.adminWa) : ""), [alert, setAlert] = useState(conn.alert), [busy, setBusy] = useState(""), [err, setErr] = useState("");
+  const typed = phone.trim(), dirty = (typed ? findPhone(typed) ?? typed : null) !== conn.adminWa || alert !== conn.alert;
+  const call = async (action: "settings" | "test", done: string) => {
+    setBusy(action); setErr("");
+    const { error } = await supabase.functions.invoke("ig-webhook", { body: { action, workspaceId: ws, adminWa: phone, alert } });
+    setBusy("");
+    if (error) return setErr((await (error as { context?: Response }).context?.json().catch(() => null))?.error ?? "Belum berhasil. Coba lagi.");
+    notify(done); if (action === "settings") onSaved();
+  };
+  return <section className="panel ad-setup ad-admin">
+    <h3><Bell size={18} /> Pemberitahuan admin</h3>
+    <label className="cx-f"><span>Nomor WhatsApp admin</span><input value={phone} onChange={e => setPhone(e.target.value)} inputMode="tel" placeholder="0812 3456 7890" /></label>
+    <label className="cx-f ad-check"><input type="checkbox" checked={alert} onChange={e => setAlert(e.target.checked)} /><span>Beri tahu kalau ada DM yang 15 menit belum dibalas</span></label>
+    <p className="cx-hint">Dikirim ke {[phone.trim() && conn.fonnte && "WhatsApp admin", conn.discord && "Discord"].filter(Boolean).join(" dan ") || "… (belum ada tujuan)"}.{!conn.fonnte && phone.trim() ? " WhatsApp butuh token Fonnte di Settings › Integrasi." : ""}{!leads ? " Lead baru dikirim kalau sebuah automation meneruskannya ke admin." : ""}</p>
+    {conn.waSelf && <p className="x-empty">Nomor admin sama dengan nomor pengirim Fonnte. Pesannya masuk ke chat Anda sendiri dan biasanya tidak berbunyi. Andalkan Discord, atau isi nomor lain.</p>}
+    {err && <p className="x-error" role="alert">{err}</p>}
+    <div className="ad-conn-act"><button className="primary-button" disabled={!dirty || !!busy} onClick={() => call("settings", "Pengaturan admin disimpan.")}>{busy === "settings" ? "Menyimpan…" : "Simpan"}</button><button className="outline-button" disabled={dirty || !!busy || (!conn.discord && !(conn.adminWa && conn.fonnte))} onClick={() => call("test", "Pesan tes terkirim.")}>{busy === "test" ? "Mengirim…" : "Kirim tes"}</button></div>
+  </section>;
 }
 
 /** Pick the posts an automation listens to, from the account's own Instagram posts. */
@@ -211,6 +234,8 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose }:
         {docChips(v.link_url, link_url => set({ link_url }))}
         <label className="cx-f"><span>URL <b>*</b></span><input value={v.link_url ?? ""} onChange={e => set({ link_url: e.target.value })} placeholder="https://forior.id/pricelist" inputMode="url" /></label>
         <label className="cx-f"><span>Label tombol link</span><input value={v.link_label ?? ""} maxLength={20} onChange={e => set({ link_label: e.target.value })} placeholder="Buka link" /></label></>}
+        <div className="cx-f wide"><span>7 · Teruskan ke admin</span><label className="ad-check ad-lead-on"><input type="checkbox" checked={!!v.lead} onChange={e => set({ lead: e.target.checked ? { ...LEAD_DEFAULTS } : null })} /><span>Setelah link terkirim, minta lokasi dan nomor WhatsApp, lalu beri tahu admin</span></label></div>
+        {v.lead && ([["ask", "Pertanyaan setelah link", 3], ["ask_phone", "Kalau nomornya belum diberikan (dikirim sekali)", 2], ["thanks", "Setelah nomor diterima", 2], ["later", "Kalau belum mau memberi nomor", 2], ["greet", "Sapaan WhatsApp ke klien", 3]] as const).map(([k, label, n]) => <label key={k} className="cx-f wide"><span>{label}{k === "greet" && <small>opsional, dikirim dari nomor Fonnte jam 08.00–21.30; {"{properti}"} = jawabannya. Kosongkan kalau admin menyapa sendiri</small>}</span><textarea rows={n} maxLength={600} value={v.lead?.[k] ?? ""} placeholder={k === "greet" ? "Halo Kak, saya admin FORIOR. Terima kasih sudah chat di Instagram soal foto {properti}. Boleh saya bantu pilihkan paketnya?" : LEAD_DEFAULTS[k]} onChange={e => set({ lead: { ...v.lead, [k]: e.target.value } })} /></label>)}
       </div>
       <aside className="ad-phone" aria-label="Pratinjau percakapan">
         <div className="ad-screen">
@@ -221,6 +246,7 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose }:
             {a.require_follow && <><p className="me">belum follow…</p><p className="in">{"text" in g ? g.text : ""}</p><button className="ad-qr">{"text" in g ? g.quick_replies?.[0].title : ""}</button></>}
             <p className="me">{a.require_follow ? "sudah follow ✓" : asks ? picks[0].label || "Pilihan 1" : "tap tombol ✓"}</p>
             {"attachment" in l && <div className="ad-link"><p>{l.attachment.payload.text}</p><span>{l.attachment.payload.buttons[0].title}</span></div>}
+            {v.lead && <><p className="in">{leadTexts(v.lead)!.ask}</p><p className="me">Ubud kak, 0812 3456 7890</p><p className="in">{leadTexts(v.lead)!.thanks}</p></>}
           </div>
         </div>
       </aside>
