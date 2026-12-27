@@ -3,13 +3,14 @@
 // Auto DM (ManyChat-style): keyword comment → public reply → DM with a button → follow check → link.
 // Automations and stats live in Supabase; the `ig-webhook` Edge Function runs them with the account connected in Konten.
 import { confirmDialog } from "./lib/confirm";
-import { useCallback, useEffect, useState } from "react";
-import { Bell, AtSign, Check, CheckCircle2, Circle, Copy, MessageCircle, Plus, RefreshCw, Trash2, X, ChevronRight } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Bell, AtSign, Check, CheckCircle2, Circle, Copy, MessageCircle, Plus, RefreshCw, Trash2, X, ChevronRight, ArrowLeft, Link2, List, Send, UserCheck, Workflow, Zap } from "lucide-react";
 import { activeWorkspace, SUPABASE_URL, readCloud, supabase } from "./lib/cloud";
 import { navigate, useDetail } from "./lib/hashnav";
 import { KeyField, notify, useCloud } from "./modules";
 import { docLink, docName, listDocs, type Doc } from "./documents";
 import { findPhone, LEAD_DEFAULTS, leadTexts, localPhone } from "../supabase/functions/ig-webhook/lead";
+import { DmFlow, type FlowNode } from "./dm-flow";
 import { DM_TEMPLATES } from "./lib/autodm-templates";
 import { followGateMessage, linkMessage, openingMessage, validate, withChoice, type Automation, type Choice, type Pickable } from "../supabase/functions/ig-webhook/autodm";
 
@@ -97,9 +98,9 @@ export function AutoDmPage() {
         {state === "error" && <p className="x-error">Belum bisa memuat Auto DM. <button className="cx-link" onClick={load}>Coba lagi</button></p>}
         {state === "ready" && !rows.length && <div className="panel cx-empty"><MessageCircle size={30} /><h3>Belum ada automation</h3><p>Contoh: orang komentar <b>PRICELIST</b> di Reels → otomatis dapat DM → wajib follow → link pricelist terkirim.</p><button className="primary-button" onClick={() => setEdit(blank())}><Plus size={16} /> Buat automation pertama</button></div>}
         {rows.map(r => { const s = stats[r.id], where = !r.media_ids.length ? "Semua postingan" : r.media_ids.length === 1 && posts[r.media_ids[0]] ? `“${posts[r.media_ids[0]]}”` : `${r.media_ids.length} postingan`; return <article key={r.id} className={`panel ad-item ${r.active ? "" : "off"}`}>
-          <button className="ad-open" onClick={() => setEdit(r)}><span><b>{r.name}</b>
+          <button className="ad-open" onClick={() => setEdit(r)}><span><span className="ad-name"><b>{r.name}</b>{r.dm_keywords ? <span className="ad-ch dm"><Send size={12} /> Komentar + DM</span> : <span className="ad-ch"><MessageCircle size={12} /> Komentar saja</span>}</span>
             <span className="ad-kw">{r.keywords.slice(0, 3).map(k => <em key={k}>{k}</em>)}{r.keywords.length > 3 && <small title={r.keywords.slice(3).join(", ")}>+{r.keywords.length - 3}</small>}</span>
-            <small>{[where, r.dm_keywords && "DM", r.require_follow && "wajib follow", r.lead && "diteruskan ke admin"].filter(Boolean).join(" · ")}{!!s?.link_sent && <> · <strong>{s.link_sent} link terkirim</strong></>}{!!s?.error && <i> · {s.error} gagal</i>}</small></span><ChevronRight size={18} /></button>
+            <small>{[where, r.require_follow && "wajib follow", r.lead && "diteruskan ke admin"].filter(Boolean).join(" · ")}{!!s?.link_sent && <> · <strong>{s.link_sent} link terkirim</strong></>}{!!s?.error && <i> · {s.error} gagal</i>}</small></span><ChevronRight size={18} /></button>
           <label className="ad-switch" title={r.active ? "Aktif" : "Nonaktif"}><input type="checkbox" aria-label={`Aktifkan ${r.name}`} checked={r.active} onChange={() => toggle(r)} /><span /></label>
         </article>; })}
       </section>
@@ -189,7 +190,8 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose, o
   const scope = (one: boolean) => { if (one === only) return; setOnly(one); if (one) setPicking(true); if (one) set({ media_ids: kept }); else { setKept(v.media_ids ?? []); set({ media_ids: [] }); } };
   const problem = only && !v.media_ids?.length ? "Pilih minimal satu postingan, atau ganti ke “Semua postingan”." : validate(v);
   const [tried, setTried] = useState(false), [picking, setPicking] = useState(!v.id || !v.media_ids?.length);
-  const submit = () => { setTried(true); if (!problem) onSave(); };
+  const [view, setView] = useState<"flow" | "form">(() => { try { const x = localStorage.getItem("forior-autodm-view"); if (x === "flow" || x === "form") return x; } catch { /* storage blocked */ } return window.innerWidth < 900 ? "form" : "flow"; });
+  const [sel, setSel] = useState(() => (window.innerWidth < 900 ? "" : "start")), first = useRef(JSON.stringify(v));
   const asks = !!v.choices?.length, picks = v.choices ?? [];
   const setPick = (i: number, p: Partial<Choice>) => set({ choices: picks.map((c, n) => (n === i ? { ...c, ...p } : c)) });
   // Switching keeps what was written: the first answer starts with the single link's text, and back.
@@ -198,12 +200,21 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose, o
   const a = { ...blank(), id: v.id ?? "preview", ...v } as Automation;
   const o = openingMessage(a, "rina.travel"), g = followGateMessage(a), l = linkMessage(withChoice(a, asks ? 0 : null));
   const addKw = () => { const k = kw.trim().replace(/,$/, ""); if (k && !(v.keywords ?? []).includes(k)) set({ keywords: [...(v.keywords ?? []), k] }); setKw(""); };
-  return <div className="modal-backdrop"><div className="quick-modal cp-modal ad-modal" role="dialog" aria-modal="true" aria-label="Automation">
-    <button className="modal-close" onClick={onClose} aria-label="Tutup"><X size={18} /></button>
-    <div className="cp-modal-head"><span className="modal-icon"><MessageCircle size={21} /></span><div><h2>{v.id ? "Edit automation" : "Automation baru"}</h2><p>Komentar dengan kata kunci → DM otomatis → cek follow → kirim link.</p></div></div>
-    <div className="ad-edit">
-      <div className="cx-form">
-        {!ready && <p className="x-empty cx-f wide">Koneksi Instagram belum lengkap. Automation bisa disimpan, tapi baru berjalan setelah langkah di “Koneksi Instagram” selesai.</p>}
+  // One set of fields, shown either under each other (Formulir) or per step beside the picture (Alur).
+  const answer = (i: number) => { const c = picks[i]; return <fieldset key={i} className="ad-choice"><legend>Jawaban {i + 1}{c.label.trim() && `: ${c.label}`}</legend>
+            {picks.length > 2 && <button type="button" className="outline-button" aria-label={`Hapus jawaban ${i + 1}`} onClick={() => set({ choices: picks.filter((_, n) => n !== i) })}><X size={14} /><span>Hapus jawaban</span></button>}
+            <label className="cx-f"><span>Tulisan tombol <b>*</b></span><input value={c.label} maxLength={20} onChange={e => setPick(i, { label: e.target.value })} placeholder="Villa" /></label>
+            <label className="cx-f"><span>Label tombol link</span><input value={c.link_label} maxLength={20} onChange={e => setPick(i, { link_label: e.target.value })} placeholder="Buka link" /></label>
+            <label className="cx-f wide"><span>Pesan</span><textarea rows={3} maxLength={640} value={c.message} onChange={e => setPick(i, { message: e.target.value })} /></label>
+            {docChips(c.link_url, link_url => setPick(i, { link_url }))}
+            <label className="cx-f wide"><span>URL <b>*</b></span><input value={c.link_url} onChange={e => setPick(i, { link_url: e.target.value })} placeholder="https://" inputMode="url" /></label></fieldset>; };
+  const single = <>
+        <label className="cx-f wide"><span>6 · Pesan link</span><textarea rows={2} maxLength={640} value={v.link_message ?? ""} onChange={e => set({ link_message: e.target.value })} /></label>
+        {docChips(v.link_url, link_url => set({ link_url }))}
+        <label className="cx-f"><span>URL <b>*</b></span><input value={v.link_url ?? ""} onChange={e => set({ link_url: e.target.value })} placeholder="https://forior.id/pricelist" inputMode="url" /></label>
+        <label className="cx-f"><span>Label tombol link</span><input value={v.link_label ?? ""} maxLength={20} onChange={e => set({ link_label: e.target.value })} placeholder="Buka link" /></label></>;
+  const more = picks.length < 6 && asks ? () => { set({ choices: [...picks, { label: "", message: "", link_label: "", link_url: "" }] }); setSel(`a${picks.length}`); } : undefined;
+  const start = <>
         {!v.id && <div className="cx-f wide"><span>Mulai dari contoh <small>isinya bisa diubah</small></span><div className="cx-chipsel">{DM_TEMPLATES[kind].map(t => <button type="button" key={t.id} className={v.name === t.fields.name ? "active" : ""} onClick={() => { const price = t.id === "pricelist" && docs.find(d => d.kind === "pricelist" && d.level !== "lux"), url = price ? docLink(price.slug) : ""; set({ ...t.fields, link_url: t.fields.link_url || url, choices: (t.fields.choices ?? []).map(c => ({ ...c, link_url: c.link_url || url })) }); }}>{t.label}</button>)}</div></div>}
         <label className="cx-f wide"><span>Nama automation <b>*</b></span><input value={v.name ?? ""} maxLength={80} onChange={e => set({ name: e.target.value })} placeholder="Pricelist foto interior" /></label>
         <div className="cx-f wide"><span>1 · Berlaku di</span><div className="cx-segs two">{([[true, "Postingan tertentu"], [false, "Semua postingan"]] as const).map(([one, l2]) => <button type="button" key={l2} aria-pressed={only === one} className={only === one ? "active" : ""} onClick={() => scope(one)}>{l2}</button>)}</div>
@@ -213,31 +224,64 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose, o
           <div className="cx-chipsel">{(v.keywords ?? []).map(k => <button type="button" key={k} className="active" onClick={() => set({ keywords: (v.keywords ?? []).filter(x => x !== k) })}>{k} <X size={12} /></button>)}<input value={kw} onChange={e => setKw(e.target.value)} onKeyDown={e => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addKw(); } }} onBlur={addKw} placeholder="PRICELIST, harga, info" aria-label="Tambah kata kunci" /></div></div>
         <div className="cx-f"><span>Cara cocok</span><div className="cx-segs two">{([["contains", "Mengandung kata"], ["exact", "Persis sama"]] as const).map(([m, l2]) => <button type="button" key={m} className={(v.match_mode ?? "contains") === m ? "active" : ""} onClick={() => set({ match_mode: m })}>{l2}</button>)}</div></div>
         <label className="cx-f ad-check"><input type="checkbox" checked={v.dm_keywords ?? false} onChange={e => set({ dm_keywords: e.target.checked })} /><span>Juga jalan jika kata kunci dikirim lewat DM</span></label>
+  </>;
+  const reply = <>
         <div className="cx-f wide"><span>3 · Balasan komentar publik <small>dipilih acak supaya tidak terlihat spam; kosongkan bila tidak perlu</small></span>
           {(v.public_replies ?? []).map((r, i) => <div key={i} className="ad-row"><textarea rows={1} value={r} maxLength={300} aria-label={`Balasan ${i + 1}`} onChange={e => set({ public_replies: (v.public_replies ?? []).map((x, n) => n === i ? e.target.value.replace(/\n/g, " ") : x) })} /><button className="outline-button" onClick={() => set({ public_replies: (v.public_replies ?? []).filter((_, n) => n !== i) })} aria-label="Hapus balasan"><X size={14} /></button></div>)}
           {(v.public_replies ?? []).length < 10 && <button type="button" className="cx-link ad-add" onClick={() => set({ public_replies: [...(v.public_replies ?? []), ""] })}><Plus size={13} /> Tambah variasi</button>}</div>
+  </>;
+  const opening = <>
         <label className="cx-f wide"><span>4 · DM pembuka <small>{"{nama}"} = username</small></span><textarea rows={3} maxLength={900} value={v.opening ?? ""} onChange={e => set({ opening: e.target.value })} /></label>
         <div className="cx-f wide"><span>Tombol di DM pembuka</span><div className="cx-segs two">{([[false, "Langsung kirim link"], [true, "Tanya dulu"]] as const).map(([on, l2]) => <button type="button" key={l2} aria-pressed={asks === on} className={asks === on ? "active" : ""} onClick={() => ask(on)}>{l2}</button>)}</div>{asks && <small>Setiap jawaban jadi satu tombol, dengan pesan dan link sendiri. Tulis pertanyaannya di DM pembuka.</small>}</div>
         {!asks && <label className="cx-f"><span>Label tombol</span><input value={v.button_label ?? ""} maxLength={20} onChange={e => set({ button_label: e.target.value })} placeholder="Kirim link" /></label>}
+  </>;
+  const follow = <>
         <label className="cx-f ad-check"><input type="checkbox" checked={v.require_follow ?? true} onChange={e => set({ require_follow: e.target.checked })} /><span><b>5 · Wajib follow dulu</b> sebelum link dikirim</span></label>
         {(v.require_follow ?? true) && <><label className="cx-f wide"><span>Pesan jika belum follow</span><textarea rows={2} maxLength={900} value={v.follow_prompt ?? ""} onChange={e => set({ follow_prompt: e.target.value })} /></label>
           <label className="cx-f"><span>Tombol cek ulang</span><input value={v.follow_button ?? ""} maxLength={20} onChange={e => set({ follow_button: e.target.value })} placeholder="Sudah follow" /></label></>}
-        {asks ? <div className="cx-f wide"><span>6 · Jawaban dan link</span>
-          {picks.map((c, i) => <fieldset key={i} className="ad-choice"><legend>Jawaban {i + 1}{c.label.trim() && `: ${c.label}`}</legend>
-            {picks.length > 2 && <button type="button" className="outline-button" aria-label={`Hapus jawaban ${i + 1}`} onClick={() => set({ choices: picks.filter((_, n) => n !== i) })}><X size={14} /></button>}
-            <label className="cx-f"><span>Tulisan tombol <b>*</b></span><input value={c.label} maxLength={20} onChange={e => setPick(i, { label: e.target.value })} placeholder="Villa" /></label>
-            <label className="cx-f"><span>Label tombol link</span><input value={c.link_label} maxLength={20} onChange={e => setPick(i, { link_label: e.target.value })} placeholder="Buka link" /></label>
-            <label className="cx-f wide"><span>Pesan</span><textarea rows={3} maxLength={640} value={c.message} onChange={e => setPick(i, { message: e.target.value })} /></label>
-            {docChips(c.link_url, link_url => setPick(i, { link_url }))}
-            <label className="cx-f wide"><span>URL <b>*</b></span><input value={c.link_url} onChange={e => setPick(i, { link_url: e.target.value })} placeholder="https://" inputMode="url" /></label></fieldset>)}
-          {picks.length < 6 && <button type="button" className="cx-link ad-add" onClick={() => set({ choices: [...picks, { label: "", message: "", link_label: "", link_url: "" }] })}><Plus size={13} /> Tambah jawaban</button>}</div> : <>
-        <label className="cx-f wide"><span>6 · Pesan link</span><textarea rows={2} maxLength={640} value={v.link_message ?? ""} onChange={e => set({ link_message: e.target.value })} /></label>
-        {docChips(v.link_url, link_url => set({ link_url }))}
-        <label className="cx-f"><span>URL <b>*</b></span><input value={v.link_url ?? ""} onChange={e => set({ link_url: e.target.value })} placeholder="https://forior.id/pricelist" inputMode="url" /></label>
-        <label className="cx-f"><span>Label tombol link</span><input value={v.link_label ?? ""} maxLength={20} onChange={e => set({ link_label: e.target.value })} placeholder="Buka link" /></label></>}
+  </>;
+  const lead = <>
         <div className="cx-f wide"><span>7 · Teruskan ke admin</span><label className="ad-check ad-lead-on"><input type="checkbox" checked={!!v.lead} onChange={e => set({ lead: e.target.checked ? { ...LEAD_DEFAULTS } : null })} /><span>Setelah link terkirim, minta lokasi dan nomor WhatsApp, lalu beri tahu admin</span></label></div>
         {v.lead && ([["ask", "Pertanyaan setelah link", 3], ["ask_phone", "Kalau nomornya belum diberikan (dikirim sekali)", 2], ["thanks", "Setelah nomor diterima", 2], ["later", "Kalau belum mau memberi nomor", 2], ["greet", "Sapaan WhatsApp ke klien", 3]] as const).map(([k, label, n]) => <label key={k} className="cx-f wide"><span>{label}{k === "greet" && <small>opsional, dikirim dari nomor Fonnte jam 08.00–21.30; {"{properti}"} = jawabannya. Kosongkan kalau admin menyapa sendiri</small>}</span><textarea rows={n} maxLength={600} value={v.lead?.[k] ?? ""} placeholder={k === "greet" ? "Halo Kak, saya admin FORIOR. Terima kasih sudah chat di Instagram soal foto {properti}. Boleh saya bantu pilihkan paketnya?" : LEAD_DEFAULTS[k]} onChange={e => set({ lead: { ...v.lead, [k]: e.target.value } })} /></label>)}
-      </div>
+  </>;
+  const url = (u?: string) => /^https:\/\/\S+$/.test(u ?? ""), clip = (t?: string, n = 90) => { const x = (t ?? "").replace(/\s+/g, " ").trim(); return x.length > n ? `${x.slice(0, n)}…` : x; };
+  const badStart = !v.name?.trim() || (!v.keywords?.length && !v.media_ids?.length) || (only && !v.media_ids?.length), badAnswer = (c: Choice) => !c.label.trim() || !url(c.link_url);
+  const replies = (v.public_replies ?? []).filter(x => x.trim()), before = v.require_follow ?? true ? "follow" : "open", ends = asks ? picks.map((_, i) => `a${i}`) : ["link"];
+  const columns: FlowNode[][] = [
+    [{ id: "start", title: "Saat ada yang kirim", icon: <Zap size={17} />, tone: "go", bad: badStart, body: <><span className="df-src">Komentar <small>{only ? `${v.media_ids?.length ?? 0} postingan` : "semua postingan"}</small></span>{v.dm_keywords && <span className="df-src dm">DM langsung</span>}<span className="df-kw">{(v.keywords ?? []).slice(0, 6).map(x => <i key={x}>{x}</i>)}{(v.keywords?.length ?? 0) > 6 && <i>+{v.keywords!.length - 6}</i>}</span></> },
+      replies.length ? { id: "reply", title: "Balas komentar", icon: <MessageCircle size={16} />, from: ["start"], body: <p>{clip(replies[0], 70)}{replies.length > 1 && <small> · {replies.length} variasi</small>}</p> } : { id: "reply", title: "Balas komentar", icon: null, add: () => { set({ public_replies: ["Sudah kami kirim ke DM ya! 📩"] }); setSel("reply"); } }],
+    [{ id: "open", title: "DM pembuka", icon: <Send size={16} />, from: ["start"], body: <><p>{clip(v.opening) || "(teks bawaan)"}</p><span className="df-btns">{(asks ? picks.map((c, i) => c.label || `Pilihan ${i + 1}`) : [v.button_label || "Kirim link"]).map((x, i) => <i key={i}>{x}</i>)}</span></> },
+      ...(before === "follow" ? [] : [{ id: "follow", title: "Wajib follow dulu", icon: null, add: () => { set({ require_follow: true }); setSel("follow"); } }])],
+    ...(before === "follow" ? [[{ id: "follow", title: "Cek follow", icon: <UserCheck size={16} />, from: ["open"], body: <p>Belum follow? {clip(v.follow_prompt, 70) || "Diminta follow dulu."}</p> }]] : []),
+    [...(asks ? picks.map((c, i): FlowNode => ({ id: `a${i}`, title: c.label || `Jawaban ${i + 1}`, icon: <Link2 size={16} />, from: [before], bad: badAnswer(c), body: <><p>{clip(c.message, 60)}</p><small className="df-url">{c.link_url.replace(/^https:\/\//, "").slice(0, 40)}</small></> })) : [{ id: "link", title: "Kirim link", icon: <Link2 size={16} />, from: [before], bad: !url(v.link_url), body: <><p>{clip(v.link_message, 70)}</p><small className="df-url">{(v.link_url ?? "").replace(/^https:\/\//, "").slice(0, 40)}</small></> }]),
+      ...(more ? [{ id: "more", title: "Tambah jawaban", icon: null, add: more }] : [])],
+    v.lead ? [{ id: "lead", title: "Minta lokasi & nomor WA", icon: <MessageCircle size={16} />, from: ends, body: <p>{clip(leadTexts(v.lead)!.ask, 80)}</p> }, { id: "admin", title: "Admin diberi tahu", icon: <Bell size={16} />, tone: "end", from: ["lead"], body: <p>WhatsApp admin, Discord, dan Leads &amp; Klien</p> }]
+      : [{ id: "lead", title: "Teruskan ke admin", icon: null, add: () => { set({ lead: { ...LEAD_DEFAULTS } }); setSel("lead"); } }]
+  ];
+  // A step can disappear while it is open (an answer removed, follow switched off): then nothing is selected.
+  const here = columns.flat().find(n => n.id === sel && !n.add), n = /^a(\d)$/.exec(sel)?.[1];
+  const panel = !here ? null : sel === "start" ? start : sel === "reply" ? reply : sel === "open" ? opening : sel === "follow" ? follow : sel === "link" ? single : n ? answer(Number(n)) : lead;
+  const submit = () => { setTried(true); if (!problem) return onSave(); const bad = columns.flat().find(x => x.bad); if (bad) setSel(bad.id); };
+  const close = async () => { if (JSON.stringify(v) === first.current || await confirmDialog("Tutup tanpa menyimpan? Perubahan di automation ini akan hilang.")) onClose(); };
+  const pickView = (x: "flow" | "form") => { setView(x); try { localStorage.setItem("forior-autodm-view", x); } catch { /* storage blocked */ } };
+  return <div className="ad-full" role="dialog" aria-modal="true" aria-label="Automation">
+    <header className="ad-bar">
+      <button className="icon-button" onClick={close} aria-label="Tutup"><ArrowLeft size={18} /></button>
+      <b>{v.name?.trim() || "Automation baru"}</b>
+      <div className="cx-segs two ad-view" role="group" aria-label="Tampilan">{([["flow", "Alur", Workflow], ["form", "Formulir", List]] as const).map(([x, l2, I]) => <button key={x} type="button" aria-pressed={view === x} className={view === x ? "active" : ""} onClick={() => pickView(x)}><I size={15} /> {l2}</button>)}</div>
+      <span className="ad-bar-end"><label className="ad-check"><input type="checkbox" checked={v.active ?? true} onChange={e => set({ active: e.target.checked })} /> Aktif</label>{onDelete && <button className="outline-button x-danger" onClick={onDelete} aria-label="Hapus automation" title="Hapus automation"><Trash2 size={15} /></button>}<button className="primary-button" onClick={submit}><Check size={15} /> Simpan</button></span>
+    </header>
+    {tried && problem && <p className="x-error ad-problem" role="alert">{problem}</p>}
+        {!ready && <p className="x-empty ad-notready">Koneksi Instagram belum lengkap. Automation bisa disimpan, tapi baru berjalan setelah langkah di “Koneksi Instagram” selesai.</p>}
+    {view === "flow" ? <div className="ad-flow">
+      <DmFlow columns={columns} selected={here ? sel : ""} onSelect={id => setSel(id === "admin" ? "lead" : id)} />
+      {panel ? <aside className="ad-panel" aria-label="Isi langkah"><div className="ad-panel-head"><b>{here!.title}</b><button className="icon-button" onClick={() => setSel("")} aria-label="Tutup langkah"><X size={16} /></button></div><div className="cx-form">{panel}</div></aside> : <aside className="ad-panel empty"><p>Klik salah satu langkah untuk mengubah isinya.</p></aside>}
+    </div> : <div className="ad-formview"><div className="ad-edit">
+      <div className="cx-form">{start}{reply}{opening}{follow}
+        {asks ? <div className="cx-f wide"><span>6 · Jawaban dan link</span>
+          {picks.map((_, i) => answer(i))}
+          {picks.length < 6 && <button type="button" className="cx-link ad-add" onClick={() => set({ choices: [...picks, { label: "", message: "", link_label: "", link_url: "" }] })}><Plus size={13} /> Tambah jawaban</button>}</div> : <>{single}</>}
+{lead}</div>
       <aside className="ad-phone" aria-label="Pratinjau percakapan">
         <div className="ad-screen">
           <div className="ad-post"><b>rina.travel</b> {(v.keywords ?? [])[0] ?? "PRICELIST"}{(v.public_replies ?? []).find(x => x.trim()) && <p><b>kamu</b> {(v.public_replies ?? []).find(x => x.trim())}</p>}</div>
@@ -251,7 +295,6 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose, o
           </div>
         </div>
       </aside>
-    </div>
-    <div className="cp-modal-actions">{onDelete && <button className="outline-button x-danger ad-del" onClick={onDelete} aria-label="Hapus automation" title="Hapus automation"><Trash2 size={15} /></button>}{tried && problem && <p className="x-error ad-problem" role="alert">{problem}</p>}<label className="ad-check"><input type="checkbox" checked={v.active ?? true} onChange={e => set({ active: e.target.checked })} /> Aktif</label><button className="outline-button" onClick={onClose}>Batal</button><button className="primary-button" onClick={submit}><Check size={15} /> Simpan</button></div>
-  </div></div>;
+    </div></div>}
+  </div>;
 }
