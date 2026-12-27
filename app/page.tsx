@@ -53,11 +53,12 @@ function navGroupsFor(kind: "personal" | "business" | undefined, role?: string):
     { name: "Content Plan", icon: CalendarDays },
     { name: "Feed Creator", icon: Type, fresh: true },
     { name: "Asset Library", icon: ImageIcon },
+    // Sends DMs in the brand's name, so only the owner sees it.
+    ...(role === "owner" ? [{ name: "Auto DM", icon: MessageCircle }] : []),
     // "Segera": only the workspace owner can open these, for testing.
     { name: "Production Studio", icon: Clapperboard, soon: true },
     { name: "Research & Insight", icon: Compass, label: "Insight", soon: true },
-    { name: "AI Agent Team", icon: Sparkles, soon: true },
-    { name: "Auto DM", icon: Send, soon: true }
+    { name: "AI Agent Team", icon: Sparkles, soon: true }
   ];
   if (kind === "business") return [
     // Workflow order: lead → quotation (Photo Planner sits under it) → shoot → project.
