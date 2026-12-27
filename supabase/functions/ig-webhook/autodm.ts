@@ -2,7 +2,8 @@
 // Pure, so it is unit-tested. The function does the network calls; this file decides what to send.
 
 /** One answer to the question in the opening DM, with what that answer gets. */
-export type Choice = { label: string; message: string; link_label: string; link_url: string };
+/** `also`: other words that mean this answer, comma-separated. `other`: also used for anything that fits no answer. */
+export type Choice = { label: string; message: string; link_label: string; link_url: string; also?: string; other?: boolean };
 export type Automation = {
   id: string; name: string; active: boolean;
   keywords: string[]; match_mode: "contains" | "exact"; media_ids: string[]; dm_keywords: boolean;
@@ -61,12 +62,12 @@ export const automationOf = (payload: string) => (payload.startsWith(PREFIX) ? p
 export const choiceOf = (payload: string) => { const n = /#(\d)$/.exec(payload)?.[1]; return n ? Number(n) : null; };
 /** The automation as it is for one answer: that answer's message and link. */
 export const withChoice = (a: Automation, i: number | null): Automation => { const c = i == null ? undefined : a.choices?.[i]; return c ? { ...a, link_message: c.message, link_label: c.link_label, link_url: c.link_url } : a; };
-/** Which answer a text is: the button itself, or (loose) a short typed reply such as "hotel kak" that fits only one. */
+/** Which answer a text is: the button itself, or (loose) typed words that point to exactly one ("resort di Ubud kak" with "resort" under Hotel). */
 export function matchChoice(a: Automation, text: string, loose: boolean): number | null {
   const t = norm(text), labels = (a.choices ?? []).map(c => norm(title(c.label, "")));
   const exact = labels.findIndex(l => l && l === t); if (exact >= 0) return exact;
-  if (!loose || t.split(" ").length > 3) return null;
-  const fits = labels.flatMap((l, i) => (l.split(" ").some(w => w.length > 3 && ` ${t} `.includes(` ${w} `)) ? [i] : []));
+  if (!loose) return null;
+  const fits = labels.flatMap((l, i) => ([...l.split(" ").filter(w => w.length > 3), ...(a.choices![i].also ?? "").split(",").map(norm)].some(w => w && ` ${t} `.includes(` ${w} `)) ? [i] : []));
   return fits.length === 1 ? fits[0] : null;
 }
 /** Typed replies that mean "send me the link" (fallback when buttons are not shown). */

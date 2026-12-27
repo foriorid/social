@@ -119,7 +119,9 @@ test("asking first: one button per answer, and each answer has its own link", ()
   assert.match((plain(o, a) as { text: string }).text, /salah satu: Rumah, Villa, Hotel/);
   assert.equal(withChoice(a, 2).link_url, "https://wa.me/1"); assert.equal(withChoice(a, null).link_url, base.link_url);
   assert.equal(matchChoice(a, "Hotel", false), 2); assert.equal(matchChoice(a, "hotel kak", true), 2); assert.equal(matchChoice(a, "hotel kak", false), null);
-  assert.equal(matchChoice(a, "villa atau hotel", true), null); assert.equal(matchChoice(a, "saya mau tanya soal hotel", true), null);
+  assert.equal(matchChoice(a, "villa atau hotel", true), null); assert.equal(matchChoice(a, "saya mau tanya soal hotel", true), 2);
+  const wide: Automation = { ...a, choices: a.choices!.map((c, i) => ({ ...c, also: ["kost, kos, ruko", "vila, guest house", "resort"][i] })) };
+  assert.equal(matchChoice(wide, "Kost\nTolong kirim paket dan harga nya", true), 0); assert.equal(matchChoice(wide, "ada guest house di Jogja", true), 1); assert.equal(matchChoice(wide, "kantor", true), null); assert.equal(matchChoice(wide, "resort", false), null);
   assert.equal(validate(a), null);
   assert.match(validate({ ...a, choices: a.choices!.slice(0, 1) })!, /dua pilihan/);
   assert.match(validate({ ...a, choices: [a.choices![0], { ...a.choices![0], label: "rumah" }] })!, /sama/);

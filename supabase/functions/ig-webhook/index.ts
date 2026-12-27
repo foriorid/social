@@ -8,8 +8,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
-import { automationOf, choiceOf, followGateMessage, linkMessage, matchChoice, matchComment, matchDm, matchStarter, NEEDED, newComments, newDms, openingMessage, parseWebhook, pickable, pickReply, plain, pollSince, readStarters, signatureOk, starterButtons, wantsLink, WEBHOOK_FIELDS, withChoice, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
-import { findPhone, greeting, isDecline, leadNotice, leadTexts, onlyAsks, personInChat, quietUntil, waitingDms, waitingNotice } from "./lead.ts";
+import { automationOf, choiceOf, followGateMessage, linkMessage, matchChoice, matchComment, matchDm, matchStarter, NEEDED, newComments, newDms, norm, openingMessage, parseWebhook, pickable, pickReply, plain, pollSince, readStarters, signatureOk, starterButtons, wantsLink, WEBHOOK_FIELDS, withChoice, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
+import { answerName, findPhone, greeting, isAck, isDecline, leadNotice, leadTexts, onlyAsks, personInChat, quietUntil, waitingDms, waitingNotice } from "./lead.ts";
 
 const GRAPH = "https://graph.facebook.com/v26.0";
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 });
@@ -82,13 +82,16 @@ async function report(c: Ctx, a: Automation | null, l: Lead) {
 }
 const openLead = async (c: Ctx, user: string) => (await sql`select * from public.dm_leads where workspace_id = ${c.ws}::uuid and ig_user = ${user} and updated_at > now() - interval '7 days'`)[0] as Lead | undefined;
 
-/** After the link: note who asked and ask for the place and number, once per person per week. */
-async function startLead(c: Ctx, a: Automation, sender: string, answer: string, username: string) {
+/** After the link: note who asked and ask for the place and number, once per person per week. `said`: what they already wrote with their answer. */
+async function startLead(c: Ctx, a: Automation, sender: string, answer: string, username: string, said: string) {
   const texts = leadTexts(a.lead); if (!texts) return;
   if (await openLead(c, sender)) { if (answer) await sql`update public.dm_leads set answer = ${answer}, automation_id = ${a.id}::uuid where workspace_id = ${c.ws}::uuid and ig_user = ${sender}`; return; }
   const name = username || String((await graph(c, `${encodeURIComponent(sender)}?fields=username`)).data?.username ?? "");
   await sql`insert into public.dm_leads (workspace_id, automation_id, ig_user, username, answer) values (${c.ws}::uuid, ${a.id}::uuid, ${sender}, ${name}, ${answer})
     on conflict (workspace_id, ig_user) do update set automation_id = excluded.automation_id, username = excluded.username, answer = excluded.answer, messages = '', phone = null, state = 'asked', status = 'Baru', notified_at = null, created_at = now(), updated_at = now()`;
+  const lead = said.split(/\s+/).length > 3 || findPhone(said) ? await openLead(c, sender) : undefined;
+  if (lead && findPhone(said)) return void await leadReply(c, lead, said); // the number came along: nothing left to ask
+  if (lead) await sql`update public.dm_leads set messages = ${said.slice(0, 1000)} where id = ${lead.id}::uuid`;
   const { err } = await send(c, { id: sender }, { text: texts.ask }, a); if (err) await log(c, "error", a, sender, err);
 }
 /** Their answer to that question. false: nothing left for the automation to do here. */
@@ -109,10 +112,10 @@ async function leadReply(c: Ctx, l: Lead, text: string): Promise<boolean> {
   return true;
 }
 
-/** `choice`: which answer they gave, for an automation that asks first; without one it asks (again). */
-async function deliverLink(c: Ctx, auto: Automation, sender: string, choice: number | null = null, username = "") {
+/** `choice`: which answer they gave, for an automation that asks first; without one it asks (again). `named`: their own word for it, when it was not a button. */
+async function deliverLink(c: Ctx, auto: Automation, sender: string, choice: number | null = null, username = "", said = "", named = "") {
   if (auto.choices?.length && !auto.choices[choice ?? -1]) { const { err } = await send(c, { id: sender }, openingMessage(auto), auto); await log(c, err ? "error" : "dm_sent", auto, sender, err ?? ""); return; }
-  const a = withChoice(auto, choice), answer = auto.choices?.[choice ?? -1]?.label ?? "";
+  const a = withChoice(auto, choice), answer = named || (auto.choices?.[choice ?? -1]?.label ?? "");
   if (a.require_follow) {
     const f = await follows(c, sender);
     if (f === false) { const { err } = await send(c, { id: sender }, followGateMessage(a, choice), a); await log(c, err ? "error" : "gated", a, sender, err ?? answer); return; }
@@ -120,7 +123,7 @@ async function deliverLink(c: Ctx, auto: Automation, sender: string, choice: num
   }
   const { err } = await send(c, { id: sender }, linkMessage(a), a);
   await log(c, err ? "error" : "link_sent", a, sender, err ?? answer);
-  if (!err) await startLead(c, a, sender, answer, username);
+  if (!err) await startLead(c, a, sender, answer, username, said);
 }
 
 async function handle(c: Ctx, e: WebhookEvent) {
@@ -153,10 +156,17 @@ async function handle(c: Ctx, e: WebhookEvent) {
   if (lead && await leadReply(c, lead, said)) return;
   if (a?.choices?.length) {
     // Once answered, only a tap on another button counts: they may now be telling us the name of their hotel.
-    const i = matchChoice(a, e.text, !last.answered);
-    if (i !== null) return await deliverLink(c, a, e.sender, i, name);
+    const i = matchChoice(a, e.text, !last.answered) ?? (last.answered ? null : matchChoice(a, said, true));
+    if (i !== null) {
+      // "Kost" goes with Rumah, but the admin should read what they said.
+      const own = norm(said).includes(norm(a.choices[i].label)) ? "" : answerName(said);
+      return await deliverLink(c, a, e.sender, i, name, said, own === "Lainnya" ? "" : own);
+    }
     const before = last.kind === "gated" ? a.choices.findIndex(x => x.label === last.detail) : -1;
     if (!last.answered && wantsLink(a, e.text)) return await deliverLink(c, a, e.sender, before < 0 ? null : before, name);
+    // "Kost", "ruko 3 lantai": not on the buttons, but they did answer. Better the general link than silence.
+    const other = a.choices.findIndex(x => x.other);
+    if (!last.answered && last.kind === "dm_sent" && other >= 0 && !again && !isAck(said) && !isDecline(said)) return await deliverLink(c, a, e.sender, other, name, said, answerName(said));
   } else if (a && wantsLink(a, e.text)) return await deliverLink(c, a, e.sender, null, name);
   // In a running conversation the keyword must be the whole request: "harga segini bisa nego?" is for a person.
   if (byKeyword && (!last || again)) { const { err } = await send(c, { id: e.sender }, openingMessage(byKeyword, name), byKeyword); await log(c, err ? "error" : "dm_sent", byKeyword, e.sender, err ?? ""); }
