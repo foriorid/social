@@ -2,6 +2,7 @@
 
 // Supabase: sign-in (invite only), workspaces, syncing the browser store to the database per workspace,
 // and the server API that holds the shared API keys.
+import { clearFeed } from "./feedhistory";
 import { createClient, type Session } from "@supabase/supabase-js";
 import { clearWorkspaceCache, isGlobalKey, localKeysOf, onStoreWrite, readStored, setStoreSpace, storeSpace, writeStored } from "./store";
 
@@ -199,6 +200,7 @@ export async function setNewPassword(password: string) {
 
 export async function signOut() {
   await flush();
+  clearFeed();
   await supabase.auth.signOut();
   clearWorkspaceCache();
   setCloud({ ...CLOUD_OFF, ready: true });
