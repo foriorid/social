@@ -3550,7 +3550,7 @@ body:has(.qb-pick) .qb-bottom, body:has(.qb-pick) .qb-fab { display:none; } .qb-
 .fc-guide { position:absolute; left:50%; top:0; bottom:0; width:0; border-left:1px dashed #ff4fa3; pointer-events:none; }
 .fc-save { display:flex; align-items:center; gap:10px; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:12px; }
 .fc-save .fc-out { flex:1; min-width:180px; }
-.fc-save-btn { display:inline-flex; align-items:center; gap:7px; }
+.fc-save-btn { display:inline-flex; align-items:center; gap:7px; } .fc-save-btn:disabled { opacity:.5; cursor:not-allowed; }
 .fc-seg { display:inline-flex; gap:3px; padding:3px; border-radius:10px; background:#f4f0fb; }
 .fc-seg button { border:0; background:transparent; color:#6f6782; border-radius:8px; padding:7px 10px; font-weight:700; font-size:12.5px; display:grid; place-items:center; }
 .fc-seg button.on { background:#fff; color:#6a3fd0; box-shadow:0 1px 6px rgba(70,40,120,.12); }
@@ -4074,6 +4074,7 @@ a.qb-pf-item { color:inherit; text-decoration:none; }
 .kt-thumb { position:relative; display:grid; place-items:center; aspect-ratio:4/5; border-radius:12px; overflow:hidden; background:#f3eefb; color:#8754e4; margin-bottom:3px; } .kt-thumb img, .kt-thumb video { width:100%; height:100%; object-fit:cover; }
 .kt-thumb i { position:absolute; left:8px; bottom:8px; display:flex; align-items:center; gap:5px; padding:4px 9px; border-radius:999px; background:rgba(20,12,34,.78); color:#fff; font-style:normal; font-size:12px; font-weight:700; }
 .kt-act { display:flex; gap:6px; margin-top:auto; } .kt-act a { flex:1; } .kt-act .x-danger { margin-left:auto; min-width:44px; }
+.kt-act { flex-wrap:wrap; } .kt-act a { flex:1 1 100%; padding-inline:8px; } .kt-act .kt-dm { flex:1 0 auto; padding-inline:8px; } @media (max-width:760px) { .kt-act a, .kt-act .kt-dm { font-size:12.5px; padding-inline:2px; } .kt-act .kt-dm svg { display:none; } } .kt-dm.on { color:#15803d; border-color:#a7d7b8; }
 .kt-form { display:flex; flex-direction:column; gap:14px; }
 .kt-files { display:flex; flex-wrap:wrap; gap:10px; } .kt-files figure { position:relative; width:104px; margin:0; } .kt-files img, .kt-files video { width:104px; height:130px; object-fit:cover; border-radius:10px; background:#1b1235; display:block; }
 .kt-files figure > button { position:absolute; right:4px; top:4px; width:28px; height:28px; display:grid; place-items:center; border:0; border-radius:50%; background:rgba(20,12,34,.78); color:#fff; }

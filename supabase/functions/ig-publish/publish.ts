@@ -29,6 +29,9 @@ export function kindOf(types: string[]): { kind: Kind } | { error: string } {
   return types.length === 1 ? { kind: "feed" } : types.length <= 10 ? { kind: "carousel" } : { error: "Carousel maksimal 10 gambar." };
 }
 
+/** Instagram's API only takes feed images between 4:5 and 1.91:1 (half a percent off is rounding, not a different shape). */
+export const fitsFeed = (w: number, h: number) => w / h >= 0.8 * 0.995 && w / h <= 1.91 * 1.005;
+
 const idOf = (r: Record<string, unknown>) => { const id = r.id; if (typeof id !== "string" || !id) throw new GraphError("Instagram tidak mengembalikan ID."); return id; };
 
 /** Hands the files to Instagram; returns the container to publish once it is ready. */

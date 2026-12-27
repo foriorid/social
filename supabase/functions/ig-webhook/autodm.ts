@@ -25,9 +25,10 @@ export function hits(a: Pick<Automation, "keywords" | "match_mode">, text: strin
   return a.keywords.map(norm).filter(Boolean).some(k => a.match_mode === "exact" ? t === k : ` ${t} `.includes(` ${k} `));
 }
 
-/** First active automation for a comment on this media (empty media list = every post and reel). */
+/** The automation for a comment on this media: one made for this post wins from a general one (empty media list = every post and reel). */
 export function matchComment(autos: Automation[], text: string, mediaId: string): Automation | null {
-  return autos.find(a => a.active && (!a.media_ids.length || a.media_ids.includes(mediaId)) && (a.keywords.length > 0 || a.media_ids.length > 0) && hits(a, text)) ?? null;
+  const on = autos.filter(a => a.active && hits(a, text));
+  return on.find(a => a.media_ids.includes(mediaId)) ?? on.find(a => !a.media_ids.length && a.keywords.length > 0) ?? null;
 }
 
 /** First active automation that also listens to the keyword in DMs. */

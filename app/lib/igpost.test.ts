@@ -50,3 +50,9 @@ test("a token with several accounts never picks one by itself", () => {
   assert.deepEqual(pickAccount([a, b], "2"), { account: b });
   assert.ok("error" in pickAccount([a, b], "3") && "error" in pickAccount([], ""));
 });
+
+test("feed images must be between 4:5 and 1.91:1", async () => {
+  const { fitsFeed } = await import("../../supabase/functions/ig-publish/publish.ts");
+  assert.ok(fitsFeed(1080, 1350) && fitsFeed(1439, 1799) && fitsFeed(1, 1) && fitsFeed(6000, 4000));
+  assert.ok(!fitsFeed(1080, 1920) && !fitsFeed(3, 4) && !fitsFeed(3000, 1000));
+});
