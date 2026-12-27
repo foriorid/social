@@ -2,6 +2,7 @@
 
 // Konten: the short way from idea to Instagram. One card = title, files, caption, time. Ide → Terjadwal → Tayang.
 // The `ig-publish` Edge Function posts what is due; this page only writes rows and uploads files.
+import { PhotoPicker } from "./photo-picker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, AtSign, CalendarClock, Check, ChevronLeft, ChevronRight, ExternalLink, Film, ImageIcon, Images, Lightbulb, Loader2, Maximize2, MessageCircle, Plus, Send, Trash2, Unplug, Upload, X } from "lucide-react";
 import { confirmDialog } from "./lib/confirm";
@@ -179,9 +180,9 @@ function Connection({ account, owner, onChange }: { account: Account | null | un
 }
 
 function Editor({ value, ws, canPost, account, onClose, onSaved }: { value: Edit; ws: string; canPost: boolean; account: Account | null; onClose: () => void; onSaved: (t: Tab) => void }) {
-  const [v, setV] = useState(value), [busy, setBusy] = useState(""), [err, setErr] = useState(""), [view, setView] = useState<View | null>(null);
+  const [v, setV] = useState(value), [busy, setBusy] = useState(""), [err, setErr] = useState(""), [view, setView] = useState<View | null>(null), [fetching, setFetching] = useState(false);
   const set = (p: Partial<Edit>) => { setV(o => ({ ...o, ...p })); setErr(""); };
-  const add = (files: FileList | null) => {
+  const add = (files: FileList | File[] | null) => {
     const list = [...(files ?? [])]; if (!list.length) return;
     const big = list.find(f => f.type.startsWith("video/") && f.size > MAX_FILE); if (big) return setErr(`${big.name} lebih dari 50 MB. Kecilkan dulu videonya.`);
     const items = [...v.items, ...list.map(f => ({ key: crypto.randomUUID(), file: f, url: URL.createObjectURL(f), video: f.type.startsWith("video/") }))];
@@ -211,7 +212,7 @@ function Editor({ value, ws, canPost, account, onClose, onSaved }: { value: Edit
       onSaved(to);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setBusy(""); }
   };
-  return <>{view && <Lightbox view={view} onChange={setView} />}<div className="modal-backdrop" onClick={busy ? undefined : onClose}><div className="quick-modal cp-modal" role="dialog" aria-label="Konten" onClick={e => e.stopPropagation()}>
+  return <>{view && <Lightbox view={view} onChange={setView} />}{fetching && <PhotoPicker max={Math.max(1, 10 - v.items.length)} onClose={() => setFetching(false)} onPick={files => { setFetching(false); add(files); }} />}<div className="modal-backdrop" onClick={busy ? undefined : onClose}><div className="quick-modal cp-modal" role="dialog" aria-label="Konten" onClick={e => e.stopPropagation()}>
     <button className="modal-close" onClick={onClose} disabled={!!busy} aria-label="Tutup"><X size={18} /></button>
     <div className="cp-modal-head"><span className="modal-icon"><Send size={21} /></span><div><h2>{v.id ? "Edit konten" : "Konten baru"}</h2><p>Judul saja sudah cukup untuk menyimpan ide.</p></div></div>
     <div className="kt-form">
@@ -221,6 +222,7 @@ function Editor({ value, ws, canPost, account, onClose, onSaved }: { value: Edit
           {v.items.map((i, n) => <figure key={i.key}>{i.video ? <video src={i.url} muted playsInline controls /> : <button type="button" className="kt-view" title="Perbesar" aria-label={`Perbesar gambar ${n + 1}`} onClick={() => setView({ title: v.title, index: n, items: v.items })}><img src={i.url} alt={`Slide ${n + 1}`} /></button>}<button type="button" onClick={() => set({ items: v.items.filter(x => x.key !== i.key) })} aria-label={`Hapus file ${n + 1}`}><X size={13} /></button>
             {v.items.length > 1 && <figcaption><button type="button" disabled={!n} onClick={() => move(n, -1)} aria-label="Geser ke kiri">‹</button>{n + 1}<button type="button" disabled={n === v.items.length - 1} onClick={() => move(n, 1)} aria-label="Geser ke kanan">›</button></figcaption>}</figure>)}
           <label className="kt-add"><Upload size={18} /><span>Tambah file</span><input type="file" multiple accept="image/*,video/mp4" onChange={e => { add(e.target.files); e.target.value = ""; }} /></label>
+          {v.items.length < 10 && <button type="button" className="kt-add" onClick={() => setFetching(true)}><Images size={18} /><span>Dari project</span></button>}
         </div></div>
       <label className="cx-f wide"><span>Caption <small>{v.caption.length}/2200</small></span><textarea rows={6} maxLength={2200} value={v.caption} onChange={e => set({ caption: e.target.value })} placeholder="Caption dan hashtag" /></label>
       {canPost && <label className="cx-f wide"><span>Tayang <small>jam di perangkat Anda</small></span><input type="datetime-local" value={v.when} min={local(new Date())} onChange={e => set({ when: e.target.value })} /></label>}

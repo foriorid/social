@@ -11,13 +11,15 @@ import { navigate } from "./lib/hashnav";
 import { supabase } from "./lib/cloud";
 import { useStored } from "./lib/store";
 import { idr, newQuote, rid, shortIdr, slugify, type Quote } from "./lib/quote";
-import { absoluteImages, CAT_LABEL, DEFAULT_PRICELIST, needsTransport, withDefaultImages, packageSections, parseChoice, withTransport, type PickedPackage, type PriceCat, type PricePackage } from "./lib/pricelist";
+import { absoluteImages, CAT_LABEL, DEFAULT_PRICELIST, needsTransport, withDefaultImages, packageSections, parseChoice, withTransport, LEVEL_LABEL, type PickedPackage, type PriceCat, type PriceLevel, type PricePackage } from "./lib/pricelist";
 import { notify } from "./modules";
 
-export function usePricelist(): [PricePackage[], (next: PricePackage[] | ((old: PricePackage[]) => PricePackage[])) => void] {
-  const [list, setList] = useStored<PricePackage[]>("pricelist", DEFAULT_PRICELIST);
+const NONE: PricePackage[] = [];
+export function usePricelist(level: PriceLevel = "corp"): [PricePackage[], (next: PricePackage[] | ((old: PricePackage[]) => PricePackage[])) => void] {
+  const [list, setList] = useStored<PricePackage[]>(level === "lux" ? "pricelistLux" : "pricelist", level === "lux" ? NONE : DEFAULT_PRICELIST);
   return [withDefaultImages(list), setList];
 }
+const LevelTabs = ({ level, onChange }: { level: PriceLevel; onChange: (l: PriceLevel) => void }) => <div className="qb-seg pl-level" role="tablist" aria-label="Level pricelist">{(["corp", "lux"] as const).map(l => <button key={l} role="tab" aria-selected={level === l} className={level === l ? "on" : ""} onClick={() => onChange(l)}><b>{LEVEL_LABEL[l]}</b></button>)}</div>;
 /** Where this app is served from (domain root on Vercel, /social on GitHub Pages), for absolute photo URLs. */
 export const appOrigin = () => (typeof window === "undefined" ? "" : `${window.location.origin}${window.location.pathname.replace(/\/[^/]*$/, "")}`);
 const imgSrc = (img?: string) => (img ? (img.startsWith("/") ? appOrigin() + img : img) : "");
@@ -31,7 +33,8 @@ const ago = (iso: string) => { const m = Math.round((Date.now() - Date.parse(iso
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 
 export function PricelistPage({ openQuote }: { openQuote?: (id: string) => void }) {
-  const [list, setList] = usePricelist();
+  const [level, setLevel] = useState<PriceLevel>("corp"), lux = level === "lux";
+  const [list, setList] = usePricelist(level);
   const [edit, setEdit] = useState<PricePackage | null>(null);
   const [quotes, setQuotes] = useStored<Quote[]>("quotes", []);
   const sentLinks = quotes.filter(q => q.kind === "pricelist" && q.publishedAt);
@@ -44,15 +47,17 @@ export function PricelistPage({ openQuote }: { openQuote?: (id: string) => void 
   const save = (p: PricePackage) => { setList(l => (l.some(x => x.id === p.id) ? l.map(x => (x.id === p.id ? p : x)) : [...l, p])); setEdit(null); notify("Pricelist disimpan."); };
   const remove = async (p: PricePackage) => { if (!await confirmDialog(`Hapus paket "${p.name}" dari pricelist? Penawaran yang sudah dibuat tidak berubah.`)) return; setList(l => l.filter(x => x.id !== p.id)); setEdit(null); };
   return <section className="pl-page">
-    <button className="pl-send" onClick={() => setSending(true)}><span><Send size={18} /></span><span><b>Kirim pricelist ke klien</b><small>Link pribadi, klien pilih paket sendiri</small></span></button>
+    <LevelTabs level={level} onChange={setLevel} />
+    <button className="pl-send" disabled={!list.length} onClick={() => setSending(true)}><span><Send size={18} /></span><span><b>Kirim pricelist {lux ? "Lux" : "Corp"} ke klien</b><small>Link pribadi, klien pilih paket sendiri</small></span></button>
     {sentLinks.length > 0 && <><h4 className="pl-grp">Pricelist terkirim · {sentLinks.length}</h4>
       {sentLinks.map(q => { const ap = approvals[q.slug], o = opens[q.slug]; return <button key={q.id} className="panel pl-sent" onClick={() => setOpenId(q.id)}>
         <span className="pl-av">{(q.client.name || "?").charAt(0).toUpperCase()}</span>
         <span className="pl-x"><b>{q.client.name}</b><small>{[q.client.location, `dikirim ${ago(q.publishedAt!)}`].filter(Boolean).join(" · ")}</small></span>
         {ap ? <em className="pl-st ok">✓ {ap.title || "Memilih paket"}</em> : o ? <em className="pl-st op">Dibuka {o.n}×</em> : <em className="pl-st nw">Belum dibuka</em>}
       </button>; })}</>}
-    {sending && <SendPricelistModal list={list} onClose={() => setSending(false)} onSent={q => { setQuotes(l => [q, ...l]); setSending(false); setOpenId(q.id); }} />}
-    <h4 className="pl-grp">Paket</h4>
+    {sending && <SendPricelistModal list={list} level={level} onClose={() => setSending(false)} onSent={q => { setQuotes(l => [q, ...l]); setSending(false); setOpenId(q.id); }} />}
+    <h4 className="pl-grp">Paket {LEVEL_LABEL[level]}</h4>
+    {lux && !list.length && <p className="panel qb-card-p qb-muted">Belum ada paket Lux. Tambahkan paket untuk hotel, resort, dan properti luxury di sini. Harga Corp tidak berubah.</p>}
     <button className="cx-link pl-open" onClick={() => navigate("Asset Library")}>Butuh satu link pricelist untuk semua orang? Buat di Brand &amp; Dokumen</button>
     <p className="pl-note">Harga termasuk transport <b>Jakarta Kota</b>. Lokasi di luar Jakarta otomatis mendapat baris "Transport luar kota" di biaya operasional saat paket dimasukkan ke penawaran.</p>
     {CATS.map(cat => { const items = list.filter(p => p.cat === cat); return items.length ? <div key={cat}>
@@ -64,7 +69,7 @@ export function PricelistPage({ openQuote }: { openQuote?: (id: string) => void 
       </button>)}
     </div> : null; })}
     <button className="primary-button qb-wide" onClick={() => setEdit({ id: rid(), cat: "Foto", name: "", price: 0, per: "unit", includes: [] })}><Plus size={15} /> Paket baru</button>
-    <button className="outline-button qb-wide" onClick={async () => { if (await confirmDialog("Kembalikan pricelist ke versi FORIOR 2026? Perubahan Anda di pricelist akan hilang (penawaran tidak berubah).")) setList(DEFAULT_PRICELIST); }}>Kembalikan ke pricelist 2026</button>
+    {!lux && <button className="outline-button qb-wide" onClick={async () => { if (await confirmDialog("Kembalikan pricelist ke versi FORIOR 2026? Perubahan Anda di pricelist akan hilang (penawaran tidak berubah).")) setList(DEFAULT_PRICELIST); }}>Kembalikan ke pricelist 2026</button>}
     {edit && <PackageEditor value={edit} isNew={!list.some(x => x.id === edit.id)} onSave={save} onDelete={() => remove(edit)} onClose={() => setEdit(null)} />}
   </section>;
 }
@@ -100,8 +105,9 @@ function PackageEditor({ value, isNew, onSave, onDelete, onClose }: { value: Pri
 }
 
 /** "+ Dari pricelist": pick packages, set how many units, tick add-ons; returns the picks. */
-export function PricelistPicker({ onClose, onPick }: { onClose: () => void; onPick: (picked: PickedPackage[]) => void }) {
-  const [list] = usePricelist();
+export function PricelistPicker({ onClose, onPick }: { onClose: () => void; onPick: (picked: PickedPackage[], list: PricePackage[]) => void }) {
+  const [level, setLevel] = useState<PriceLevel>("corp");
+  const [list] = usePricelist(level);
   const [cat, setCat] = useState<PriceCat | "">("");
   const [sel, setSel] = useState<Record<string, PickedPackage>>({});
   const toggle = (p: PricePackage) => setSel(s => { const n = { ...s }; if (n[p.id]) delete n[p.id]; else n[p.id] = { id: p.id, qty: 1, addons: [] }; return n; });
@@ -111,6 +117,7 @@ export function PricelistPicker({ onClose, onPick }: { onClose: () => void; onPi
   return createPortal(<div className="modal-backdrop" role="dialog" aria-label="Tambah dari pricelist" onClick={onClose}><div className="quick-modal cp-modal pl-pick" onClick={e => e.stopPropagation()}>
     <div className="qb-pick-head"><b>Tambah dari pricelist</b><button className="qb-icon" onClick={onClose} aria-label="Tutup"><X size={17} /></button></div>
     <p className="qb-muted">Pilih paket dan jumlahnya. Isi dan harga masuk otomatis, tetap bisa diubah.</p>
+    <LevelTabs level={level} onChange={l => { setLevel(l); setSel({}); }} />
     <div className="qb-chips">{(["", ...CATS] as const).map(c => <button key={c} className={cat === c ? "on" : ""} onClick={() => setCat(c)}>{c ? CAT_LABEL[c] : "Semua"}</button>)}</div>
     <div className="pl-list">{list.filter(p => !cat || p.cat === cat).map(p => { const s = sel[p.id]; return <div key={p.id} className={`pl-pk${s ? " on" : ""}`}>
       <button className="pl-hit" onClick={() => toggle(p)} aria-pressed={!!s}><span className={`pl-ic ${p.cat}`}><CatIcon cat={p.cat} /></span><span className="pl-x"><b>{p.name}</b><small>{sub(p)}</small>{p.fit && <span className="pl-tags"><em>{p.fit}</em></span>}</span><span className="pl-pr">{shortIdr(p.price)}<small>per {p.per}</small></span></button>
@@ -118,14 +125,14 @@ export function PricelistPicker({ onClose, onPick }: { onClose: () => void; onPi
         <div className="pl-qty"><button aria-label="Kurangi" onClick={() => upd(p.id, { qty: Math.max(1, s.qty - 1) })}><Minus size={14} /></button><b>{s.qty}</b><button aria-label="Tambah" onClick={() => upd(p.id, { qty: Math.min(50, s.qty + 1) })}><Plus size={14} /></button><small>{p.per}</small></div>
         {p.addons?.map(a => <label key={a.id} className="pl-add"><input type="checkbox" checked={!!s.addons?.includes(a.id)} onChange={e => upd(p.id, { addons: e.target.checked ? [...(s.addons ?? []), a.id] : (s.addons ?? []).filter(x => x !== a.id) })} />+ {a.name} ({shortIdr(a.price)})</label>)}
       </div>}
-    </div>; })}</div>
+    </div>; })}{!list.length && <p className="x-empty">Belum ada paket Lux. Isi di Penawaran › Pricelist › Lux.</p>}</div>
     <div className="pl-sum"><span>{picked.length} paket</span><b>{idr(total)}</b></div>
-    <div className="cp-modal-actions"><button className="outline-button" onClick={onClose}>Batal</button><button className="primary-button" disabled={!picked.length} onClick={() => onPick(picked)}><Plus size={15} /> Masukkan ke penawaran</button></div>
+    <div className="cp-modal-actions"><button className="outline-button" onClick={onClose}>Batal</button><button className="primary-button" disabled={!picked.length} onClick={() => onPick(picked, list)}><Plus size={15} /> Masukkan ke penawaran</button></div>
   </div></div>, document.body);
 }
 
 /** Makes a personal pricelist link for one client: the chosen categories' packages, an opening message, and who it is for. */
-function SendPricelistModal({ list, onClose, onSent }: { list: PricePackage[]; onClose: () => void; onSent: (q: Quote) => void }) {
+function SendPricelistModal({ list, level, onClose, onSent }: { list: PricePackage[]; level: PriceLevel; onClose: () => void; onSent: (q: Quote) => void }) {
   const cats = CATS.filter(c => list.some(p => p.cat === c));
   const [form, setForm] = useState({ name: "", location: "", intro: "", days: 14, cats: cats as PriceCat[] });
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
@@ -148,7 +155,7 @@ function SendPricelistModal({ list, onClose, onSent }: { list: PricePackage[]; o
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); setBusy(false); }
   };
   return createPortal(<div className="modal-backdrop" role="dialog" aria-label="Kirim pricelist" onClick={onClose}><div className="quick-modal cp-modal pl-edit" onClick={e => e.stopPropagation()}>
-    <div className="qb-pick-head"><b>Kirim pricelist</b><button className="qb-icon" onClick={onClose} aria-label="Tutup"><X size={17} /></button></div>
+    <div className="qb-pick-head"><b>Kirim pricelist {LEVEL_LABEL[level]}</b><button className="qb-icon" onClick={onClose} aria-label="Tutup"><X size={17} /></button></div>
     <p className="qb-muted">Halaman pricelist pribadi untuk satu klien. Tercatat di daftar "Pricelist terkirim".</p>
     <label className="qb-f"><span>Ditujukan untuk</span><input autoFocus value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="Rina — MytePro" /></label>
     <label className="qb-f"><span>Lokasi project (opsional)</span><input value={form.location} onChange={e => setForm(f => ({ ...f, location: e.target.value }))} placeholder="Sentul, Bogor" /></label>
