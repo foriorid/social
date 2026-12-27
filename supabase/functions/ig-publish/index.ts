@@ -1,10 +1,10 @@
 // Instagram posting per workspace. Two callers:
-// - pg_cron with the shared cron key: job "run" (due posts, every minute) and "daily" (renew tokens, drop old files);
+// - pg_cron with the shared cron key: job "run" (due posts, every minute) and "daily" (drop old files);
 // - the signed-in user: status / connect / disconnect of the workspace's Instagram account.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
-import { containerState, createContainer, GRAPH, GraphError, isToken, MAYBE_LIVE, publish, type Call, type Kind } from "./publish.ts";
+import { containerState, createContainer, GRAPH, GraphError, isToken, MAYBE_LIVE, pickAccount, publish, type Account, type Call, type Kind } from "./publish.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -29,7 +29,7 @@ const caller = (token: string): Call => async (method, path, params = {}) => {
   if (!r.ok) { if (r.status >= 500) throw new Error(`HTTP ${r.status}`); throw new GraphError(`Instagram error ${r.status}`); }
   return data;
 };
-const accountOf = async (ws: string) => (await sql`select t.ig_user_id, t.username, t.expires_at, d.decrypted_secret as token from private.ig_tokens t join vault.decrypted_secrets d on d.id = t.secret_id where t.workspace_id = ${ws}::uuid`)[0] as { ig_user_id: string; username: string; expires_at: Date; token: string } | undefined;
+const accountOf = async (ws: string) => (await sql`select t.ig_user_id, t.username, t.expires_at, d.decrypted_secret as token from private.ig_tokens t join vault.decrypted_secrets d on d.id = t.secret_id where t.workspace_id = ${ws}::uuid`)[0] as { ig_user_id: string; username: string; expires_at: Date | null; token: string } | undefined;
 
 type Row = { id: string; workspace_id: string; kind: Kind; caption: string; media: string[]; status: string; container_id: string | null; started_at: Date | null };
 const WAIT_MAX = 30 * 60_000;
@@ -80,12 +80,6 @@ async function run() {
 }
 
 async function daily() {
-  for (const t of await sql`select t.workspace_id, t.secret_id, d.decrypted_secret as token from private.ig_tokens t join vault.decrypted_secrets d on d.id = t.secret_id where t.expires_at < now() + interval '30 days' and t.updated_at < now() - interval '1 day'`) {
-    const r = await fetch(`https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(t.token)}`).then(x => x.json()).catch(() => null);
-    if (!r?.access_token) { console.error("ig refresh", t.workspace_id, r?.error?.message ?? "gagal"); continue; }
-    await sql`select vault.update_secret(${t.secret_id}::uuid, ${r.access_token})`;
-    await sql`update private.ig_tokens set expires_at = now() + make_interval(secs => ${Number(r.expires_in) || 5184000}), updated_at = now() where workspace_id = ${t.workspace_id}`;
-  }
   for (const p of await sql`select id, media from public.ig_posts where status = 'published' and not media_deleted and published_at < now() - interval '3 days' limit 50`) {
     const { error } = await admin.storage.from("ig-media").remove(p.media);
     if (!error) await sql`update public.ig_posts set media_deleted = true where id = ${p.id}`;
@@ -121,18 +115,23 @@ Deno.serve(async req => {
     }
     if (body.action === "connect") {
       const token = String(body.token ?? "").trim();
-      if (!isToken(token)) return fail("input", "Ini bukan token Instagram. Token yang benar diawali huruf IG, dari menu “Generate token”.");
+      if (!isToken(token)) return fail("input", "Ini bukan token Instagram. Token yang benar diawali huruf EAA, dari tombol “Generate token”.");
       const call = caller(token);
-      const me = await call("GET", "me", { fields: "user_id,username,account_type" });
-      const ig = String(me.user_id ?? ""), username = String(me.username ?? "");
-      if (!ig || !username) return fail("upstream", "Token diterima, tetapi akunnya tidak terbaca.", 502);
+      const mine = await call("GET", "me/assigned_instagram_accounts", { fields: "id,username", limit: "50" });
+      const picked = pickAccount((Array.isArray(mine.data) ? mine.data : []) as Account[], String(body.igUserId ?? ""));
+      if ("error" in picked) return fail("input", picked.error);
+      if ("choose" in picked) return json({ choose: picked.choose });
+      const { id: ig, username } = picked.account;
       await call("GET", `${ig}/content_publishing_limit`, { fields: "quota_usage" }); // refused when the posting permission is missing
+      // 0 = never expires. Only used to tell the owner, so a refusal here does not block connecting.
+      const info = await call("GET", "debug_token", { input_token: token }).then(r => r.data as { expires_at?: number }, () => null);
+      const expires = info?.expires_at ? new Date(info.expires_at * 1000) : null;
       const [other] = await sql`select w.name from private.ig_tokens t join public.workspaces w on w.id = t.workspace_id where t.ig_user_id = ${ig} and t.workspace_id <> ${ws}::uuid`;
       if (other) return fail("input", `@${username} sudah tersambung ke workspace ${other.name}.`);
       const [old] = await sql`select secret_id from private.ig_tokens where workspace_id = ${ws}::uuid`;
-      if (old) { await sql`select vault.update_secret(${old.secret_id}::uuid, ${token})`; await sql`update private.ig_tokens set ig_user_id = ${ig}, username = ${username}, expires_at = now() + interval '60 days', updated_at = now() where workspace_id = ${ws}::uuid`; }
-      else { const [s] = await sql`select vault.create_secret(${token}, ${`ig:${ws}`}) as id`; await sql`insert into private.ig_tokens (workspace_id, secret_id, ig_user_id, username, expires_at) values (${ws}::uuid, ${s.id}::uuid, ${ig}, ${username}, now() + interval '60 days')`; }
-      return json({ account: { username } });
+      if (old) { await sql`select vault.update_secret(${old.secret_id}::uuid, ${token})`; await sql`update private.ig_tokens set ig_user_id = ${ig}, username = ${username}, expires_at = ${expires}, updated_at = now() where workspace_id = ${ws}::uuid`; }
+      else { const [s] = await sql`select vault.create_secret(${token}, ${`ig:${ws}`}) as id`; await sql`insert into private.ig_tokens (workspace_id, secret_id, ig_user_id, username, expires_at) values (${ws}::uuid, ${s.id}::uuid, ${ig}, ${username}, ${expires})`; }
+      return json({ account: { username, expiresAt: expires } });
     }
     return fail("input", "Aksi tidak dikenal.");
   } catch (e) {

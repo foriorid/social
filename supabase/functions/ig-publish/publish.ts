@@ -1,14 +1,23 @@
-// Rules for publishing one post through the Instagram API with Instagram Login. No I/O of its own: `call` does the request.
+// Rules for publishing one post through the Instagram API with Unified Login. No I/O of its own: `call` does the request.
 export type Kind = "feed" | "carousel" | "reels";
 export type Post = { kind: Kind; caption: string; urls: string[] };
 /** Performs a Graph request and returns its JSON; throws GraphError when Instagram refuses, any other error when the outcome is unknown. */
 export type Call = (method: "GET" | "POST", path: string, params?: Record<string, string>) => Promise<Record<string, unknown>>;
 export class GraphError extends Error {}
 
-export const GRAPH = "https://graph.instagram.com/v25.0";
+export const GRAPH = "https://graph.facebook.com/v26.0";
 export const MAX_FILE = 50 * 1024 * 1024;
 
-export const isToken = (t: string) => /^IG[A-Za-z0-9_-]{40,}$/.test(t);
+export const isToken = (t: string) => /^EAA[A-Za-z0-9_-]{40,}$/.test(t);
+
+export type Account = { id: string; username: string };
+/** The Instagram account this token should post to. One token can hold several accounts, then the user has to pick. */
+export function pickAccount(list: Account[], wanted: string): { account: Account } | { choose: Account[] } | { error: string } {
+  if (!list.length) return { error: "Token ini tidak punya akses ke akun Instagram mana pun. Saat membuat token, centang akun Instagram-nya." };
+  if (!wanted) return list.length === 1 ? { account: list[0] } : { choose: list };
+  const account = list.find(a => a.id === wanted);
+  return account ? { account } : { error: "Akun itu tidak ada di token ini." };
+}
 
 /** What the picked files make: one video = reels, one image = feed, 2–10 images = carousel. Returns an error text otherwise. */
 export function kindOf(types: string[]): { kind: Kind } | { error: string } {

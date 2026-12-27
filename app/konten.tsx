@@ -11,7 +11,7 @@ import { kindOf, MAX_FILE, type Kind } from "../supabase/functions/ig-publish/pu
 
 type Status = "draft" | "scheduled" | "processing" | "publishing" | "published" | "failed";
 type Post = { id: string; title: string; kind: Kind | null; caption: string; media: string[]; publish_at: string | null; status: Status; permalink: string | null; error: string | null; published_at: string | null; media_deleted: boolean };
-type Account = { username: string; expiresAt?: string };
+type Account = { username: string; expiresAt: string | null };
 /** A file already on the server (path) or one just picked. */
 type Item = { key: string; path?: string; file?: File; url: string; video: boolean };
 type Edit = { id?: string; title: string; caption: string; when: string; items: Item[]; was: Status };
@@ -109,10 +109,10 @@ export function KontenPage() {
 const missing = (p: Post) => { const m = [!p.media.length && "file", !p.caption.trim() && "caption"].filter(Boolean); return m.length ? `Belum ada ${m.join(" dan ")}` : "Siap dijadwalkan"; };
 
 function Connection({ account, owner, onChange }: { account: Account | null | undefined; owner: boolean; onChange: (a: Account | null) => void }) {
-  const [token, setToken] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState("");
-  const connect = async () => {
+  const [token, setToken] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState(""), [choose, setChoose] = useState<{ id: string; username: string }[]>([]);
+  const connect = async (igUserId?: string) => {
     setBusy(true); setErr("");
-    try { const r = await ig<{ account: Account }>("connect", { token }); setToken(""); onChange(r.account); notify(`@${r.account.username} tersambung.`); }
+    try { const r = await ig<{ account?: Account; choose?: typeof choose }>("connect", { token, igUserId }); if (!r.account) return setChoose(r.choose ?? []); setToken(""); setChoose([]); onChange(r.account); notify(`@${r.account.username} tersambung.`); }
     catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   const disconnect = async () => {
@@ -120,18 +120,19 @@ function Connection({ account, owner, onChange }: { account: Account | null | un
     try { await ig("disconnect"); onChange(null); } catch (e) { notify(e instanceof Error ? e.message : String(e)); }
   };
   if (account === undefined) return null;
-  if (account) return <div className="kt-conn ok"><Check size={16} /> <span>Tersambung ke <b>@{account.username}</b></span>{owner && <button className="cx-link" onClick={disconnect}><Unplug size={13} /> Putuskan</button>}</div>;
+  if (account) return <div className="kt-conn ok"><Check size={16} /> <span>Tersambung ke <b>@{account.username}</b>{account.expiresAt && <> · token habis {when(account.expiresAt)}</>}</span>{owner && <button className="cx-link" onClick={disconnect}><Unplug size={13} /> Putuskan</button>}</div>;
   if (!owner) return <div className="kt-conn"><AtSign size={16} /> <span>Instagram belum tersambung. Minta Owner menyambungkannya di halaman ini.</span></div>;
   return <section className="panel kt-setup">
     <h3><AtSign size={18} /> Sambungkan Instagram</h3>
-    <p>Sekali saja per akun. Token disimpan terenkripsi di server dan diperpanjang otomatis.</p>
-    <form className="sk-link" onSubmit={e => { e.preventDefault(); connect(); }}><input type="password" value={token} onChange={e => setToken(e.target.value)} placeholder="Tempel token Instagram (IG…)" autoComplete="off" aria-label="Token Instagram" /><button className="primary-button" disabled={busy || !token.trim()}>{busy ? <Loader2 size={15} className="kt-spin" /> : "Sambungkan"}</button></form>
+    <p>Sekali saja per akun. Token disimpan terenkripsi di server.</p>
+    <form className="sk-link" onSubmit={e => { e.preventDefault(); connect(); }}><input type="password" value={token} onChange={e => { setToken(e.target.value); setChoose([]); }} placeholder="Tempel token (EAA…)" autoComplete="off" aria-label="Token Instagram" /><button className="primary-button" disabled={busy || !token.trim()}>{busy ? <Loader2 size={15} className="kt-spin" /> : "Sambungkan"}</button></form>
+    {choose.length > 0 && <div className="kt-act"><span>Pakai akun yang mana?</span>{choose.map(a => <button key={a.id} className="outline-button" disabled={busy} onClick={() => connect(a.id)}>@{a.username}</button>)}</div>}
     {err && <p className="x-error">{err}</p>}
     <details className="ad-guide"><summary>Cara mendapatkan token</summary><ol>
-      <li>Pastikan akun Instagram bertipe <b>profesional</b> (Bisnis atau Kreator).</li>
-      <li>Buka <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer">developers.facebook.com/apps</a>, buat aplikasi, pilih kasus penggunaan <b>Instagram</b>.</li>
-      <li>Di menu <b>Instagram → API setup with Instagram login</b>, tambahkan akun Instagram Anda.</li>
-      <li>Klik <b>Generate token</b> di samping akun itu, login, setujui izin posting, lalu salin tokennya ke sini.</li>
+      <li>Pastikan akun Instagram bertipe <b>profesional</b> (Bisnis atau Kreator), publik, dan ada di portofolio bisnis Meta Anda.</li>
+      <li>Buka <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer">developers.facebook.com/apps</a>, buka aplikasi Anda, lalu <b>Use cases → Customize</b>.</li>
+      <li>Di menu <b>API setup with Unified login</b>, tambahkan akun Instagram Anda.</li>
+      <li>Klik <b>Generate token</b> di samping akun itu, login, centang akunnya, setujui izin posting, lalu salin tokennya ke sini.</li>
     </ol></details>
   </section>;
 }

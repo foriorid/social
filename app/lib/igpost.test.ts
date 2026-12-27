@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { containerState, createContainer, GraphError, isToken, kindOf, MAYBE_LIVE, publish, type Call } from "../../supabase/functions/ig-publish/publish.ts";
+import { containerState, createContainer, GraphError, isToken, kindOf, MAYBE_LIVE, pickAccount, publish, type Call } from "../../supabase/functions/ig-publish/publish.ts";
 
 const fake = (answer: (m: string, p: string, q: Record<string, string>) => Record<string, unknown>) => {
   const log: [string, string, Record<string, string>][] = [];
@@ -38,7 +38,15 @@ test("publish: refusal keeps Instagram's words, an unclear outcome says to check
   assert.equal(log.filter(l => l[1].endsWith("media_publish")).length, 1);
 });
 
-test("only Instagram Login tokens are accepted", () => {
-  assert.ok(isToken("IGAA" + "x".repeat(60)));
-  assert.ok(!isToken("EAAG" + "x".repeat(60)) && !isToken("IG short"));
+test("only Unified Login tokens are accepted", () => {
+  assert.ok(isToken("EAAG" + "x".repeat(60)));
+  assert.ok(!isToken("IGAA" + "x".repeat(60)) && !isToken("EAA short"));
+});
+
+test("a token with several accounts never picks one by itself", () => {
+  const a = { id: "1", username: "satu" }, b = { id: "2", username: "dua" };
+  assert.deepEqual(pickAccount([a], ""), { account: a });
+  assert.deepEqual(pickAccount([a, b], ""), { choose: [a, b] });
+  assert.deepEqual(pickAccount([a, b], "2"), { account: b });
+  assert.ok("error" in pickAccount([a, b], "3") && "error" in pickAccount([], ""));
 });
