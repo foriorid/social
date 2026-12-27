@@ -7,6 +7,7 @@ import { costIdr, monthKey, rupiah } from "./lib/logic";
 import { parseLines } from "./lib/logic";
 import { patchItem } from "./plan-data";
 import { activeWorkspace, aiReady, CLOUD_OFF, saveSecret, signOut, type Cloud } from "./lib/cloud";
+import { DmLeads } from "./dm-leads";
 import { useCallLog, addApproval, useApprovals, useIdeas, useLeads, useSettings, useStored, useUsage, writeStored, type Lead } from "./lib/store";
 
 /** Runs an AI action and tracks busy/error state for the button that triggered it. */
@@ -175,6 +176,7 @@ const LEAD_STATUS: Lead["status"][] = ["Baru", "Dibalas", "Penawaran", "Deal", "
 
 export function InboxLeadsPage() {
   const [leads, setLeads] = useLeads();
+  const [fromDm, setFromDm] = useState<Lead["status"][]>([]);
   const [name, setName] = useState(""), [source, setSource] = useState("Instagram DM"), [message, setMessage] = useState("");
   const [copied, setCopied] = useState(0);
   const ai = useAI();
@@ -182,8 +184,9 @@ export function InboxLeadsPage() {
   const add = () => { if (!name.trim() || !message.trim()) return; setLeads(old => [{ id: Date.now(), name: name.trim(), source, message: message.trim(), status: "Baru", reply: "", at: new Date().toISOString() }, ...old]); setName(""); setMessage(""); };
   const draft = (lead: Lead) => ai.run("lead" + lead.id, async () => { const reply = await askAI({ tier: "light", role: "Community Manager", label: "Draf balasan lead", maxTokens: 500, prompt: `Tulis draf balasan untuk calon klien jasa foto interior FORIOR. Ramah, singkat (maksimal 80 kata), ajak lanjut ke WhatsApp atau minta detail properti (lokasi, jumlah ruangan, tanggal). Jangan menyebut harga pasti; tulis [HARGA PAKET] bila perlu.\n\nNama: ${lead.name}\nSumber: ${lead.source}\nPesan: ${lead.message}` }); update(lead.id, { reply }); });
   return <div className="module-page">
-    <div className="x-kpis">{LEAD_STATUS.map(s => <div className="agent-overview-card" key={s}><span>{s}</span><b>{leads.filter(l => l.status === s).length}</b><small>leads</small></div>)}</div>
-    <section className="panel"><div className="agent-section-heading"><div><h3>Catat lead baru</h3><p>Salin pertanyaan calon klien dari DM, komentar, WhatsApp, atau form forior.id. Inbox otomatis membutuhkan izin API platform.</p></div></div>
+    <div className="x-kpis">{LEAD_STATUS.map(s => <div className="agent-overview-card" key={s}><span>{s}</span><b>{leads.filter(l => l.status === s).length + fromDm.filter(x => x === s).length}</b><small>leads</small></div>)}</div>
+    <DmLeads statuses={LEAD_STATUS} onLoad={setFromDm} />
+    <section className="panel"><div className="agent-section-heading"><div><h3>Catat lead baru</h3><p>Salin pertanyaan calon klien dari komentar, WhatsApp, TikTok, atau form forior.id. Dari DM Instagram tercatat otomatis lewat Auto DM.</p></div></div>
       <div className="x-form"><div className="settings-field"><label htmlFor="lname">NAMA / AKUN</label><input id="lname" value={name} onChange={e => setName(e.target.value)} placeholder="@agenproperti.jkt" /></div><div className="settings-field"><label htmlFor="lsrc">SUMBER</label><select id="lsrc" value={source} onChange={e => setSource(e.target.value)}>{["Instagram DM", "Komentar Instagram", "TikTok", "WhatsApp", "Form forior.id"].map(v => <option key={v}>{v}</option>)}</select></div><div className="settings-field x-wide"><label htmlFor="lmsg">PESAN</label><textarea id="lmsg" rows={2} value={message} onChange={e => setMessage(e.target.value)} placeholder="Berapa rate foto untuk 2 unit apartemen?" /></div><button className="primary-button" onClick={add}><Plus size={14} /> Simpan lead</button></div>
     </section>
     <section className="panel"><div className="agent-section-heading"><div><h3>Inbox & Leads</h3><p>{leads.length} lead tercatat · balasan selalu berupa draf untuk Anda periksa sebelum dikirim.</p></div></div><AiError message={ai.error} />

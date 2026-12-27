@@ -11,12 +11,15 @@ export type Automation = {
   link_message: string; link_label: string; link_url: string;
   /** Two or more: the opening DM asks, and the answer decides the link. Empty: one link for everybody. */
   choices?: Choice[];
+  /** After the link: ask for the place and a WhatsApp number, and tell the admin (texts in lead.ts). null: off. */
+  lead?: { ask?: string; ask_phone?: string; thanks?: string; later?: string; greet?: string } | null;
 };
 
 export type WebhookEvent =
   | { kind: "comment"; igId: string; commentId: string; text: string; fromId: string; fromUsername: string; mediaId: string }
   | { kind: "payload"; igId: string; sender: string; payload: string }
-  | { kind: "dm"; igId: string; sender: string; text: string };
+  /** `burst`: everything they wrote since our last message, when it came in several messages. */
+  | { kind: "dm"; igId: string; sender: string; text: string; burst?: string; username?: string };
 
 export type Message = { text: string; quick_replies?: { content_type: "text"; title: string; payload: string }[] } | { attachment: { type: "template"; payload: { template_type: "button"; text: string; buttons: { type: "web_url"; url: string; title: string }[] } } };
 
@@ -143,11 +146,12 @@ export function newComments(media: Obj[], me: { id: string; username: string }, 
 }
 
 /** Conversations whose newest message is a new text from the other person. */
-export function newDms(conversations: Obj[], me: { id: string; username: string }, since: Date): { at: Date; event: Extract<WebhookEvent, { kind: "dm" }> }[] {
+export function newDms(conversations: Obj[], me: { id: string; username: string }, since: Date): { at: Date; chat: Obj; event: Extract<WebhookEvent, { kind: "dm" }> }[] {
   return conversations.flatMap(c => {
-    const m = list(c.messages).sort((a, b) => Date.parse(b.created_time) - Date.parse(a.created_time))[0], at = Date.parse(m?.created_time);
+    const all = list(c.messages).sort((a, b) => Date.parse(b.created_time) - Date.parse(a.created_time)), m = all[0], at = Date.parse(m?.created_time);
     if (!m?.message || !(at > since.getTime()) || !m.from?.id || String(m.from.id) === me.id || m.from.username === me.username) return [];
-    return [{ at: new Date(at), event: { kind: "dm" as const, igId: me.id, sender: String(m.from.id), text: String(m.message) } }];
+    const ours = all.findIndex(x => String(x.from?.id) === me.id || x.from?.username === me.username), theirs = (ours < 0 ? all : all.slice(0, ours)).filter(x => x.message && Date.parse(x.created_time) > since.getTime());
+    return [{ at: new Date(at), chat: c, event: { kind: "dm" as const, igId: me.id, sender: String(m.from.id), text: String(m.message), burst: theirs.reverse().map(x => String(x.message)).join("\n"), username: String(m.from.username ?? "") } }];
   });
 }
 
