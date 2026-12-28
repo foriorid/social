@@ -25,13 +25,17 @@ export function findPhone(text: string): string | null {
 }
 export const localPhone = (n: string) => (n.startsWith("62") ? `0${n.slice(2)}` : `+${n}`);
 
-const FILLER = new Set("minta mau dong kak ka min admin ya yah boleh info infonya lihat liat kirim kirimin lagi halo hai hi hallo permisi pagi siang sore malam tanya untuk foto jasa berapa nya ada please pls".split(" "));
+const FILLER = new Set("minta mau dong kak ka min admin ya yah boleh info infonya lihat liat kirim kirimin lagi halo hai hi hallo permisi pagi siang sore malam tanya untuk foto jasa berapa nya ada please pls tolong bisa dan paket paketnya harganya".split(" "));
 /** A message that only asks for the keyword ("minta pricelist dong kak"), not one that merely contains it ("harga segini bisa nego?"). */
 export function onlyAsks(text: string, keywords: string[]): boolean {
   let t = ` ${norm(text)} `;
   for (const k of [...keywords].map(norm).sort((a, b) => b.length - a.length)) t = t.replaceAll(` ${k} `, "  ");
   return t.split(" ").every(w => !w || FILLER.has(w));
 }
+/** Greets someone who already said what they have, so their pricelist does not arrive without a word. */
+export const hello = (username: string) => `Hai ${username ? `@${username}` : "Kak"}! Terima kasih sudah menghubungi kami 🙏`;
+/** What someone answered outside the buttons, short enough to name the lead ("Kost"); a whole sentence is just "Lainnya". */
+export const answerName = (said: string) => { const l = said.split("\n").map(x => x.trim()).find(x => x && !isAck(x)) ?? ""; return l && l.split(/\s+/).length <= 4 && l.length <= 40 && !/\d{5}/.test(l) ? l[0].toUpperCase() + l.slice(1) : "Lainnya"; };
 /** They would rather not give a number (now): then it is not asked a second time. */
 export const isDecline = (text: string) => /\b(nanti|(ga|gak|nggak|ngga|tidak|tak|ndak) (usah|perlu|dulu|mau|jadi)|jangan|(lihat|liat) (lihat|liat)|lewat (sini|dm|ig)|via (dm|ig)|(di sini|disini|dm) (aja|saja)|pikir pikir)\b/.test(norm(text));
 /** "ok", "makasih kak", an emoji: nothing to answer. */
@@ -40,6 +44,7 @@ export const isAck = (text: string) => { const w = norm(text).split(" ").filter(
 /** Whether one of our own messages was written by an automation. Anything else means a person is in the chat. */
 export function isBotText(autos: (Automation & { lead?: Partial<LeadTexts> | null })[], text: string): boolean {
   const t = norm(text), mark = "zznamezz";
+  if (/^hai \S+( \S+)? terima kasih sudah menghubungi kami\b/.test(t)) return true; // hello()
   return autos.some(a => {
     const l = leadTexts(a.lead), o = openingMessage(a, mark), g = followGateMessage(a);
     const links = [null, ...(a.choices ?? []).map((_, i) => i)].map(i => { const m = linkMessage(withChoice(a, i)); return "attachment" in m ? m.attachment.payload.text : ""; });

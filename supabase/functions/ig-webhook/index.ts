@@ -2,14 +2,14 @@
 // - Meta (public, verify_jwt off): GET answers the subscription check with the workspace's verify token; POST must
 //   carry a valid X-Hub-Signature-256 made with the Meta app secret. Optional: it only makes the answers instant.
 // - pg_cron with the shared cron key: job "poll" looks for new comments and DMs every minute.
-// - the signed-in owner: actions "check" (permissions, connection), "posts" (posts to choose from), "settings" and "test" (admin).
+// - the signed-in owner: actions "check" (permissions, connection), "posts" (posts to choose from), "settings" and "test" (admin), and "starters" (buttons in a new chat).
 // Flow: keyword comment → optional public reply → private reply DM with a button → on tap, check follow →
 // follow prompt (button re-checks) or the link → optionally ask place and WhatsApp number, and tell the admin. Rules and message shapes live in autodm.ts.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import postgres from "npm:postgres@3.4.9";
-import { automationOf, choiceOf, followGateMessage, linkMessage, matchChoice, matchComment, matchDm, NEEDED, newComments, newDms, openingMessage, parseWebhook, pickable, pickReply, plain, pollSince, signatureOk, wantsLink, WEBHOOK_FIELDS, withChoice, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
-import { findPhone, greeting, isDecline, leadNotice, leadTexts, onlyAsks, personInChat, quietUntil, waitingDms, waitingNotice } from "./lead.ts";
+import { automationOf, choiceOf, followGateMessage, linkMessage, matchChoice, matchComment, matchDm, matchStarter, NEEDED, newComments, newDms, norm, openingMessage, parseWebhook, pickable, pickReply, plain, pollSince, readStarters, signatureOk, starterButtons, wantsLink, WEBHOOK_FIELDS, withChoice, type Automation, type Message, type WebhookEvent } from "./autodm.ts";
+import { answerName, findPhone, greeting, hello, isAck, isDecline, leadNotice, leadTexts, onlyAsks, personInChat, quietUntil, waitingDms, waitingNotice } from "./lead.ts";
 
 const GRAPH = "https://graph.facebook.com/v26.0";
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 });
@@ -82,13 +82,16 @@ async function report(c: Ctx, a: Automation | null, l: Lead) {
 }
 const openLead = async (c: Ctx, user: string) => (await sql`select * from public.dm_leads where workspace_id = ${c.ws}::uuid and ig_user = ${user} and updated_at > now() - interval '7 days'`)[0] as Lead | undefined;
 
-/** After the link: note who asked and ask for the place and number, once per person per week. */
-async function startLead(c: Ctx, a: Automation, sender: string, answer: string, username: string) {
+/** After the link: note who asked and ask for the place and number, once per person per week. `said`: what they already wrote with their answer. */
+async function startLead(c: Ctx, a: Automation, sender: string, answer: string, username: string, said: string) {
   const texts = leadTexts(a.lead); if (!texts) return;
   if (await openLead(c, sender)) { if (answer) await sql`update public.dm_leads set answer = ${answer}, automation_id = ${a.id}::uuid where workspace_id = ${c.ws}::uuid and ig_user = ${sender}`; return; }
   const name = username || String((await graph(c, `${encodeURIComponent(sender)}?fields=username`)).data?.username ?? "");
   await sql`insert into public.dm_leads (workspace_id, automation_id, ig_user, username, answer) values (${c.ws}::uuid, ${a.id}::uuid, ${sender}, ${name}, ${answer})
     on conflict (workspace_id, ig_user) do update set automation_id = excluded.automation_id, username = excluded.username, answer = excluded.answer, messages = '', phone = null, state = 'asked', status = 'Baru', notified_at = null, created_at = now(), updated_at = now()`;
+  const lead = said.split(/\s+/).length > 3 || findPhone(said) ? await openLead(c, sender) : undefined;
+  if (lead && findPhone(said)) return void await leadReply(c, lead, said); // the number came along: nothing left to ask
+  if (lead) await sql`update public.dm_leads set messages = ${said.slice(0, 1000)} where id = ${lead.id}::uuid`;
   const { err } = await send(c, { id: sender }, { text: texts.ask }, a); if (err) await log(c, "error", a, sender, err);
 }
 /** Their answer to that question. false: nothing left for the automation to do here. */
@@ -109,10 +112,10 @@ async function leadReply(c: Ctx, l: Lead, text: string): Promise<boolean> {
   return true;
 }
 
-/** `choice`: which answer they gave, for an automation that asks first; without one it asks (again). */
-async function deliverLink(c: Ctx, auto: Automation, sender: string, choice: number | null = null, username = "") {
+/** `choice`: which answer they gave, for an automation that asks first; without one it asks (again). `named`: their own word for it, when it was not a button. */
+async function deliverLink(c: Ctx, auto: Automation, sender: string, choice: number | null = null, username = "", said = "", named = "") {
   if (auto.choices?.length && !auto.choices[choice ?? -1]) { const { err } = await send(c, { id: sender }, openingMessage(auto), auto); await log(c, err ? "error" : "dm_sent", auto, sender, err ?? ""); return; }
-  const a = withChoice(auto, choice), answer = auto.choices?.[choice ?? -1]?.label ?? "";
+  const a = withChoice(auto, choice), answer = named || (auto.choices?.[choice ?? -1]?.label ?? "");
   if (a.require_follow) {
     const f = await follows(c, sender);
     if (f === false) { const { err } = await send(c, { id: sender }, followGateMessage(a, choice), a); await log(c, err ? "error" : "gated", a, sender, err ?? answer); return; }
@@ -120,7 +123,7 @@ async function deliverLink(c: Ctx, auto: Automation, sender: string, choice: num
   }
   const { err } = await send(c, { id: sender }, linkMessage(a), a);
   await log(c, err ? "error" : "link_sent", a, sender, err ?? answer);
-  if (!err) await startLead(c, a, sender, answer, username);
+  if (!err) await startLead(c, a, sender, answer, username, said);
 }
 
 async function handle(c: Ctx, e: WebhookEvent) {
@@ -141,23 +144,38 @@ async function handle(c: Ctx, e: WebhookEvent) {
     if (a) await deliverLink(c, a, e.sender, choiceOf(e.payload));
     return;
   }
+  const starter = matchStarter(c.autos, e.text);
+  if (starter) return await deliverLink(c, starter, e.sender, null, e.username);
   // A button tap arrives as its text ("Lihat pricelist"): continue the automation this person was last sent (7 days)
   // before looking for keywords, or a button that contains a keyword would start the same automation again.
   const [last] = await sql`select automation_id, kind, detail, exists (select 1 from public.dm_events l where l.workspace_id = d.workspace_id and l.ig_user = d.ig_user and l.kind = 'link_sent' and l.at > d.at) as answered
     from public.dm_events d where workspace_id = ${c.ws}::uuid and ig_user = ${e.sender} and kind in ('dm_sent', 'gated') and at > now() - interval '7 days' order by at desc limit 1`;
   const a = c.autos.find(x => x.id === last?.automation_id), said = e.burst || e.text, name = e.username ?? "";
+  // What they wrote before our question ("saya Budi dari …") belongs to the lead too.
+  const told = [last?.kind === "dm_sent" && !last.answered && last.detail, said].filter(Boolean).join("\n");
   const byKeyword = matchDm(c.autos, said), again = !!byKeyword && onlyAsks(said, byKeyword.keywords);
   const lead = again || (a?.choices?.length && matchChoice(a, e.text, false) !== null) ? undefined : await openLead(c, e.sender);
   if (lead && await leadReply(c, lead, said)) return;
   if (a?.choices?.length) {
     // Once answered, only a tap on another button counts: they may now be telling us the name of their hotel.
-    const i = matchChoice(a, e.text, !last.answered);
-    if (i !== null) return await deliverLink(c, a, e.sender, i, name);
+    const i = matchChoice(a, e.text, !last.answered) ?? (last.answered ? null : matchChoice(a, said, true));
+    if (i !== null) {
+      // "Kost" goes with Rumah, but the admin should read what they said.
+      const own = norm(said).includes(norm(a.choices[i].label)) ? "" : answerName(said);
+      return await deliverLink(c, a, e.sender, i, name, told, own === "Lainnya" ? "" : own);
+    }
     const before = last.kind === "gated" ? a.choices.findIndex(x => x.label === last.detail) : -1;
     if (!last.answered && wantsLink(a, e.text)) return await deliverLink(c, a, e.sender, before < 0 ? null : before, name);
+    // "Kost", "ruko 3 lantai": not on the buttons, but they did answer. Better the general link than silence.
+    const other = a.choices.findIndex(x => x.other);
+    if (!last.answered && last.kind === "dm_sent" && other >= 0 && !again && !isAck(said) && !isDecline(said)) return await deliverLink(c, a, e.sender, other, name, told, answerName(said));
   } else if (a && wantsLink(a, e.text)) return await deliverLink(c, a, e.sender, null, name);
   // In a running conversation the keyword must be the whole request: "harga segini bisa nego?" is for a person.
-  if (byKeyword && (!last || again)) { const { err } = await send(c, { id: e.sender }, openingMessage(byKeyword, name), byKeyword); await log(c, err ? "error" : "dm_sent", byKeyword, e.sender, err ?? ""); }
+  if (byKeyword && (!last || again)) {
+    // "Saya Budi dari Villa Senja, mau minta harga": they answered already, so do not ask.
+    const known = byKeyword.choices?.length ? matchChoice(byKeyword, said, true) : null;
+    if (known !== null) return await deliverLink(c, { ...byKeyword, choices: byKeyword.choices!.map(x => ({ ...x, message: `${hello(name)}\n\n${x.message}` })) }, e.sender, known, name, said);
+    const { err } = await send(c, { id: e.sender }, openingMessage(byKeyword, name), byKeyword); await log(c, err ? "error" : "dm_sent", byKeyword, e.sender, err ?? (again ? "" : said)); }
 }
 
 const each = async (c: Ctx, events: WebhookEvent[]) => { for (const e of events) try { await handle(c, e); } catch (err) { console.error(err); await log(c, "error", null, "", err instanceof Error ? err.message : String(err)); } };
@@ -212,16 +230,30 @@ async function check(acct: Account | undefined, ws: string) {
   // A message to the sending phone itself arrives without a sound, so the owner should know.
   const device = fonnte && row.admin_wa ? await fetch("https://api.fonnte.com/device", { method: "POST", headers: { Authorization: fonnte }, signal: AbortSignal.timeout(8000) }).then(r => r.json()).then(d => findPhone(String(d?.device ?? "")), () => null) : null;
   const base = { adminWa: row.admin_wa, alert: !!row.alert_since, fonnte: !!fonnte, discord: !!discord, waSelf: !!device && device === row.admin_wa, username: acct?.username ?? null, verifyToken: row.verify_token, secret: !!await secret(ws, "meta_app_secret"), polledAt: row.polled_at, pollError: row.dm_error, lastEventAt: row.last_event_at };
-  if (!acct) return { ...base, missing: [], commentsOk: false, dmOk: false, subscribed: false, appId: null, error: null };
-  const [info, comments, dms, sub] = await Promise.all([
+  if (!acct) return { ...base, missing: [], commentsOk: false, dmOk: false, subscribed: false, starters: null, startersError: null, appId: null, error: null };
+  const [info, comments, dms, sub, ice] = await Promise.all([
     graph(acct, `debug_token?input_token=${encodeURIComponent(acct.token)}`),
     graph(acct, `${acct.igId}/media?limit=1&fields=${encodeURIComponent("id,comments.limit(1){id,username}")}`),
     graph(acct, `${acct.igId}/conversations?platform=instagram&limit=1`),
-    graph(acct, `${acct.igId}/subscribed_apps?subscribed_fields=${WEBHOOK_FIELDS.join(",")}`, { method: "POST" })
+    graph(acct, `${acct.igId}/subscribed_apps?subscribed_fields=${WEBHOOK_FIELDS.join(",")}`, { method: "POST" }),
+    graph(acct, `${acct.igId}/messenger_profile?platform=instagram&fields=ice_breakers`)
   ]);
   const scopes = info.ok && Array.isArray(info.data.data?.scopes) ? info.data.data.scopes as string[] : null;
-  return { ...base, missing: scopes ? NEEDED.filter(s => !scopes.includes(s)) : [], commentsOk: comments.ok, dmOk: dms.ok, subscribed: sub.ok, appId: info.data?.data?.app_id ? String(info.data.data.app_id) : null,
+  return { ...base, missing: scopes ? NEEDED.filter(s => !scopes.includes(s)) : [], commentsOk: comments.ok, dmOk: dms.ok, subscribed: sub.ok, starters: ice.ok ? readStarters(ice.data) : null, startersError: ice.ok ? null : ice.error, appId: info.data?.data?.app_id ? String(info.data.data.app_id) : null,
     error: [!comments.ok && `Komentar: ${comments.error}`, !dms.ok && `DM: ${dms.error}`, !sub.ok && `Webhook: ${sub.error}`].filter(Boolean).join(" | ") || null };
+}
+
+/** Puts the automations' questions on Instagram as buttons in a new chat. Buttons made elsewhere are only replaced when asked to. */
+async function starters(acct: Account | undefined, replace: boolean) {
+  if (!acct) return json({ error: "Instagram belum tersambung. Sambungkan di halaman Konten." }, 400);
+  const path = `${acct.igId}/messenger_profile`, want = starterButtons(await automations(acct.ws)), now = await graph(acct, `${path}?platform=instagram&fields=ice_breakers`);
+  if (!now.ok) return json({ error: `Instagram menolak: ${now.error}` }, 502);
+  const has = readStarters(now.data);
+  if (has.foreign && !replace) return json(want.length ? { conflict: has.questions } : { questions: has.questions });
+  if (!want.length && !has.questions.length) return json({ questions: [] });
+  let r = await graph(acct, path, want.length ? { body: { platform: "instagram", ice_breakers: [{ call_to_actions: want }] } } : { method: "DELETE", body: { platform: "instagram", fields: ["ice_breakers"] } });
+  if (!r.ok && want.length) r = await graph(acct, path, { body: { platform: "instagram", ice_breakers: [{ call_to_actions: want, locale: "default" }] } }); // some accounts want a locale
+  return r.ok ? json({ questions: want.map(x => x.question) }) : json({ error: `Instagram menolak: ${r.error}` }, 502);
 }
 
 /** One page of the account's posts, for picking which ones an automation listens to. */
@@ -247,7 +279,7 @@ async function own(req: Request, body: Record<string, unknown>): Promise<Respons
   const { data: who } = await auth.auth.getUser(req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "");
   if (!who.user) return json({ error: "Sesi login tidak valid. Masuk ulang." }, 401);
   const ws = String(body.workspaceId ?? "");
-  if (!["check", "posts", "settings", "test"].includes(String(body.action)) || !/^[0-9a-f-]{36}$/i.test(ws)) return json({ error: "Permintaan tidak dikenal." }, 400);
+  if (!["check", "posts", "settings", "test", "starters"].includes(String(body.action)) || !/^[0-9a-f-]{36}$/i.test(ws)) return json({ error: "Permintaan tidak dikenal." }, 400);
   const [m] = await sql`select 1 from public.workspace_members where workspace_id = ${ws}::uuid and user_id = ${who.user.id}::uuid and role = 'owner'`;
   if (!m) return json({ error: "Hanya Owner yang bisa mengatur Auto DM." }, 403);
   if (body.action === "settings") {
@@ -259,6 +291,7 @@ async function own(req: Request, body: Record<string, unknown>): Promise<Respons
   }
   if (body.action === "test") { const err = await tellAdmin(ws, "🔔 Tes dari FORIOR Workspace: pemberitahuan lead Instagram akan masuk ke sini."); return err ? json({ error: err }, 502) : json({ ok: true }); }
   const [acct] = await accounts({ ws });
+  if (body.action === "starters") return await starters(acct, body.replace === true);
   return body.action === "posts" ? await posts(acct, String(body.after ?? "")) : json(await check(acct, ws));
 }
 

@@ -2,7 +2,8 @@
 // Pure, so it is unit-tested. The function does the network calls; this file decides what to send.
 
 /** One answer to the question in the opening DM, with what that answer gets. */
-export type Choice = { label: string; message: string; link_label: string; link_url: string };
+/** `also`: other words that mean this answer, comma-separated. `other`: also used for anything that fits no answer. */
+export type Choice = { label: string; message: string; link_label: string; link_url: string; also?: string; other?: boolean };
 export type Automation = {
   id: string; name: string; active: boolean;
   keywords: string[]; match_mode: "contains" | "exact"; media_ids: string[]; dm_keywords: boolean;
@@ -13,6 +14,8 @@ export type Automation = {
   choices?: Choice[];
   /** After the link: ask for the place and a WhatsApp number, and tell the admin (texts in lead.ts). null: off. */
   lead?: { ask?: string; ask_phone?: string; thanks?: string; later?: string; greet?: string } | null;
+  /** The question shown as a button in a new chat ("" = none). */
+  starter?: string;
 };
 
 export type WebhookEvent =
@@ -43,18 +46,28 @@ export function matchDm(autos: Automation[], text: string): Automation | null {
   return autos.find(a => a.active && a.dm_keywords && a.keywords.length > 0 && hits(a, text)) ?? null;
 }
 
+/** The automation whose chat button was tapped; without a webhook the tap is only seen as its text. */
+export const matchStarter = (autos: Automation[], text: string) => autos.find(a => a.active && a.starter?.trim() && norm(a.starter) === norm(text)) ?? null;
+
 const PREFIX = "FORIOR_LINK:";
 export const payloadFor = (id: string, choice?: number | null) => PREFIX + id + (choice == null ? "" : `#${choice}`);
+/** What Instagram should show in a new chat: the active automations' questions, oldest first, at most 4. */
+export const starterButtons = (autos: Automation[]) => autos.filter(a => a.active && a.starter?.trim()).slice(0, 4).map(a => ({ question: a.starter!.trim().slice(0, 80), payload: payloadFor(a.id) }));
+/** The buttons Instagram has now, and whether someone else (ManyChat, the Instagram app) made any of them. */
+export function readStarters(data: unknown): { questions: string[]; foreign: boolean } {
+  const all = ((Array.isArray((data as { data?: unknown })?.data) ? (data as { data: Record<string, any>[] }).data : []).flatMap(d => [d, ...(Array.isArray(d.ice_breakers) ? d.ice_breakers : [])]).flatMap(d => (Array.isArray(d.call_to_actions) ? d.call_to_actions : d.question ? [d] : []))) as { question?: string; payload?: string }[];
+  return { questions: [...new Set(all.map(x => String(x.question ?? "")).filter(Boolean))], foreign: all.some(x => !String(x.payload ?? "").startsWith(PREFIX)) };
+}
 export const automationOf = (payload: string) => (payload.startsWith(PREFIX) ? payload.slice(PREFIX.length).split("#")[0] : null);
 export const choiceOf = (payload: string) => { const n = /#(\d)$/.exec(payload)?.[1]; return n ? Number(n) : null; };
 /** The automation as it is for one answer: that answer's message and link. */
 export const withChoice = (a: Automation, i: number | null): Automation => { const c = i == null ? undefined : a.choices?.[i]; return c ? { ...a, link_message: c.message, link_label: c.link_label, link_url: c.link_url } : a; };
-/** Which answer a text is: the button itself, or (loose) a short typed reply such as "hotel kak" that fits only one. */
+/** Which answer a text is: the button itself, or (loose) typed words that point to exactly one ("resort di Ubud kak" with "resort" under Hotel). */
 export function matchChoice(a: Automation, text: string, loose: boolean): number | null {
   const t = norm(text), labels = (a.choices ?? []).map(c => norm(title(c.label, "")));
   const exact = labels.findIndex(l => l && l === t); if (exact >= 0) return exact;
-  if (!loose || t.split(" ").length > 3) return null;
-  const fits = labels.flatMap((l, i) => (l.split(" ").some(w => w.length > 3 && ` ${t} `.includes(` ${w} `)) ? [i] : []));
+  if (!loose) return null;
+  const fits = labels.flatMap((l, i) => ([...l.split(" ").filter(w => w.length > 3), ...(a.choices![i].also ?? "").split(",").map(norm)].some(w => w && ` ${t} `.includes(` ${w} `)) ? [i] : []));
   return fits.length === 1 ? fits[0] : null;
 }
 /** Typed replies that mean "send me the link" (fallback when buttons are not shown). */

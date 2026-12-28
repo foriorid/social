@@ -6,8 +6,8 @@ export type DmTemplate = { id: string; label: string; fields: Pick<Automation, "
 const SHOWCASE = "https://showcase.forior.id", wa = (text: string) => `https://wa.me/6281542048268?text=${encodeURIComponent(text)}`;
 const follow = { follow_prompt: "Sedikit lagi! Follow akun ini dulu ya, lalu tekan tombol di bawah 👇", follow_button: "Sudah follow" };
 
-const corp = "Ini pricelist foto dan video properti FORIOR.\n\nCatatan: harga ini untuk rumah, apartemen, dan villa. Untuk hotel, resort, atau properti luxury harganya berbeda, kabari kami di sini ya.";
-const home = (label: string) => ({ label, message: corp, link_label: "Buka pricelist", link_url: "" });
+const corp = "Ini pricelist foto dan video properti FORIOR.\n\nCatatan: harga ini untuk rumah, apartemen, villa, kos, dan properti sejenis. Untuk hotel, resort, atau properti luxury harganya berbeda, kabari kami di sini ya.";
+const home = (label: string, also: string, other = false) => ({ label, also, other, message: corp, link_label: "Buka pricelist", link_url: "" });
 /** Prices, portfolio and booking go to people who are ready to buy: no follow gate there, only on free material. */
 export const DM_TEMPLATES: Record<"business" | "personal", DmTemplate[]> = {
   business: [
@@ -16,7 +16,7 @@ export const DM_TEMPLATES: Record<"business" | "personal", DmTemplate[]> = {
       opening: "Hai {nama}! Terima kasih sudah tertarik dengan jasa foto properti FORIOR 🙏\n\nBiar pricelist-nya pas, propertinya apa ya? Pilih salah satu di bawah.", button_label: "Lihat harga",
       link_message: corp, link_label: "Buka pricelist", link_url: "",
       lead: { ...LEAD_DEFAULTS },
-      choices: [home("Rumah"), home("Apartemen"), home("Villa"), { label: "Hotel", link_label: "Chat WhatsApp", link_url: wa("Halo FORIOR, saya dari Instagram. Saya mau minta pricelist untuk hotel."),
+      choices: [home("Rumah", "kost, kos, kosan, coliving, co living, ruko, townhouse, cluster", true), home("Apartemen", "apartment, apart, apt, kondominium, studio"), home("Villa", "vila, homestay, guest house, guesthouse, glamping"), { label: "Hotel", also: "resort, hostel, boutique, ballroom", link_label: "Chat WhatsApp", link_url: wa("Halo FORIOR, saya dari Instagram. Saya mau minta pricelist untuk hotel."),
         message: "Siap! Untuk hotel, resort, dan properti luxury kami punya paket khusus. Tim kami bantu pilihkan ya." }] } },
     { id: "portfolio", label: "Portofolio", fields: { ...follow, name: "Portofolio FORIOR", keywords: ["PORTO", "PORTOFOLIO"], require_follow: false,
       public_replies: ["Portofolionya sudah kami kirim ke DM ya, Kak 📩", "Sudah meluncur ke DM, Kak. Selamat melihat-lihat 🙌", "Cek DM ya, Kak. Ada villa, apartemen, hotel, sampai resto 📸"],

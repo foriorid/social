@@ -16,7 +16,7 @@ import { followGateMessage, linkMessage, openingMessage, validate, withChoice, t
 
 type Row = Automation & { created_at?: string };
 type Stats = Record<string, { triggered: number; dm_sent: number; gated: number; link_sent: number; error: number }>;
-type Conn = { username: string | null; verifyToken: string; secret: boolean; polledAt: string | null; pollError: string | null; lastEventAt: string | null; missing: string[]; commentsOk: boolean; dmOk: boolean; subscribed: boolean; adminWa: string | null; alert: boolean; fonnte: boolean; discord: boolean; waSelf: boolean; appId: string | null; error: string | null };
+type Conn = { username: string | null; verifyToken: string; secret: boolean; polledAt: string | null; pollError: string | null; lastEventAt: string | null; missing: string[]; commentsOk: boolean; dmOk: boolean; subscribed: boolean; adminWa: string | null; alert: boolean; fonnte: boolean; discord: boolean; waSelf: boolean; starters: { questions: string[]; foreign: boolean } | null; startersError: string | null; appId: string | null; error: string | null };
 const WEBHOOK = `${SUPABASE_URL}/functions/v1/ig-webhook`;
 const blank = (): Omit<Row, "id"> => ({ name: "", active: true, keywords: [], match_mode: "contains", media_ids: [], dm_keywords: false, public_replies: ["Sudah kami kirim ke DM ya! 📩", "Cek inbox kamu ya 🙌"], opening: "Hai {nama}! Terima kasih sudah komentar 🙏 Tekan tombol di bawah untuk dapat link-nya.", button_label: "Kirim link", require_follow: true, follow_prompt: "Sedikit lagi! Follow akun kami dulu ya, lalu tekan tombol di bawah 👇", follow_button: "Sudah follow", link_message: "Ini link-nya. Terima kasih sudah follow! ✨", link_label: "Buka link", link_url: "https://" });
 const copy = (t: string, what: string) => navigator.clipboard?.writeText(t).then(() => notify(`${what} disalin.`), () => notify("Browser menolak menyalin. Salin manual."));
@@ -63,6 +63,14 @@ export function AutoDmPage() {
     setChecking(false);
   }, [ws]);
   useEffect(() => { setConn(null); check(); }, [check]);
+  /** Puts the chat buttons on Instagram again after a change that touches them. Asks before replacing buttons made elsewhere. */
+  const syncStarters = async (replace = false): Promise<void> => {
+    const { data, error } = await supabase.functions.invoke("ig-webhook", { body: { action: "starters", workspaceId: ws, replace } });
+    if (error) return notify(`Tombol awal chat belum terpasang. ${(await (error as { context?: Response }).context?.json().catch(() => null))?.error ?? "Coba simpan lagi."}`);
+    const old = (data as { conflict?: string[] }).conflict;
+    if (old && await confirmDialog(`Instagram sudah punya tombol awal chat yang dibuat di tempat lain: ${old.map(q => `“${q}”`).join(", ") || "(tanpa nama)"}. Ganti dengan tombol dari sini?`)) return syncStarters(true);
+    notify(old ? "Tombol awal chat yang lama dibiarkan." : "Tombol awal chat di Instagram sudah diperbarui."); check();
+  };
   const save = async () => {
     if (!edit) return;
     const err = validate(edit); if (err) return notify(err);
@@ -71,9 +79,10 @@ export function AutoDmPage() {
     const { error } = id ? await supabase.from("dm_automations").update(payload).eq("id", id) : await supabase.from("dm_automations").insert({ ...payload, workspace_id: ws });
     if (error) return notify(`Gagal menyimpan: ${error.message}`);
     setEdit(null); notify("Automation disimpan."); load();
+    const was = rows.find(r => r.id === id); if ((edit.starter?.trim() || was?.starter?.trim()) && (edit.starter?.trim() !== was?.starter?.trim() || edit.active !== was?.active)) syncStarters();
   };
-  const toggle = async (r: Row) => { const { error } = await supabase.from("dm_automations").update({ active: !r.active }).eq("id", r.id); if (error) return notify(error.message); load(); };
-  const remove = async (r: Row) => { if (!await confirmDialog(`Hapus automation “${r.name}”? Statistiknya ikut terhapus.`)) return; const { error } = await supabase.from("dm_automations").delete().eq("id", r.id); if (error) return notify(error.message); setEdit(null); load(); };
+  const toggle = async (r: Row) => { const { error } = await supabase.from("dm_automations").update({ active: !r.active }).eq("id", r.id); if (error) return notify(error.message); load(); if (r.starter?.trim()) syncStarters(); };
+  const remove = async (r: Row) => { if (!await confirmDialog(`Hapus automation “${r.name}”? Statistiknya ikut terhapus.`)) return; const { error } = await supabase.from("dm_automations").delete().eq("id", r.id); if (error) return notify(error.message); setEdit(null); load(); if (r.starter?.trim()) syncStarters(); };
 
   // Instagram lists comments even without the permission, so its refusals (which name the permission) count too.
   const lacks = (p: string) => !!conn && (conn.missing.includes(p) || !!conn.error?.includes(p));
@@ -100,7 +109,7 @@ export function AutoDmPage() {
         {rows.map(r => { const s = stats[r.id], where = !r.media_ids.length ? "Semua postingan" : r.media_ids.length === 1 && posts[r.media_ids[0]] ? `“${posts[r.media_ids[0]]}”` : `${r.media_ids.length} postingan`; return <article key={r.id} className={`panel ad-item ${r.active ? "" : "off"}`}>
           <button className="ad-open" onClick={() => setEdit(r)}><span><span className="ad-name"><b>{r.name}</b>{r.dm_keywords ? <span className="ad-ch dm"><Send size={12} /> Aktif di DM juga</span> : <span className="ad-ch"><MessageCircle size={12} /> Komentar saja</span>}</span>
             <span className="ad-kw">{r.keywords.slice(0, 3).map(k => <em key={k}>{k}</em>)}{r.keywords.length > 3 && <small title={r.keywords.slice(3).join(", ")}>+{r.keywords.length - 3}</small>}</span>
-            <small>{[where, r.require_follow && "wajib follow", r.lead && "diteruskan ke admin"].filter(Boolean).join(" · ")}{!!s?.link_sent && <> · <strong>{s.link_sent} link terkirim</strong></>}{!!s?.error && <i> · {s.error} gagal</i>}</small></span><ChevronRight size={18} /></button>
+            <small>{[where, r.starter?.trim() && `tombol awal chat “${r.starter.trim()}”`, r.require_follow && "wajib follow", r.lead && "diteruskan ke admin"].filter(Boolean).join(" · ")}{!!s?.link_sent && <> · <strong>{s.link_sent} link terkirim</strong></>}{!!s?.error && <i> · {s.error} gagal</i>}</small></span><ChevronRight size={18} /></button>
           <label className="ad-switch" title={r.active ? "Aktif" : "Nonaktif"}><input type="checkbox" aria-label={`Aktifkan ${r.name}`} checked={r.active} onChange={() => toggle(r)} /><span /></label>
         </article>; })}
       </section>
@@ -205,6 +214,8 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose, o
             {picks.length > 2 && <button type="button" className="outline-button" aria-label={`Hapus jawaban ${i + 1}`} onClick={() => set({ choices: picks.filter((_, n) => n !== i) })}><X size={14} /><span>Hapus jawaban</span></button>}
             <label className="cx-f"><span>Tulisan tombol <b>*</b></span><input value={c.label} maxLength={20} onChange={e => setPick(i, { label: e.target.value })} placeholder="Villa" /></label>
             <label className="cx-f"><span>Label tombol link</span><input value={c.link_label} maxLength={20} onChange={e => setPick(i, { link_label: e.target.value })} placeholder="Buka link" /></label>
+            <label className="cx-f wide"><span>Kata lain yang cocok <small>pisahkan dengan koma</small></span><input value={c.also ?? ""} maxLength={200} onChange={e => setPick(i, { also: e.target.value })} placeholder="resort, hostel, boutique" /></label>
+            <label className="cx-f wide ad-check"><input type="checkbox" checked={!!c.other} onChange={e => set({ choices: picks.map((x, n) => ({ ...x, other: n === i && e.target.checked })) })} /><span>Pakai juga kalau jawabannya di luar semua pilihan</span></label>
             <label className="cx-f wide"><span>Pesan</span><textarea rows={3} maxLength={640} value={c.message} onChange={e => setPick(i, { message: e.target.value })} /></label>
             {docChips(c.link_url, link_url => setPick(i, { link_url }))}
             <label className="cx-f wide"><span>URL <b>*</b></span><input value={c.link_url} onChange={e => setPick(i, { link_url: e.target.value })} placeholder="https://" inputMode="url" /></label></fieldset>; };
@@ -224,6 +235,7 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose, o
           <div className="cx-chipsel">{(v.keywords ?? []).map(k => <button type="button" key={k} className="active" onClick={() => set({ keywords: (v.keywords ?? []).filter(x => x !== k) })}>{k} <X size={12} /></button>)}<input value={kw} onChange={e => setKw(e.target.value)} onKeyDown={e => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addKw(); } }} onBlur={addKw} placeholder="PRICELIST, harga, info" aria-label="Tambah kata kunci" /></div></div>
         <div className="cx-f"><span>Cara cocok</span><div className="cx-segs two">{([["contains", "Mengandung kata"], ["exact", "Persis sama"]] as const).map(([m, l2]) => <button type="button" key={m} className={(v.match_mode ?? "contains") === m ? "active" : ""} onClick={() => set({ match_mode: m })}>{l2}</button>)}</div></div>
         <label className="cx-f ad-check"><input type="checkbox" checked={v.dm_keywords ?? false} onChange={e => set({ dm_keywords: e.target.checked })} /><span>Juga jalan jika kata kunci dikirim lewat DM</span></label>
+        <label className="cx-f wide"><span>Tombol di awal chat <small>opsional, maks. 4 tombol per akun</small></span><input value={v.starter ?? ""} maxLength={80} onChange={e => set({ starter: e.target.value })} placeholder="Minta pricelist" /><small className="ad-note">Muncul di HP saat orang pertama kali membuka chat dengan Anda. Sekali tekan, automation ini langsung jalan.</small></label>
   </>;
   const reply = <>
         <div className="cx-f wide"><span>3 · Balasan komentar publik <small>dipilih acak supaya tidak terlihat spam; kosongkan bila tidak perlu</small></span>
@@ -248,12 +260,12 @@ function Editor({ value: v, ws, kind, posts, ready, onChange, onSave, onClose, o
   const badStart = !v.name?.trim() || (!v.keywords?.length && !v.media_ids?.length) || (only && !v.media_ids?.length), badAnswer = (c: Choice) => !c.label.trim() || !url(c.link_url);
   const replies = (v.public_replies ?? []).filter(x => x.trim()), before = v.require_follow ?? true ? "follow" : "open", ends = asks ? picks.map((_, i) => `a${i}`) : ["link"];
   const columns: FlowNode[][] = [
-    [{ id: "start", title: "Saat ada yang kirim", icon: <Zap size={17} />, tone: "go", bad: badStart, body: <><span className="df-src">Komentar <small>{only ? `${v.media_ids?.length ?? 0} postingan` : "semua postingan"}</small></span>{v.dm_keywords && <span className="df-src dm">DM langsung</span>}<span className="df-kw">{(v.keywords ?? []).slice(0, 6).map(x => <i key={x}>{x}</i>)}{(v.keywords?.length ?? 0) > 6 && <i>+{v.keywords!.length - 6}</i>}</span></> },
+    [{ id: "start", title: "Saat ada yang kirim", icon: <Zap size={17} />, tone: "go", bad: badStart, body: <><span className="df-src">Komentar <small>{only ? `${v.media_ids?.length ?? 0} postingan` : "semua postingan"}</small></span>{v.dm_keywords && <span className="df-src dm">DM langsung</span>}{v.starter?.trim() && <span className="df-src dm">Tombol awal chat <small>{clip(v.starter, 22)}</small></span>}<span className="df-kw">{(v.keywords ?? []).slice(0, 6).map(x => <i key={x}>{x}</i>)}{(v.keywords?.length ?? 0) > 6 && <i>+{v.keywords!.length - 6}</i>}</span></> },
       replies.length ? { id: "reply", title: "Balas komentar", icon: <MessageCircle size={16} />, from: ["start"], body: <p>{clip(replies[0], 70)}{replies.length > 1 && <small> · {replies.length} variasi</small>}</p> } : { id: "reply", title: "Balas komentar", icon: null, add: () => { set({ public_replies: ["Sudah kami kirim ke DM ya! 📩"] }); setSel("reply"); } }],
     [{ id: "open", title: "DM pembuka", icon: <Send size={16} />, from: ["start"], body: <><p>{clip(v.opening) || "(teks bawaan)"}</p><span className="df-btns">{(asks ? picks.map((c, i) => c.label || `Pilihan ${i + 1}`) : [v.button_label || "Kirim link"]).map((x, i) => <i key={i}>{x}</i>)}</span></> },
       ...(before === "follow" ? [] : [{ id: "follow", title: "Wajib follow dulu", icon: null, add: () => { set({ require_follow: true }); setSel("follow"); } }])],
     ...(before === "follow" ? [[{ id: "follow", title: "Cek follow", icon: <UserCheck size={16} />, from: ["open"], body: <p>Belum follow? {clip(v.follow_prompt, 70) || "Diminta follow dulu."}</p> }]] : []),
-    [...(asks ? picks.map((c, i): FlowNode => ({ id: `a${i}`, title: c.label || `Jawaban ${i + 1}`, icon: <Link2 size={16} />, from: [before], bad: badAnswer(c), body: <><p>{clip(c.message, 60)}</p><small className="df-url">{c.link_url.replace(/^https:\/\//, "").slice(0, 40)}</small></> })) : [{ id: "link", title: "Kirim link", icon: <Link2 size={16} />, from: [before], bad: !url(v.link_url), body: <><p>{clip(v.link_message, 70)}</p><small className="df-url">{(v.link_url ?? "").replace(/^https:\/\//, "").slice(0, 40)}</small></> }]),
+    [...(asks ? picks.map((c, i): FlowNode => ({ id: `a${i}`, title: c.label || `Jawaban ${i + 1}`, icon: <Link2 size={16} />, from: [before], bad: badAnswer(c), body: <><p>{clip(c.message, 60)}</p><small className="df-url">{c.link_url.replace(/^https:\/\//, "").slice(0, 40)}</small>{c.other && <span className="df-src">+ jawaban lain</span>}</> })) : [{ id: "link", title: "Kirim link", icon: <Link2 size={16} />, from: [before], bad: !url(v.link_url), body: <><p>{clip(v.link_message, 70)}</p><small className="df-url">{(v.link_url ?? "").replace(/^https:\/\//, "").slice(0, 40)}</small></> }]),
       ...(more ? [{ id: "more", title: "Tambah jawaban", icon: null, add: more }] : [])],
     v.lead ? [{ id: "lead", title: "Minta lokasi & nomor WA", icon: <MessageCircle size={16} />, from: ends, body: <p>{clip(leadTexts(v.lead)!.ask, 80)}</p> }, { id: "admin", title: "Admin diberi tahu", icon: <Bell size={16} />, tone: "end", from: ["lead"], body: <p>WhatsApp admin, Discord, dan Leads &amp; Klien</p> }]
       : [{ id: "lead", title: "Teruskan ke admin", icon: null, add: () => { set({ lead: { ...LEAD_DEFAULTS } }); setSel("lead"); } }]

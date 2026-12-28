@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openingMessage, plain, type Automation } from "../../supabase/functions/ig-webhook/autodm.ts";
-import { findPhone, greeting, isAck, isBotText, isDecline, LEAD_DEFAULTS, leadNotice, leadTexts, localPhone, onlyAsks, personInChat, quietUntil, waitingDms } from "../../supabase/functions/ig-webhook/lead.ts";
+import { answerName, findPhone, greeting, hello, isAck, isBotText, isDecline, LEAD_DEFAULTS, leadNotice, leadTexts, localPhone, onlyAsks, personInChat, quietUntil, waitingDms } from "../../supabase/functions/ig-webhook/lead.ts";
 
 const a: Automation = { id: "a", name: "P", active: true, keywords: ["PRICELIST", "PRICE LIST", "HARGA"], match_mode: "contains", media_ids: [], dm_keywords: true, public_replies: [], opening: "Hai {nama}! Makasih 🙏\n\nPropertinya apa?", button_label: "", require_follow: false, follow_prompt: "", follow_button: "", link_message: "Ini pricelist", link_label: "", link_url: "https://f.id", lead: {} };
 const me = { id: "1", username: "forior.id" }, now = new Date("2026-12-29T05:00:00Z"), ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString();
@@ -21,9 +21,15 @@ test("a bare request starts again, a question about the price does not", () => {
   assert.ok(isAck("oke makasih kak 🙏")); assert.ok(isAck("👍")); assert.ok(!isAck("oke jadi kapan bisa foto"));
 });
 
+test("naming an answer outside the buttons", () => {
+  assert.equal(answerName("kantor\nTolong kirim harga nya"), "Kantor"); assert.equal(answerName("ok\ngudang 2 lantai"), "Gudang 2 lantai");
+  assert.equal(answerName("saya punya bangunan tua di Semarang"), "Lainnya"); assert.equal(answerName("0812 345 67890"), "Lainnya"); assert.equal(answerName("🙏"), "Lainnya");
+});
+
 test("our own automatic texts are recognised, a person's are not", () => {
   const o = openingMessage(a, "rina.travel"); assert.ok("text" in o);
   assert.ok(isBotText([a], o.text)); assert.ok(isBotText([a], (plain(o, a) as { text: string }).text)); assert.ok(isBotText([a], LEAD_DEFAULTS.ask));
+  assert.ok(isBotText([a], `${hello("budi.villa")}\n\nIni pricelist`)); assert.ok(isBotText([a], hello("")));
   assert.ok(!isBotText([a], "Hai kak, propertinya di mana?")); assert.ok(!isBotText([{ ...a, lead: null }], LEAD_DEFAULTS.ask));
   assert.ok(!personInChat(chat(["me", o.text, 5], ["9", "Villa", 1]), me, [a], now));
   assert.ok(personInChat(chat(["9", "berapa?", 1], ["me", "Halo kak, saya Alvian", 60]), me, [a], now));
